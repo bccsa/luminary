@@ -53,7 +53,7 @@ type Entry = {
 
 /**
  * One card per activity, in the order the table returned — so the same post appears once
- * per thing the reader did to it. A highlight gets one card per saved passage. An activity
+ * per thing the reader did to it. Highlight rows already carry one passage each. An activity
  * whose content is not available is left out.
  */
 const entries = computed<Entry[]>(() =>
@@ -63,9 +63,10 @@ const entries = computed<Entry[]>(() =>
             : posts.value.find((c) => c.parentId === row.parentId);
         if (!content) return [];
         if (row.type !== "highlighted") return [{ row, content }];
-        const ranges = row.payload?.ranges ?? [];
-        const excerpts = highlightExcerpts(content.text, ranges);
-        return ranges.map((range, i) => ({ row, content, range, excerpt: excerpts[i] }));
+        const range = row.payload?.range;
+        if (!range) return [];
+        const [excerpt] = highlightExcerpts(content.text, [range]);
+        return [{ row, content, range, excerpt }];
     }),
 );
 

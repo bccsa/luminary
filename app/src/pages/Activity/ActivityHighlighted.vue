@@ -44,15 +44,10 @@ const entries = computed<Entry[]>(() =>
     highlighted.value
         .flatMap((row) => {
             const translation = content.value.find((c) => c._id === row.contentId);
-            if (!translation) return [];
-            const ranges = row.payload?.ranges ?? [];
-            const excerpts = highlightExcerpts(translation.text, ranges);
-            return ranges.map((range, i) => ({
-                content: translation,
-                range,
-                excerpt: excerpts[i],
-                updatedTimeUtc: row.updatedTimeUtc,
-            }));
+            const range = row.payload?.range;
+            if (!translation || !range) return [];
+            const [excerpt] = highlightExcerpts(translation.text, [range]);
+            return [{ content: translation, range, excerpt, updatedTimeUtc: row.updatedTimeUtc }];
         })
         .filter((entry) => !props.colour || entry.range.color === props.colour),
 );
