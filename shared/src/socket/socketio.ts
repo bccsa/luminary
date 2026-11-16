@@ -13,6 +13,7 @@ type ClientConfig = {
     /** Absent from servers that predate it. */
     maxQueryLanguages?: number;
     accessMap: AccessMap;
+    dataSources?: string[];
 };
 
 /**
@@ -30,6 +31,11 @@ export const maxUploadFileSize = useLocalStorage("maxUploadFileSize", 0);
  * 0 until the server has sent it (or when it predates the setting).
  */
 export const maxQueryLanguages = useLocalStorage("maxQueryLanguages", 0);
+
+/**
+ * Data sources advertised by the API for this session.
+ */
+export const dataSources = ref<string[]>([]);
 
 class SocketIO {
     private socket: Socket;
@@ -96,6 +102,7 @@ class SocketIO {
             if (c.maxUploadFileSize) maxUploadFileSize.value = c.maxUploadFileSize;
             if (c.maxQueryLanguages) maxQueryLanguages.value = c.maxQueryLanguages;
             if (c.accessMap) accessMap.value = c.accessMap;
+            dataSources.value = Array.isArray(c.dataSources) ? c.dataSources : [];
             reportBreadcrumb("Socket connected and configured", { area: "socket", op: "connect" });
             isConnected.value = true; // Only set isConnected after configuration has been received from the API
             this.stopForegroundReconnect();
