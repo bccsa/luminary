@@ -36,7 +36,7 @@ type Entry = {
     content: ContentDto;
     range: HighlightRange;
     excerpt: string;
-    updatedTimeUtc: number;
+    activityTimeUtc: number;
 };
 
 /** One entry per saved passage, so each can be filtered by colour and opened on its own. */
@@ -47,12 +47,12 @@ const entries = computed<Entry[]>(() =>
             const range = row.payload?.range;
             if (!translation || !range) return [];
             const [excerpt] = highlightExcerpts(translation.text, [range]);
-            return [{ content: translation, range, excerpt, updatedTimeUtc: row.updatedTimeUtc }];
+            return [{ content: translation, range, excerpt, activityTimeUtc: row.activityTimeUtc }];
         })
         .filter((entry) => !props.colour || entry.range.color === props.colour),
 );
 
-const sections = computed(() => groupByActivityDate(entries.value, (e) => e.updatedTimeUtc));
+const sections = computed(() => groupByActivityDate(entries.value, (e) => e.activityTimeUtc));
 </script>
 
 <template>

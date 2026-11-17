@@ -1,8 +1,9 @@
 <script lang="ts" setup>
+import type { ActivityEntry } from "@/userActivity/store";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { type ContentDto, type HighlightRange, type UserActivityEntry } from "luminary-shared";
+import { type ContentDto, type HighlightRange } from "luminary-shared";
 import ActivityCard from "./ActivityCard.vue";
 import ActivitySection from "./ActivitySection.vue";
 import { groupByActivityDate } from "./activityGroups";
@@ -45,7 +46,7 @@ const shown = useShownOnceLoaded(
 );
 
 type Entry = {
-    row: UserActivityEntry;
+    row: ActivityEntry;
     content: ContentDto;
     range?: HighlightRange;
     excerpt?: string;
@@ -70,7 +71,7 @@ const entries = computed<Entry[]>(() =>
     }),
 );
 
-const sections = computed(() => groupByActivityDate(entries.value, (e) => e.row.updatedTimeUtc));
+const sections = computed(() => groupByActivityDate(entries.value, (e) => e.row.activityTimeUtc));
 </script>
 
 <template>
