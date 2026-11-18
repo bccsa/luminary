@@ -12,6 +12,7 @@ import { AclPermission, DocType, PublishStatus } from "./enums";
 import { PermissionSystem } from "./permissions/permissions.service";
 import { isExpiredContent, stripExpiredContent } from "./util/stripExpiredContent";
 import { ChangeReqAckDto } from "./dto/ChangeReqAckDto";
+import { UserDataService } from "./userData/userData.service";
 import { Socket, Server } from "socket.io";
 import { ChangeReqDto } from "./dto/ChangeReqDto";
 import { AccessMap } from "./permissions/permissions.service";
@@ -50,6 +51,7 @@ type ClientRoomReq = {
  * Client configuration type definition
  */
 type ClientConfig = {
+    dataSources?: string[];
     maxUploadFileSize: number;
     /** Most languages a non-CMS query may reference; clients size their language caps from it. */
     maxQueryLanguages: number;
@@ -123,6 +125,7 @@ export class Socketio implements OnGatewayInit {
         private db: DbService,
         private s3: S3Service,
         private identityCacheService: IdentityCacheService,
+        private readonly userData: UserDataService,
     ) {}
 
     afterInit(server: Server<ReceiveEvents, EmitEvents, InterServerEvents, SocketData>) {
@@ -286,6 +289,7 @@ export class Socketio implements OnGatewayInit {
             maxQueryLanguages: this.config.query.maxLanguages,
             accessMap: socket.data.userDetails.accessMap,
         } as ClientConfig;
+        if (this.userData.enabled) clientConfig.dataSources = ["user"];
         socket.emit("clientConfig", clientConfig);
 
         // Record the connection mode (CMS vs app) for this socket. All subsequent room joins
