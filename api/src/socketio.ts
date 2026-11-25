@@ -13,6 +13,7 @@ import { PermissionSystem } from "./permissions/permissions.service";
 import { isExpiredContent, stripExpiredContent } from "./util/stripExpiredContent";
 import { ChangeReqAckDto } from "./dto/ChangeReqAckDto";
 import { UserDataService } from "./userData/userData.service";
+import { SYNC_PAGINATION } from "./validation/query/syncPagination";
 import { Socket, Server } from "socket.io";
 import { ChangeReqDto } from "./dto/ChangeReqDto";
 import { AccessMap } from "./permissions/permissions.service";
@@ -51,6 +52,7 @@ type ClientRoomReq = {
  * Client configuration type definition
  */
 type ClientConfig = {
+    syncPagination?: typeof SYNC_PAGINATION;
     dataSources?: string[];
     maxUploadFileSize: number;
     /** Most languages a non-CMS query may reference; clients size their language caps from it. */
@@ -285,6 +287,7 @@ export class Socketio implements OnGatewayInit {
     ) {
         // Send client configuration data and access map
         const clientConfig = {
+            syncPagination: SYNC_PAGINATION,
             maxUploadFileSize: this.config.socketIo.maxHttpBufferSize,
             maxQueryLanguages: this.config.query.maxLanguages,
             accessMap: socket.data.userDetails.accessMap,
