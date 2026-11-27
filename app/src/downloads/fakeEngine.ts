@@ -29,6 +29,9 @@ export { selectionKey };
 const MB = 1_000_000;
 const GB = 1_000_000_000;
 
+/** The group the seeded cards belong to; the dev panel grants it so they are not shown as revoked. */
+export const FAKE_SEED_GROUP = "fake-seed-group";
+
 /** The choices and sizes the fake offers for every content. */
 export const FAKE_OPTIONS: DownloadOptions = (() => {
     const chapters = [
@@ -132,6 +135,8 @@ export type FakeEngineOptions = {
     intervalMs?: number;
     /** A storage card is reported beside internal storage. */
     card?: boolean;
+    /** Starts with a few downloads in different states, so the Downloads page has cards to show. */
+    seed?: boolean;
     capabilities?: Partial<DownloadsCapabilities>;
     now?: () => number;
     network?: Partial<DownloadNetwork>;
@@ -751,5 +756,132 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
             if (timer) clearInterval(timer);
         },
     };
+    if (options.seed) {
+        const at = now();
+        const seedCards: {
+            title: string;
+            author: string;
+            selection: DownloadSelection;
+            doneUnits: number;
+            status: DownloadEntry["status"];
+            reason?: DownloadReason;
+            volumeId?: string;
+        }[] = [
+            {
+                title: "Walking in Faith",
+                author: "Pastor John",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "720",
+                    audioLanguage: "en",
+                },
+                doneUnits: 3,
+                status: "complete",
+            },
+            {
+                title: "La grâce suffisante",
+                author: "Pasteur Marie",
+                selection: { kind: "audio", audioLanguage: "fr" },
+                doneUnits: 3,
+                status: "complete",
+                volumeId: options.card ? "card-1" : undefined,
+            },
+            {
+                title: "The Good Shepherd",
+                author: "Pastor John",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "360",
+                    audioLanguage: "en",
+                },
+                doneUnits: 1,
+                status: "paused",
+                reason: "user",
+            },
+            {
+                title: "Hope in Hard Times",
+                author: "Sister Ruth",
+                selection: { kind: "audio", audioLanguage: "en" },
+                doneUnits: 0,
+                status: "downloading",
+            },
+            {
+                title: "Prayer That Moves Mountains",
+                author: "Pastor David",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "720",
+                    audioLanguage: "en",
+                },
+                doneUnits: 2,
+                status: "failed",
+                reason: "no-space",
+            },
+            {
+                title: "Waiting for the Network",
+                author: "Pastor John",
+                selection: { kind: "audio", audioLanguage: "en" },
+                doneUnits: 0,
+                status: "waiting",
+                reason: "network",
+            },
+        ];
+        seedCards.forEach((card, i) => {
+            const quality = card.selection.qualityId ?? "";
+            const key =
+                card.selection.kind === "audio"
+                    ? `audio/${card.selection.audioLanguage}`
+                    : `video/main/${quality}/${card.selection.audioLanguage}`;
+            const chapterBytes = (FAKE_OPTIONS.sizes[key] ?? FAKE_OPTIONS.sizes["audio/en"])
+                .chapterBytes;
+            const downloadId = `seed${i}`;
+            const created = at - (i + 1) * 3_600_000;
+            const entry: DownloadEntry = {
+                downloadId,
+                parentId: `seed-post-${i}`,
+                parentType: "post",
+                createdAt: created,
+                updatedAt: created,
+                completedAt: card.status === "complete" ? created : null,
+                status: card.status,
+                reason: card.reason ?? null,
+                queuedAt: card.status === "complete" ? null : created,
+                selection: card.selection,
+                item: { state: "done", bytes: FAKE_OPTIONS.itemBytes },
+                units: FAKE_OPTIONS.chapters.map((_, c) => ({
+                    unitId: `u${c}`,
+                    state: c < card.doneUnits ? ("done" as const) : ("pending" as const),
+                    bytes: chapterBytes[c],
+                })),
+                chapters: FAKE_OPTIONS.chapters.map((c, n) => ({ ...c, unitIds: [`u${n}`] })),
+                volumeId: card.volumeId ?? "internal",
+                encrypted: false,
+                key: "none",
+                expiresAt: null,
+                revokedAt: null,
+                lastSourceCheckAt: created,
+                meteredConsent: false,
+                content: {
+                    title: card.title,
+                    author: card.author,
+                    contentId: `seed-content-${i}`,
+                    language: card.selection.audioLanguage,
+                    memberOf: [FAKE_SEED_GROUP],
+                    durationSeconds: FAKE_DURATION_SECONDS,
+                    artwork: "item/artwork.jpg",
+                },
+            };
+            const vol = volume(entry.volumeId);
+            if (vol) {
+                const bytes = stored(entry);
+                vol.freeBytes -= bytes;
+                vol.downloadsBytes += bytes;
+            }
+            entries.set(downloadId, entry);
+        });
+    }
     return engine;
 }
