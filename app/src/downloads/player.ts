@@ -1,4 +1,4 @@
-import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
+import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from "vue";
 import type { ContentDto } from "luminary-shared";
 import type {
     DownloadChapter,
@@ -18,6 +18,9 @@ import type { DownloadsState } from "./state";
 
 /** Units that finish this close together become one "more is ready". */
 export const MORE_READY_FOLD_MS = 2_000;
+
+/** How long a removal waits for the player to release the session it was asked to stop. */
+export const STOP_WAIT_MS = 5_000;
 
 /** What the viewer is told when a playable download fails to open while online, and the item streams instead. */
 export const STREAMING_FALLBACK = "downloads.notice.streaming_fallback";
@@ -49,6 +52,11 @@ export type DownloadsPlayerHooks = DownloadsPlayer & {
     chooseSource(parentId: string, value: "downloaded" | "online"): Promise<boolean>;
     /** Gives a notice to the `onNotice` listeners, and to the app's notifications when none showed it. */
     notice(text: string, kind?: "info" | "error"): void;
+    /**
+     * Asks the player to stop `downloadId`; resolves true once nothing plays from it, false when its session is still
+     * held after {@link STOP_WAIT_MS}.
+     */
+    stopPlaying(downloadId: string): Promise<boolean>;
     entryChanged(entry: DownloadEntry): void;
     playbackClosed(event: DownloadsEngineEvents["playbackClosed"]): void;
     playbackReleased(event: DownloadsEngineEvents["playbackReleased"]): void;
@@ -69,6 +77,7 @@ export function createPlayerHooks(ctx: PlayerContext): DownloadsPlayerHooks {
     const closed = new Set<(playbackId: string, reason: DownloadPlaybackCloseReason) => void>();
     const sourceChosen = new Set<Parameters<DownloadsPlayer["onSourceChosen"]>[0]>();
     const notices = new Set<(text: string) => boolean>();
+    const stopRequested = new Set<(downloadId: string) => void>();
     const overrides = new Map<string, "downloaded" | "online">();
     // Sessions the engine closed or released: one is never put back as what plays.
     const ended = new Set<string>();
@@ -310,16 +319,37 @@ export function createPlayerHooks(ctx: PlayerContext): DownloadsPlayerHooks {
         lifecycle.sessionClosed();
     }
 
+    const heard = computed(() => {
+        const now = playing.value;
+        const kept = replacing.value;
+        return kept && now?.parentId === kept.parentId && !now.playbackId ? kept : now;
+    });
+
+    function stopPlaying(downloadId: string): Promise<boolean> {
+        const held = () => !!heard.value?.playbackId && heard.value.downloadId === downloadId;
+        if (!held()) return Promise.resolve(true);
+        stopRequested.forEach((listener) => listener(downloadId));
+        if (!held()) return Promise.resolve(true);
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                stop();
+                resolve(false);
+            }, STOP_WAIT_MS);
+            const stop = watch(held, (still) => {
+                if (still) return;
+                clearTimeout(timer);
+                stop();
+                resolve(true);
+            });
+        });
+    }
+
     return {
         open,
         onMoreReady: (listener) => listen(moreReady, listener),
         onClosed: (listener) => listen(closed, listener),
         playing,
-        heard: computed(() => {
-            const now = playing.value;
-            const kept = replacing.value;
-            return kept && now?.parentId === kept.parentId && !now.playbackId ? kept : now;
-        }),
+        heard,
         nextSource,
         sourceOverride: (parentId) => overrides.get(parentId),
         async chooseSource(parentId, value) {
@@ -344,6 +374,8 @@ export function createPlayerHooks(ctx: PlayerContext): DownloadsPlayerHooks {
         },
         onSourceChosen: (listener) => listen(sourceChosen, listener),
         onNotice: (listener) => listen(notices, listener),
+        onStopRequested: (listener) => listen(stopRequested, listener),
+        stopPlaying,
         notice,
         entryChanged,
         playbackClosed,

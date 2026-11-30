@@ -315,6 +315,7 @@ export type DownloadSheetTexts = Partial<
         | "approximate"
         | "total"
         | "freeSpace"
+        | "needSpace"
         | "shortfall"
         | "start"
         | "startMore"
@@ -645,6 +646,11 @@ export type DownloadsPlayer = {
      * the text. A notice no listener showed goes to the app's notifications.
      */
     onNotice(listener: (text: string) => boolean): () => void;
+    /**
+     * The viewer chose to remove the download that plays: the player stops, releasing its session so the engine can
+     * delete it.
+     */
+    onStopRequested(listener: (downloadId: string) => void): () => void;
 };
 
 /** Components consumers render where downloads appear. */
@@ -721,7 +727,11 @@ export type DownloadsService = {
     resumeAll(options?: { meteredConsent?: boolean }): Promise<void>;
     /** Drops the chapters still to come; a download with none done is removed. */
     cancel(downloadId: string): Promise<void>;
-    remove(downloadIds: string[]): Promise<DownloadRemoveResult[]>;
+    /** The engine keeps one that plays (`locked`); with `stopPlaying` the player is stopped first and it is removed. */
+    remove(
+        downloadIds: string[],
+        options?: { stopPlaying?: boolean },
+    ): Promise<DownloadRemoveResult[]>;
     cleanUp(): Promise<number>;
     refreshStorage(): Promise<void>;
     /** Where new downloads go: `internal` or a mounted card's volume id. */

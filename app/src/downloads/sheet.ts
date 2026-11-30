@@ -21,7 +21,7 @@ import type { DownloadsPlayerHooks } from "./player";
 import { selectionKey } from "./selection";
 import { rememberHasVideo } from "@/media-player/videoParents";
 import type { DownloadsState } from "./state";
-import { notificationTexts, sheetTexts } from "./texts";
+import { notificationTexts, playingRemoveTexts, sheetTexts } from "./texts";
 
 export type SheetContext = {
     engine: DownloadsEngine;
@@ -35,7 +35,10 @@ export type SheetContext = {
     actions: {
         pause(downloadId: string): Promise<boolean>;
         resume(downloadId: string, options: { meteredConsent: boolean }): Promise<boolean>;
-        remove(downloadIds: string[]): Promise<DownloadRemoveResult[]>;
+        remove(
+            downloadIds: string[],
+            options?: { stopPlaying?: boolean },
+        ): Promise<DownloadRemoveResult[]>;
         cleanUp(): Promise<number>;
     };
 };
@@ -276,6 +279,16 @@ export function createSheetController(ctx: SheetContext): SheetController {
             .map((v) => ({ id: v.id, kind: v.kind, freeBytes: v.freeBytes }));
     }
 
+    /** The sheet's words; the Remove question of a download that plays says that removing it stops playback. */
+    function presentTexts(sheet: OpenSheet) {
+        const translator = deps.translator();
+        const texts = sheetTexts(translator);
+        const plays = player.heard.value;
+        const entry = entryOf(sheet);
+        if (!entry || !plays?.playbackId || plays.downloadId !== entry.downloadId) return texts;
+        return { ...texts, ...playingRemoveTexts(translator) };
+    }
+
     function model(sheet: OpenSheet): DownloadSheetModel {
         const entry = entryOf(sheet);
         const options = sheet.phase === "ready" ? sheet.options : undefined;
@@ -439,7 +452,7 @@ export function createSheetController(ctx: SheetContext): SheetController {
             read(content).done !== undefined;
         if (ready) await prepare(sheet, false);
         try {
-            await engine.presentSheet(model(sheet), sheetTexts(deps.translator()));
+            await engine.presentSheet(model(sheet), presentTexts(sheet));
         } catch (error) {
             deps.reportError(error, "present-sheet");
             current = null;
@@ -644,7 +657,9 @@ export function createSheetController(ctx: SheetContext): SheetController {
                 }
                 break;
             case "remove":
-                if (entry) done = await removed([entry.downloadId], "sheet-remove");
+                // Its confirmation said playback stops (`presentTexts`).
+                if (entry)
+                    done = await removed([entry.downloadId], "sheet-remove", { stopPlaying: true });
                 break;
         }
         // A failure shows in the sheet, whose Retry builds the model again as at opening.
@@ -660,9 +675,13 @@ export function createSheetController(ctx: SheetContext): SheetController {
      * Whether every download named is gone; one the engine does not hold counts as gone. One being played is kept on
      * purpose, which is no failure: the viewer is told it was kept.
      */
-    async function removed(downloadIds: string[], op: string): Promise<boolean> {
+    async function removed(
+        downloadIds: string[],
+        op: string,
+        options: { stopPlaying?: boolean } = {},
+    ): Promise<boolean> {
         try {
-            const results = await ctx.actions.remove(downloadIds);
+            const results = await ctx.actions.remove(downloadIds, options);
             if (results.some((r) => r.code === "locked")) ctx.tell(KEPT_PLAYING);
             return results.every(
                 (r) => r.removed || r.code === "unknown-download" || r.code === "locked",

@@ -32,6 +32,7 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     approximate: "downloads.sheet.approximate",
     total: "downloads.sheet.total",
     freeSpace: "downloads.sheet.free_space",
+    needSpace: "downloads.sheet.need_space",
     shortfall: "downloads.sheet.shortfall",
     start: "downloads.sheet.start",
     startMore: "downloads.sheet.start_more",
@@ -169,6 +170,23 @@ function collect<K extends string>(
 /** The sheet's words in the app's language. */
 export function sheetTexts(translator: Translator | undefined): DownloadSheetTexts {
     return translator ? collect(translator, SHEET_KEYS) : {};
+}
+
+/** The sheet's Remove question for a download that plays; English where the language document is older. */
+export function playingRemoveTexts(
+    translator: Translator | undefined,
+): Pick<DownloadSheetTexts, "removeMessage" | "removeConfirm"> {
+    const text = (key: string, english: string) => {
+        const found = translator?.t(key, PLACEHOLDERS);
+        return found && found !== key ? found : english;
+    };
+    return {
+        removeMessage: text(
+            "downloads.sheet.remove_playing_message",
+            "“{title}” is playing right now. Removing it stops playback and deletes it from this device.",
+        ),
+        removeConfirm: text("downloads.sheet.remove_playing_confirm", "Stop and remove"),
+    };
 }
 
 /** The notification words for a download of the item called `title`. */

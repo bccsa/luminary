@@ -177,6 +177,7 @@ export function createDownloadsServiceStub(
             onSourceChosen: () => () => {},
             sourceOverride: () => undefined,
             onNotice: () => () => {},
+            onStopRequested: () => () => {},
         },
         ui: {
             DownloadBadge: DownloadBadgeStub,

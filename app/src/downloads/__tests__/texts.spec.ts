@@ -81,8 +81,9 @@ describe("downloads strings", () => {
     it("builds every sheet, notification and now-playing text, keeping the platform's placeholders", () => {
         const translator = translatorFor(french);
         const sheet = sheetTexts(translator);
-        expect(Object.keys(sheet)).toHaveLength(73);
+        expect(Object.keys(sheet)).toHaveLength(74);
         expect(sheet.freeSpace).toBe("{size} libres");
+        expect(sheet.needSpace).toBe("Il vous faut au moins {size} d’espace disponible");
         expect(sheet.reopenedHeaderCard).toBe(
             "{done} chapitres sur {total} · {size} sur la carte SD",
         );

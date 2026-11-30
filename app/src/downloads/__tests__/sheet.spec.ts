@@ -5,7 +5,7 @@ import type {
     DownloadsEngine,
 } from "@/build-time/contracts/downloads/contract";
 import { createFakeEngine, FAKE_OPTIONS, type FakeEngineOptions } from "../fakeEngine";
-import { MORE_READY_FOLD_MS } from "../player";
+import { MORE_READY_FOLD_MS, STOP_WAIT_MS } from "../player";
 import { createDownloadsService, type DownloadsRuntime } from "../service";
 import { preselect } from "../sheet";
 import { flush, makeContent, makeDeps, makeParent } from "./helpers";
@@ -1196,23 +1196,59 @@ describe("the manage row and space", () => {
         expect(service.player.sourceOverride("post-1")).toBeUndefined();
     });
 
-    it("keeps a download being played on removal from the sheet, and says so rather than failing", async () => {
+    it("asks to stop a download being played, then stops it and removes it from the sheet", async () => {
         const { fake, service, deps } = await setup();
         await service.openSheet(makeContent(), { context: "player" });
         await startAll(fake);
+        for (let i = 0; i < 6; i++) fake.tick();
+        await flush();
+        const playback = await service.player.open(makeContent(), { preferOnline: false });
+        expect(playback).not.toBeNull();
+        const stopped = vi.fn(() => void playback?.close());
+        service.player.onStopRequested(stopped);
         await service.openSheet(makeContent(), { context: "player" });
+        expect(fake.sheet.value?.texts?.removeMessage).toBe(
+            "t:downloads.sheet.remove_playing_message",
+        );
+        expect(fake.sheet.value?.texts?.removeConfirm).toBe(
+            "t:downloads.sheet.remove_playing_confirm",
+        );
         const id = service.entries.value[0].downloadId;
-        vi.spyOn(fake, "remove").mockResolvedValueOnce([
-            { downloadId: id, removed: false, code: "locked", freedBytes: 0 },
-        ]);
 
         fake.act({ action: "remove" });
         await flush();
         await flush();
 
-        expect(model(fake).phase).toBe("ready");
-        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
-        expect(service.entries.value.map((e) => e.downloadId)).toEqual([id]);
+        expect(stopped).toHaveBeenCalledWith(id);
+        expect(deps.notify).not.toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
+        expect(service.entries.value).toEqual([]);
+    });
+
+    it("keeps a download the player would not let go of, and says so rather than failing", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const { fake, service, deps } = await setup();
+            await service.openSheet(makeContent(), { context: "player" });
+            await startAll(fake);
+            for (let i = 0; i < 6; i++) fake.tick();
+            await flush();
+            expect(
+                await service.player.open(makeContent(), { preferOnline: false }),
+            ).not.toBeNull();
+            await service.openSheet(makeContent(), { context: "player" });
+            const id = service.entries.value[0].downloadId;
+
+            fake.act({ action: "remove" });
+            await flush();
+            await vi.advanceTimersByTimeAsync(STOP_WAIT_MS);
+            await flush();
+
+            expect(model(fake).phase).toBe("ready");
+            expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
+            expect(service.entries.value.map((e) => e.downloadId)).toEqual([id]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("shows the spinner again at once on retry, before the options arrive", async () => {

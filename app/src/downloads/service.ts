@@ -165,8 +165,15 @@ export function createDownloadsService(
         await refreshStorage();
     }
 
-    async function remove(downloadIds: string[]) {
-        const results = await engine.remove(downloadIds);
+    /** `stopPlaying`: the viewer agreed to stop the one that plays, so it is stopped and removed too. */
+    async function remove(downloadIds: string[], options: { stopPlaying?: boolean } = {}) {
+        let results = await engine.remove(downloadIds);
+        const locked = results.filter((r) => r.code === "locked").map((r) => r.downloadId);
+        if (options.stopPlaying && locked.length) {
+            for (const downloadId of locked) await player.stopPlaying(downloadId);
+            const retried = new Map((await engine.remove(locked)).map((r) => [r.downloadId, r]));
+            results = results.map((r) => retried.get(r.downloadId) ?? r);
+        }
         for (const result of results) {
             // The engine holds no such download: nothing of it is left on the device.
             if (result.removed || result.code === "unknown-download") forget(result.downloadId);
