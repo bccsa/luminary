@@ -14,11 +14,6 @@ const volume = (id: string, mounted: boolean): DownloadVolume => ({
     reclaimable: { orphans: 0, staging: 0, unreferenced: 0, expired: 0 },
 });
 const volumes = [volume("internal", true), volume("card-1", false)];
-const add = { canAddChapters: true };
-const partialChapters = [
-    { title: "A", startTime: 0, endTime: 10, unitIds: ["u0"] },
-    { title: "B", startTime: 10, endTime: 20, unitIds: [] },
-];
 
 describe("sortDownloads", () => {
     const small = makeEntry({
@@ -75,28 +70,21 @@ describe("chapterCount", () => {
 
 describe("cardView", () => {
     it("offers only removal for a revoked download, saying why and what restores it", () => {
-        expect(cardView(makeEntry({ status: "revoked", reason: "access" }), volumes, add)).toEqual({
+        expect(cardView(makeEntry({ status: "revoked", reason: "access" }), volumes)).toEqual({
             attention: "downloads.page.attention.revoked_access",
             actions: ["remove"],
         });
     });
 
     it("offers only removal on a card that is not inserted", () => {
-        expect(cardView(makeEntry({ volumeId: "card-1" }), volumes, add)).toEqual({
+        expect(cardView(makeEntry({ volumeId: "card-1" }), volumes)).toEqual({
             attention: "downloads.page.attention.card_unmounted",
             actions: ["remove"],
         });
     });
 
-    it("offers adding chapters to a partial download only when allowed", () => {
-        const partial = makeEntry({ chapters: partialChapters });
-        expect(cardView(partial, volumes, add).actions).toEqual(["addChapters", "remove"]);
-        expect(cardView(partial, volumes, { canAddChapters: false }).actions).toEqual(["remove"]);
-        expect(cardView(makeEntry(), volumes, add).actions).toEqual(["remove"]);
-    });
-
     it("asks for the key again first when it is missing", () => {
-        expect(cardView(makeEntry({ key: "missing" }), volumes, add)).toEqual({
+        expect(cardView(makeEntry({ key: "missing" }), volumes)).toEqual({
             attention: "downloads.page.attention.key_missing",
             actions: ["fetchKey", "remove"],
         });
@@ -108,7 +96,7 @@ describe("cardView", () => {
                 status,
                 units: [{ unitId: "u0", state: "pending", bytes: 1 }],
             });
-            expect(cardView(entry, volumes, add)).toEqual({
+            expect(cardView(entry, volumes)).toEqual({
                 attention: null,
                 actions: ["pause", "cancel", "remove"],
             });
@@ -118,15 +106,16 @@ describe("cardView", () => {
             reason: "metered",
             units: [{ unitId: "u0", state: "pending", bytes: 1 }],
         });
-        expect(cardView(metered, volumes, add)).toEqual({
+        expect(cardView(metered, volumes)).toEqual({
             attention: "downloads.page.attention.metered",
+            neutral: true,
             actions: ["useMobileData", "pause", "cancel", "remove"],
         });
     });
 
     it("shows a refreshing download as downloaded, with no resume of any kind", () => {
         const refreshing = makeEntry({ status: "waiting", reason: "metered" });
-        expect(cardView(refreshing, volumes, add)).toEqual({
+        expect(cardView(refreshing, volumes)).toEqual({
             attention: null,
             actions: ["remove"],
         });
@@ -135,7 +124,7 @@ describe("cardView", () => {
     it("resumes a paused download, saying why when the viewer did not pause it", () => {
         const pending = [{ unitId: "u0", state: "pending" as const, bytes: 1 }];
         const paused = (reason: "user" | "no-space" | "interrupted") =>
-            cardView(makeEntry({ status: "paused", reason, units: pending }), volumes, add);
+            cardView(makeEntry({ status: "paused", reason, units: pending }), volumes);
         expect(paused("user")).toEqual({
             attention: null,
             actions: ["resume", "cancel", "remove"],
@@ -146,7 +135,7 @@ describe("cardView", () => {
 
     it("retries a failed download, saying why by its reason", () => {
         const failed = (reason: "source-changed" | "source-gone" | "integrity" | "http" | null) =>
-            cardView(makeEntry({ status: "failed", reason }), volumes, add);
+            cardView(makeEntry({ status: "failed", reason }), volumes);
         expect(failed("http").actions).toEqual(["retry", "cancel", "remove"]);
         expect(failed("source-changed").attention).toBe("downloads.page.attention.source_changed");
         expect(failed("source-gone").attention).toBe("downloads.page.attention.source_gone");

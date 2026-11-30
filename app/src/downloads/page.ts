@@ -3,7 +3,7 @@ import type {
     DownloadReason,
     DownloadVolume,
 } from "@/build-time/contracts/downloads/contract";
-import { isPartial, isRefreshing, isVolumeUnmounted } from "./badges";
+import { isRefreshing, isVolumeUnmounted } from "./badges";
 import { chapterState, doneUnitIds, plannedBytes, storedBytes } from "./entries";
 
 /** How My Downloads orders its list. */
@@ -12,19 +12,14 @@ export type DownloadSort = (typeof DOWNLOAD_SORTS)[number];
 
 /** What a download's card offers, in the order it shows them. */
 export type CardAction =
-    | "fetchKey"
-    | "useMobileData"
-    | "resume"
-    | "retry"
-    | "pause"
-    | "cancel"
-    | "addChapters"
-    | "remove";
+    "fetchKey" | "useMobileData" | "resume" | "retry" | "pause" | "cancel" | "remove";
 
 /** What a card says beside its status line, and the buttons it offers. */
 export type CardView = {
     /** The i18n key of why the download needs the viewer, or why it cannot play; null when all is well. */
     attention: string | null;
+    /** The line only explains a wait, so it is not drawn as a problem. */
+    neutral?: boolean;
     actions: CardAction[];
 };
 
@@ -82,11 +77,7 @@ export function chapterCount(entry: DownloadEntry): { done: number; total: numbe
  * The card's attention text and actions, from the download's status, reason, key and volume. A card on a card that
  * is not inserted, or of a revoked download, can only be removed: nothing else would work until that changes.
  */
-export function cardView(
-    entry: DownloadEntry,
-    volumes: readonly DownloadVolume[],
-    options: { canAddChapters: boolean },
-): CardView {
+export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[]): CardView {
     if (entry.status === "revoked") {
         return {
             attention:
@@ -101,12 +92,11 @@ export function cardView(
     }
     const keyMissing = entry.key === "missing";
     const head: CardAction[] = keyMissing ? ["fetchKey"] : [];
-    const add: CardAction[] = options.canAddChapters && isPartial(entry) ? ["addChapters"] : [];
     const keyAttention = keyMissing ? "downloads.page.attention.key_missing" : null;
 
     // A refreshing download fetches only what the viewer never asked for, so it is shown as downloaded.
     if (entry.status === "complete" || isRefreshing(entry)) {
-        return { attention: keyAttention, actions: [...head, ...add, "remove"] };
+        return { attention: keyAttention, actions: [...head, "remove"] };
     }
     switch (entry.status) {
         case "failed":
@@ -115,7 +105,7 @@ export function cardView(
                     keyAttention ??
                     (entry.reason && FAILED_KEYS[entry.reason]) ??
                     "downloads.page.attention.failed",
-                actions: [...head, "retry", "cancel", ...add, "remove"],
+                actions: [...head, "retry", "cancel", "remove"],
             };
         case "paused":
             return {
@@ -124,23 +114,24 @@ export function cardView(
                     (entry.reason && entry.reason !== "user"
                         ? (FAILED_KEYS[entry.reason] ?? "downloads.page.attention.interrupted")
                         : null),
-                actions: [...head, "resume", "cancel", ...add, "remove"],
+                actions: [...head, "resume", "cancel", "remove"],
             };
         case "waiting":
             if (entry.reason === "metered") {
                 return {
                     attention: keyAttention ?? "downloads.page.attention.metered",
-                    actions: [...head, "useMobileData", "pause", "cancel", ...add, "remove"],
+                    neutral: !keyAttention,
+                    actions: [...head, "useMobileData", "pause", "cancel", "remove"],
                 };
             }
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", ...add, "remove"],
+                actions: [...head, "pause", "cancel", "remove"],
             };
         default:
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", ...add, "remove"],
+                actions: [...head, "pause", "cancel", "remove"],
             };
     }
 }

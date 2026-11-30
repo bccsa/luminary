@@ -52,6 +52,27 @@ describe("DownloadCard", () => {
         expect(wrapper.get("article").attributes("aria-label")).toBe("Item 1");
     });
 
+    it("says no storage place on a device without a card", async () => {
+        const ctx = await setupUi();
+        await downloaded(ctx.fake, 1);
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        expect(wrapper.find("[data-test='download-card-volume']").exists()).toBe(false);
+    });
+
+    it("says whether the download is on the phone or the SD card, also once the card is out", async () => {
+        const ctx = await setupUi({ card: true });
+        await downloaded(ctx.fake, 1);
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        expect(card(wrapper, "volume").text()).toBe("Phone");
+
+        await wrapper.setProps({ entry: force(ctx, { volumeId: "card-1" }) });
+        expect(card(wrapper, "volume").text()).toBe("SD card");
+
+        ctx.fake.setMounted("card-1", false);
+        await settle();
+        expect(card(wrapper, "volume").text()).toBe("SD card");
+    });
+
     it("names the quality of a video download", async () => {
         const ctx = await setupUi();
         await ctx.fake.start(
@@ -64,8 +85,60 @@ describe("DownloadCard", () => {
                 },
             }),
         );
+        for (let i = 0; i < 4; i++) ctx.fake.tick();
+        await settle();
         const wrapper = mountCard(ctx, entryOf(ctx));
         expect(card(wrapper, "selection").text()).toContain("Video · 720p · French");
+    });
+
+    it("shows only how far a running download is, in place of what was chosen", async () => {
+        const ctx = await setupUi();
+        await ctx.fake.start(request(1));
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        const info = card(wrapper, "info");
+        expect(info.text()).toContain("0%");
+        expect(info.find("[data-test='download-card-size']").exists()).toBe(true);
+        expect(wrapper.find("[data-test='download-card-selection']").exists()).toBe(false);
+    });
+
+    it("lays a play mark over a video's picture, and none over a sound's", async () => {
+        const ctx = await setupUi();
+        await downloaded(ctx.fake, 1);
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        await settle();
+        expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(false);
+
+        const selection = {
+            kind: "video" as const,
+            angleId: "main",
+            qualityId: "720",
+            audioLanguage: "en",
+        };
+        await wrapper.setProps({ entry: force(ctx, { selection }) });
+        await settle();
+        expect(wrapper.find("[data-test='download-card-artwork']").exists()).toBe(true);
+        expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(true);
+    });
+
+    it("removes from the card's corner, and says what the download holds on one line", async () => {
+        const ctx = await setupUi();
+        await downloaded(ctx.fake, 1);
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        await settle();
+        const remove = card(wrapper, "remove");
+        expect(remove.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
+        expect(remove.attributes("aria-label")).toBe("Remove");
+        expect(remove.text()).toBe("");
+        const info = card(wrapper, "info");
+        for (const part of ["selection", "chapters", "size", "status"]) {
+            expect(info.find(`[data-test='download-card-${part}']`).exists()).toBe(true);
+        }
+        // The mark says it, so the word is left to screen readers.
+        expect(card(wrapper, "status").classes()).toContain("sr-only");
+        expect(wrapper.find("[data-test='download-badge']").exists()).toBe(true);
+
+        await wrapper.setProps({ selecting: true });
+        expect(wrapper.find("[data-test='download-card-remove']").exists()).toBe(false);
     });
 
     it("opens the download wizard with its stored doc and current selection, instead of playing it", async () => {
@@ -264,28 +337,14 @@ describe("DownloadCard", () => {
         );
     });
 
-    it("opens the sheet from My Downloads to add chapters to an eligible partial download", async () => {
+    it("offers only removal on a partial download, which the card itself manages", async () => {
         const ctx = await setupUi();
         await ctx.fake.start(request(1, { chapterIndices: [0] }));
         for (let i = 0; i < 3; i++) ctx.fake.tick();
-        const content = makeContent({ _id: "content-1", slug: "item-1" });
-        await db.docs.put(content);
-        const wrapper = mountCard(ctx, entryOf(ctx));
-        await vi.waitFor(() => expect(actions(wrapper)).toEqual(["addChapters", "remove"]));
-        expect(card(wrapper, "chapters").text()).toBe("1 of 3 chapters");
-        const openSheet = vi.spyOn(ctx.service, "openSheet");
-        await card(wrapper, "addChapters").trigger("click");
-        expect(openSheet).toHaveBeenCalledWith(expect.objectContaining({ _id: "content-1" }), {
-            context: "downloads",
-        });
-    });
-
-    it("offers no add when the content is not on the device", async () => {
-        const ctx = await setupUi();
-        await ctx.fake.start(request(1, { chapterIndices: [0] }));
-        for (let i = 0; i < 3; i++) ctx.fake.tick();
+        await db.docs.put(makeContent({ _id: "content-1", slug: "item-1" }));
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
+        expect(card(wrapper, "chapters").text()).toBe("1 of 3 chapters");
         expect(actions(wrapper)).toEqual(["remove"]);
     });
 
@@ -366,6 +425,19 @@ describe("DownloadCard", () => {
             );
             expect(actions(wrapper)).toEqual(["remove"]);
             expect(wrapper.find("[data-test='download-card-progress']").exists()).toBe(false);
+            expect(wrapper.get("[data-test='download-badge']").attributes("data-state")).toBe(
+                "attention",
+            );
+        });
+
+        it("waiting for Wi-Fi: explains it without any red, and offers mobile data", async () => {
+            const { wrapper } = await attention({ status: "waiting", reason: "metered" });
+            // Something is still to fetch, so this is not a refresh shown as downloaded.
+            expect(card(wrapper, "status").text()).toBe("Waiting for Wi-Fi");
+            expect(card(wrapper, "attention").text()).toContain("You can use mobile data");
+            expect(card(wrapper, "attention").classes()).not.toContain("text-red-700");
+            expect(card(wrapper, "attention").find("svg").exists()).toBe(false);
+            expect(actions(wrapper)).toContain("useMobileData");
         });
     });
 

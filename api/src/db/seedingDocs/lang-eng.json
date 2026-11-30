@@ -370,7 +370,6 @@
         "downloads.page.delete_failed": "The downloads could not be deleted.",
         "downloads.page.use_mobile_data": "Use mobile data",
         "downloads.page.cancel": "Stop downloading",
-        "downloads.page.add_chapters": "Add chapters",
         "downloads.page.remove": "Remove",
         "downloads.page.remove_title": "Remove this download?",
         "downloads.page.remove_message": "“{title}” will be removed from this device.",
