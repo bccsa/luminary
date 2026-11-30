@@ -83,7 +83,9 @@ describe("downloads strings", () => {
         const sheet = sheetTexts(translator);
         expect(Object.keys(sheet)).toHaveLength(73);
         expect(sheet.freeSpace).toBe("{size} libres");
-        expect(sheet.reopenedHeaderCard).toBe("{done} chapitres sur {total} · {size} sur la carte SD");
+        expect(sheet.reopenedHeaderCard).toBe(
+            "{done} chapitres sur {total} · {size} sur la carte SD",
+        );
         expect(sheet.removeMessage).toBe("« {title} » sera supprimé de cet appareil.");
 
         const notification = notificationTexts(translator, "Titre");

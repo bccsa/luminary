@@ -5,7 +5,7 @@
  * menu, showing the picture or the cover with the transport; minimised, a bar riding on the menu. `MediaPlayerWrapper` stays mounted in the picture area for as long as an item
  * plays, so minimising never restarts it.
  */
-import { rememberHasVideo } from "@/downloads/videoParents";
+import { rememberHasVideo } from "@/media-player/videoParents";
 import { useEventListener } from "@vueuse/core";
 import {
     computed,

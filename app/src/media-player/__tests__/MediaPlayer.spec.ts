@@ -54,6 +54,9 @@ const engine = vi.hoisted(() => ({
     playback: null as any,
     playingSource: undefined as "downloaded" | "online" | undefined,
     keyUnavailable: false,
+    /** A download of the sound alone plays: Video's picture would come from the stream. */
+    videoNeedsStream: false,
+    streamOffersVideo: false,
 }));
 
 vi.mock("@luminary-media-converter/player-web", async () => {
@@ -339,6 +342,12 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                     get keyUnavailable() {
                         return engine.keyUnavailable;
                     },
+                    get videoNeedsStream() {
+                        return engine.videoNeedsStream;
+                    },
+                    get streamOffersVideo() {
+                        return engine.streamOffersVideo;
+                    },
                     player: engine.handle,
                     get inlineActive() {
                         return engine.inlineActive;
@@ -447,6 +456,8 @@ beforeEach(() => {
     engine.playback = null;
     engine.playingSource = undefined;
     engine.keyUnavailable = false;
+    engine.videoNeedsStream = false;
+    engine.streamOffersVideo = false;
     playerNotice.value = null;
     autoplayDownloadedOnly.value = false;
     document.documentElement.classList.remove("lmc-inline-video");
@@ -943,6 +954,81 @@ describe("MediaPlayer", () => {
                 service.entriesRef.value = [{ parentId } as any];
                 return service;
             };
+
+            describe("Video over a download of the sound alone", () => {
+                async function soundDownload(online: boolean) {
+                    engine.videoNeedsStream = true;
+                    engine.streamOffersVideo = online;
+                    engine.playingSource = "downloaded";
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                    // The download's master has no camera of its own: only the stream offers the picture.
+                    engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                    engine.state.activeAngleId = AUDIO;
+                    await flushPromises();
+                }
+
+                it("offers Video, and tells the platform the picture streams, in the app's words", async () =>
+                    narrow(async () => {
+                        await soundDownload(true);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("stream");
+                        expect(sentTexts()).toMatchObject({
+                            videoStreamTitle: "Watch the video online?",
+                            videoStreamDescription: "Only the sound of this video is downloaded.",
+                            videoStreamConfirm: "Watch online",
+                        });
+                    }));
+
+                it("offline, still shows the switch and says the picture cannot be had", async () =>
+                    narrow(async () => {
+                        await soundDownload(false);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("unavailable");
+                    }));
+
+                it("says nothing of where the picture comes from when the picture is at hand", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+
+                it("offers no switch for sound-only content", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(sent().canSwitch).toBe(false);
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+            });
+
+            describe("whether the item has a picture, kept on the device", () => {
+                it("is learnt from the stream as it plays", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(downloadsServiceStub()));
+                        expect(hasVideo(parentId)).toBe(true);
+
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+
+                it("is not learnt from a download, whose cameras are only those it holds", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        engine.playback = { playbackId: "p1" };
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+            });
 
             it.each([
                 [

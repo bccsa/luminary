@@ -19,7 +19,7 @@ import { chapterState, displayedStatus, doneUnitIds, storedBytes } from "./entri
 import { checkFailed, isUnreadable, type Lifecycle } from "./lifecycle";
 import type { DownloadsPlayerHooks } from "./player";
 import { selectionKey } from "./selection";
-import { rememberHasVideo } from "./videoParents";
+import { rememberHasVideo } from "@/media-player/videoParents";
 import type { DownloadsState } from "./state";
 import { notificationTexts, sheetTexts } from "./texts";
 
@@ -435,7 +435,8 @@ export function createSheetController(ctx: SheetContext): SheetController {
         current = sheet;
         // Read already, or a download offline, it opens on its first step rather than on "Preparing".
         const ready =
-            (entryOf(sheet) !== undefined && !state.network.value.online) || read(content).done !== undefined;
+            (entryOf(sheet) !== undefined && !state.network.value.online) ||
+            read(content).done !== undefined;
         if (ready) await prepare(sheet, false);
         try {
             await engine.presentSheet(model(sheet), sheetTexts(deps.translator()));

@@ -23,6 +23,7 @@ import { recordAffinity } from "@/recommendation/affinityStore";
 import { fallbackArtworkDataUrl } from "@/util/fallbackArtwork";
 import { actOnPlayerNotice, dismissPlayerNotice, playerNotice } from "../playerNotice";
 import { downloadsServiceStub, entryOf, playbackOf, timelineOf } from "./downloadsStub";
+import { rememberHasVideo } from "../videoParents";
 
 /**
  * The player's half of downloads: which copy opens, the timeline at the four progress points, the completed mark,
@@ -487,6 +488,21 @@ describe("MediaPlayerWrapper with downloads", () => {
                 expect(native(wrapper).props("source").masterUrl).toContain("luminary://offline/");
             });
 
+            it.each([true, false])(
+                "needs the stream for Video when the item is known to have a picture (online: %s)",
+                async (online) => {
+                    rememberHasVideo(parentId, true);
+                    const wrapper = await playingSoundDownload(online);
+                    expect((wrapper.vm as any).videoNeedsStream).toBe(true);
+                },
+            );
+
+            it("offers no Video for an item not known to have a picture", async () => {
+                rememberHasVideo(parentId, false);
+                const wrapper = await playingSoundDownload(true);
+                expect((wrapper.vm as any).videoNeedsStream).toBe(false);
+            });
+
             it("offers nothing over a download that holds the picture", async () => {
                 const service = downloadsServiceStub({
                     entries: [entryOf(parentId, WIDE_CHAPTERS, [0, 1, 2, 3])],
@@ -495,8 +511,10 @@ describe("MediaPlayerWrapper with downloads", () => {
                 service.hooks.open.mockResolvedValue(
                     playbackOf(timelineOf([{ fullStart: 0, fullEnd: 600, localStart: 0 }], 600)),
                 );
+                rememberHasVideo(parentId, true);
                 const wrapper = await mountWith(service);
                 expect((wrapper.vm as any).streamOffersVideo).toBe(false);
+                expect((wrapper.vm as any).videoNeedsStream).toBe(false);
             });
         });
 
