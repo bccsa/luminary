@@ -676,6 +676,7 @@ watch(
             warmPlaylists(masterUrl);
         startAngleId.value =
             props.startAudio && !props.soundInPlace ? AUDIO_ONLY_ANGLE_ID : undefined;
+        preferredAudioLanguages.value = audioLanguagesToStartWith();
         maxHeight.value = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
         preservePosition.value = false;
         opening.value = opens;
