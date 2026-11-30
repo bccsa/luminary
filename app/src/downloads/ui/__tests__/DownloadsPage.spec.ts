@@ -281,16 +281,13 @@ describe("DownloadsPage", () => {
         expect(inert()).toBe("false");
     });
 
-    it("gives a list the scroll range the bars need to step aside, and an empty page none", async () => {
+    it("adds no height to a list, so one that fits the screen does not scroll", async () => {
         const ctx = await setupUi();
-        const wrapper = mountPage(ctx);
-        const classes = () => wrapper.get("[data-test='downloads-page']").classes();
-        expect(classes()).not.toContain("min-h-[calc(100dvh+18rem)]");
-
         await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
         await settle();
-        expect(classes()).toContain("min-h-[calc(100dvh+18rem)]");
-        expect(classes()).toContain("xl:min-h-0");
+        const classes = wrapper.get("[data-test='downloads-page']").classes();
+        expect(classes.filter((name) => name.includes("min-h-"))).toEqual([]);
     });
 
     it("pins the storage card above the bottom chrome, and gives its place to the selection bar", async () => {
