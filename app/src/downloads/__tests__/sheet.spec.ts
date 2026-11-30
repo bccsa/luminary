@@ -89,6 +89,28 @@ describe("openSheet", () => {
         expect(ready.download).toBeUndefined();
     });
 
+    it("keeps on the device whether the options offer a picture", async () => {
+        const { hasVideo, rememberHasVideo } = await import("@/media-player/videoParents");
+        const parentId = makeContent().parentId;
+        rememberHasVideo(parentId, false);
+        const withVideo = await setup();
+        await withVideo.service.openSheet(makeContent(), { context: "player" });
+        expect(FAKE_OPTIONS.kinds).toContain("video");
+        expect(hasVideo(parentId)).toBe(true);
+
+        const soundOnly = await setup({
+            wrap: (engine) => ({
+                ...engine,
+                options: async (source, selection) => ({
+                    ...(await engine.options(source, selection)),
+                    kinds: ["audio"],
+                }),
+            }),
+        });
+        await soundOnly.service.openSheet(makeContent(), { context: "player" });
+        expect(hasVideo(parentId)).toBe(false);
+    });
+
     it("leaves the source switch out from My Downloads and preselects a chosen chapter", async () => {
         const { fake, service } = await setup();
         await service.openSheet(makeContent(), { context: "downloads", chapter: 1 });
