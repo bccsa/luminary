@@ -38,7 +38,7 @@ Card texts come from the page (`media_player.video_stream_title/description/conf
 To reproduce 70–73: play an item whose **sound only** is downloaded (the dev data has "Saturday youth meeting"),
 open it in Downloaded mode, press Video (71), Watch online (72); for 73 turn the network off
 (`xcrun simctl` has no network switch: use the Mac's Wi-Fi or Network Link Conditioner) and reopen in Downloaded.
-The page only offers Video offline for items it has seen online with video (`app/src/downloads/videoParents.ts`),
+The page only offers Video offline for items it has seen online with video (`app/src/media-player/videoParents.ts`),
 so open the item once online first.
 
 ## Rules

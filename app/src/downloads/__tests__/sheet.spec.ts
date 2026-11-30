@@ -89,6 +89,28 @@ describe("openSheet", () => {
         expect(ready.download).toBeUndefined();
     });
 
+    it("keeps on the device whether the options offer a picture", async () => {
+        const { hasVideo, rememberHasVideo } = await import("@/media-player/videoParents");
+        const parentId = makeContent().parentId;
+        rememberHasVideo(parentId, false);
+        const withVideo = await setup();
+        await withVideo.service.openSheet(makeContent(), { context: "player" });
+        expect(FAKE_OPTIONS.kinds).toContain("video");
+        expect(hasVideo(parentId)).toBe(true);
+
+        const soundOnly = await setup({
+            wrap: (engine) => ({
+                ...engine,
+                options: async (source, selection) => ({
+                    ...(await engine.options(source, selection)),
+                    kinds: ["audio"],
+                }),
+            }),
+        });
+        await soundOnly.service.openSheet(makeContent(), { context: "player" });
+        expect(hasVideo(parentId)).toBe(false);
+    });
+
     it("leaves the source switch out from My Downloads and preselects a chosen chapter", async () => {
         const { fake, service } = await setup();
         await service.openSheet(makeContent(), { context: "downloads", chapter: 1 });
@@ -201,6 +223,23 @@ describe("openSheet", () => {
         await startAll(fake, [1]);
         expect(start).not.toHaveBeenCalled();
         expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.start_failed", "error");
+    });
+
+    it("opens a download at once offline, from what it holds, without reading its source", async () => {
+        const { fake, service, deps } = await setup();
+        await service.openSheet(makeContent(), { context: "player" });
+        await startAll(fake, [0]);
+        fake.tick();
+        fake.tick();
+        fake.setNetwork({ online: false });
+        await flush();
+        vi.mocked(deps.resolveSource).mockClear();
+        const options = vi.spyOn(fake, "options");
+        const present = vi.spyOn(fake, "presentSheet");
+        await service.openSheet(makeContent(), { context: "downloads" });
+        expect(present.mock.calls[0][0]).toMatchObject({ phase: "ready", locked: true });
+        expect(deps.resolveSource).not.toHaveBeenCalled();
+        expect(options).not.toHaveBeenCalled();
     });
 
     it("offers only the downloads on the volume the download goes to for Free up space", async () => {

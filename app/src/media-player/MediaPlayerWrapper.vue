@@ -8,7 +8,7 @@
  * to play, where the decryption key comes from, resume position, and the
  * engagement signals a finished video sends.
  */
-import { hasVideo } from "@/downloads/videoParents";
+import { hasVideo } from "@/media-player/videoParents";
 import {
     computed,
     defineAsyncComponent,
