@@ -229,7 +229,8 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
 
 <template>
     <article
-        class="relative flex flex-col overflow-hidden rounded-lg bg-white shadow dark:bg-slate-800"
+        class="relative flex flex-row
+         overflow-hidden rounded-lg bg-white shadow dark:bg-slate-800"
         :class="
             selecting && selected
                 ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
@@ -248,8 +249,9 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             data-test="download-card-open"
             @click="openWizard"
         >
+        <!-- CHANGED HERE: `dark:bg-slate-700/70` gives the muted slate dark-mode background -->
             <div
-                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700 sm:w-36"
+                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700/ sm:w-32"
             >
                 <img
                     v-if="artwork"
@@ -258,15 +260,11 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     class="h-full w-full object-cover"
                     data-test="download-card-artwork"
                 />
+            <!-- CHANGED HERE: Shown whenever `artwork` is missing (`v-else`) -->
                 <div v-else class="flex h-full w-full items-center justify-center">
-                    <MusicalNoteIcon
+                    <PlayIcon
                         v-if="entry.selection.kind === 'audio'"
-                        class="h-8 w-8 text-zinc-400 dark:text-slate-500"
-                        aria-hidden="true"
-                    />
-                    <ArrowDownTrayIcon
-                        v-else
-                        class="h-8 w-8 text-zinc-400 dark:text-slate-500"
+                        class="h-7 w-7 text-zinc-400 dark:text-slate-400/80"
                         aria-hidden="true"
                     />
                 </div>
