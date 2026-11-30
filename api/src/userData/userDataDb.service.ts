@@ -10,6 +10,7 @@ import { UserActivityDto } from "../dto/UserActivityDto";
 import { isEqualDoc } from "../util/isEqualDoc";
 import { loadIndexNames } from "../db/indexNameRegistry";
 import { USER_ACTIVITY_TYPES } from "./activityIdentity";
+import { isSameActivity } from "./activityEquality";
 import { USER_DESIGN_DOCS_DIR } from "../db/databaseAssets";
 
 let indexNames: ReadonlySet<string>;
@@ -114,26 +115,27 @@ export class UserDataDbService {
         maxRetries = 50,
     ): Promise<{ stale: boolean; doc: UserActivityDto }> {
         this.assertEnabled();
-        return this.write(owner, doc, maxRetries);
-    }
-
-    private async write(
-        owner: string,
-        doc: UserActivityDto,
-        maxRetries = 50,
-    ): Promise<{ stale: boolean; doc: UserActivityDto }> {
         const id = `${owner}:${doc._id}`;
         for (let attempt = 0; ; attempt++) {
-            const stored = await this.read(id);
-            if (stored?.activityTimeUtc > doc.activityTimeUtc) return { stale: true, doc: stored };
-            const candidate = { ...doc, _id: id };
-            if (isEqualDoc(stored, candidate)) return { stale: false, doc: stored };
-            candidate.updatedTimeUtc = Date.now();
-            if (stored?._rev) candidate._rev = stored._rev;
-            else delete candidate._rev;
+            let stored: UserActivityDto | undefined;
             try {
-                const result = await this.connection.insert(candidate);
-                return { stale: false, doc: { ...candidate, _rev: result.rev } };
+                stored = await this.connection.get(id);
+            } catch (error) {
+                if (error.statusCode !== 404) throw error;
+            }
+            if (stored?.activityTimeUtc > doc.activityTimeUtc) return { stale: true, doc: stored };
+            if (isSameActivity(stored, doc, id)) return { stale: false, doc: stored };
+            // Fixed key order keeps one object shape; an undefined _rev is omitted on the wire.
+            const candidate = {
+                ...doc,
+                _id: id,
+                _rev: stored?._rev,
+                updatedTimeUtc: Date.now(),
+            } as UserActivityDto;
+            try {
+                // Copy rather than mutate: the driver may still hold the body it was given.
+                const { rev } = await this.connection.insert(candidate);
+                return { stale: false, doc: { ...candidate, _rev: rev } };
             } catch (error) {
                 if (error.statusCode !== 409 || attempt >= maxRetries) throw error;
                 await new Promise((resolve) =>
