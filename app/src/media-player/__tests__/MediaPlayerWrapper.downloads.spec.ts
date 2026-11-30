@@ -18,10 +18,15 @@ import {
     mediaProgressKey,
     syncContentProgressFromStorage,
 } from "@/contentProgress";
-import { dataSaverOverride, playOnlineOverride, preferredSource } from "../mediaPlayer";
+import {
+    dataSaverOverride,
+    mediaPlayerItem,
+    playOnlineOverride,
+    preferredSource,
+} from "../mediaPlayer";
 import { recordAffinity } from "@/recommendation/affinityStore";
 import { fallbackArtworkDataUrl } from "@/util/fallbackArtwork";
-import { actOnPlayerNotice, dismissPlayerNotice, playerNotice } from "../playerNotice";
+import { actOnPlayerNotice, playerNotice } from "../playerNotice";
 import { downloadsServiceStub, entryOf, playbackOf, timelineOf } from "./downloadsStub";
 import { rememberHasVideo } from "../videoParents";
 
@@ -671,7 +676,12 @@ describe("MediaPlayerWrapper with downloads", () => {
             await new Promise((r) => setTimeout(r));
             await flushPromises();
 
-            // Paused, with nothing chosen against the download, it switches as more being ready does.
+            // With nothing chosen against the download, it is offered as more being ready offers it.
+            expect(playerNotice.value?.text).toBe(
+                "This is downloaded now. Play the downloaded copy to save data?",
+            );
+            actOnPlayerNotice(playerNotice.value!.id);
+            await flushPromises();
             expect(service.hooks.open).toHaveBeenCalledTimes(opens + 1);
             expect(native(wrapper).props("source").masterUrl).toContain("pb-more");
         });
@@ -1299,6 +1309,11 @@ describe("MediaPlayerWrapper with downloads", () => {
 
             service.hooks.moreReady(parentId);
             await flushPromises();
+            expect(playerNotice.value?.text).toBe(
+                "This is downloaded now. Play the downloaded copy to save data?",
+            );
+            actOnPlayerNotice(playerNotice.value!.id);
+            await flushPromises();
 
             const source = native(wrapper).props("source");
             expect(source.masterUrl).toContain("pb-stored");
@@ -1391,10 +1406,19 @@ describe("MediaPlayerWrapper with downloads", () => {
             service.entriesRef.value = [entryOf(parentId, WIDE_CHAPTERS, [2])];
             service.hooks.moreReady(parentId);
             await flushPromises();
+            // Offered rather than switched to: the viewer chooses, and is asked once.
+            expect(playerNotice.value?.text).toBe(
+                "This is downloaded now. Play the downloaded copy to save data?",
+            );
+            actOnPlayerNotice(playerNotice.value!.id);
+            await flushPromises();
 
             const source = native(wrapper).props("source");
             expect(source.masterUrl).toContain("pb-stored");
             expect(source.startPosition).toBe(50);
+            service.hooks.moreReady(parentId);
+            await flushPromises();
+            expect(playerNotice.value).toBeNull();
         });
     });
 
@@ -1450,6 +1474,24 @@ describe("MediaPlayerWrapper with downloads", () => {
 
             expect(service.hooks.open).toHaveBeenCalledTimes(1);
             expect(native(wrapper).props("source").masterUrl).toContain("https://");
+        });
+    });
+
+    describe("a download the viewer removes while it plays", () => {
+        it("closes the player for its own download, and not for another", async () => {
+            const service = downloadsServiceStub();
+            service.hooks.open.mockResolvedValue(
+                playbackOf(timelineOf(WIDE_SPANS, 600), { playbackId: "pb-r", downloadId: "dl-r" }),
+            );
+            const wrapper = await mountWith(service);
+            await loaded(wrapper);
+            mediaPlayerItem.value = { content: wrapper.props("content"), language: null };
+
+            service.hooks.stopRequested("dl-other");
+            expect(mediaPlayerItem.value).not.toBeNull();
+
+            service.hooks.stopRequested("dl-r");
+            expect(mediaPlayerItem.value).toBeNull();
         });
     });
 
@@ -1846,6 +1888,11 @@ describe("MediaPlayerWrapper with downloads", () => {
 
             service.hooks.moreReady(parentId);
             await flushPromises();
+            expect(playerNotice.value?.text).toBe(
+                "This is downloaded now. Play the downloaded copy to save data?",
+            );
+            actOnPlayerNotice(playerNotice.value!.id);
+            await flushPromises();
 
             const source = native(wrapper).props("source");
             expect(source.masterUrl).toContain("pb-more");
@@ -1921,6 +1968,11 @@ describe("MediaPlayerWrapper with downloads", () => {
             );
 
             service.hooks.moreReady(parentId);
+            await flushPromises();
+            expect(playerNotice.value?.text).toBe(
+                "This is downloaded now. Play the downloaded copy to save data?",
+            );
+            actOnPlayerNotice(playerNotice.value!.id);
             await flushPromises();
 
             expect(playerNotice.value).toBeNull();

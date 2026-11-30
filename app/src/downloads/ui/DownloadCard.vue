@@ -32,7 +32,7 @@ type Props = {
     /** The list is choosing downloads to delete: a tap selects instead of opening the wizard. */
     selecting?: boolean;
     selected?: boolean;
-    /** The player is playing this download, so it cannot be deleted now. */
+    /** The player is playing this download: removing it stops playback first. */
     playing?: boolean;
 };
 const props = withDefaults(defineProps<Props>(), {
@@ -165,7 +165,7 @@ async function remove() {
     await run(async () => {
         let result;
         try {
-            [result] = await service!.remove([id.value]);
+            [result] = await service!.remove([id.value], { stopPlaying: props.playing });
         } catch {
             result = undefined;
         }
@@ -378,9 +378,17 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
         <LDialog
             v-model:open="confirmingRemove"
             :title="t('downloads.page.remove_title')"
-            :description="t('downloads.page.remove_message', { title })"
+            :description="
+                playing
+                    ? t('downloads.page.remove_playing_message', { title })
+                    : t('downloads.page.remove_message', { title })
+            "
             :primary-action="remove"
-            :primary-button-text="t('downloads.page.remove_confirm')"
+            :primary-button-text="
+                playing
+                    ? t('downloads.page.remove_playing_confirm')
+                    : t('downloads.page.remove_confirm')
+            "
             :secondary-action="() => (confirmingRemove = false)"
             :secondary-button-text="t('downloads.page.dialog_cancel')"
             context="danger"

@@ -33,6 +33,7 @@ import { warmFetch, warmPlaylists } from "./playlistWarm";
 import { isYouTubeLink } from "@/util/youtube";
 import { appLanguagesPreferredAsRef, isDarkTheme, queryParams } from "@/globalConfig";
 import {
+    closeMediaPlayer,
     playbackDataSaverLevel,
     playbackDataSaverOn,
     playOnlineOverride,
@@ -675,6 +676,7 @@ watch(
             warmPlaylists(masterUrl);
         startAngleId.value =
             props.startAudio && !props.soundInPlace ? AUDIO_ONLY_ANGLE_ID : undefined;
+        preferredAudioLanguages.value = audioLanguagesToStartWith();
         maxHeight.value = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
         preservePosition.value = false;
         opening.value = opens;
@@ -1374,13 +1376,44 @@ function onMoreReady(parentId: string) {
     }
     if (closedPlaybackId || !playingThisContent() || prefersOnline()) return;
     if (switchable()) {
-        void switchToDownload();
+        // Already on the download, it takes in the new chapters; while streaming, the viewer chooses.
+        if (playback.value) void switchToDownload();
+        else offerDownload();
         return;
     }
     // The part playing is no longer on the device.
     if (!playback.value) return;
     if (online() && mediaSource.value) streamInstead(streamPosition());
     else void switchToDownload(true);
+}
+
+/** The item whose download was offered while it streamed: asked once, whatever the answer. */
+let offeredFor: string | undefined;
+let downloadOffer: string | undefined;
+watch(
+    () => props.content.parentId,
+    () => {
+        offeredFor = undefined;
+        if (downloadOffer) clearPlayerNotice(downloadOffer);
+        downloadOffer = undefined;
+    },
+);
+
+/** Streaming, and the chapter playing is now downloaded in full: offer to play that copy instead. */
+function offerDownload() {
+    const parentId = props.content.parentId;
+    if (offeredFor === parentId) return;
+    offeredFor = parentId;
+    downloadOffer = showPlayerNotice({
+        text: textOr(
+            "downloads.now_playing.switch_offer",
+            "This is downloaded now. Play the downloaded copy to save data?",
+        ),
+        action: {
+            label: textOr("downloads.now_playing.switch_offer_action", "Play downloaded"),
+            run: () => void switchToDownload(true),
+        },
+    });
 }
 
 function switchable(): boolean {
@@ -1410,6 +1443,8 @@ watch(
 async function switchToDownload(chosen = false): Promise<boolean> {
     if (switchAsked) clearPlayerNotice(switchAsked);
     switchAsked = undefined;
+    if (downloadOffer) clearPlayerNotice(downloadOffer);
+    downloadOffer = undefined;
     const content = props.content;
     const hooks = downloadsPlayer();
     if (!hooks || (!chosen && (closedPlaybackId || !switchable()))) return false;
@@ -1462,6 +1497,13 @@ async function chooseDownload(): Promise<boolean> {
         }
     }
     return loaded;
+}
+
+/** The viewer is removing the download that plays: the player closes, which releases its session. */
+function onStopRequested(downloadId: string) {
+    if (playback.value?.downloadId !== downloadId) return;
+    flushProgress();
+    closeMediaPlayer();
 }
 
 /** The engine stopped the session itself: playback of it ends, and the viewer is told why. */
@@ -1639,6 +1681,7 @@ watch(
             service.player.onMoreReady(onMoreReady),
             service.player.onClosed(onClosed),
             service.player.onSourceChosen(onSourceChosen),
+            service.player.onStopRequested(onStopRequested),
         ];
         onCleanup(() => stops.forEach((stop) => stop()));
     },

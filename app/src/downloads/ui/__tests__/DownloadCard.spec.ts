@@ -194,25 +194,31 @@ describe("DownloadCard", () => {
         expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: true });
     });
 
-    it("removes after confirming, and says so when the download is playing", async () => {
+    it("asks before stopping a download that plays, then stops it and removes it", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
-        await ctx.service.player.open(makeContent({ parentId: "post-1" }), {
+        const playback = await ctx.service.player.open(makeContent({ parentId: "post-1" }), {
             preferOnline: false,
         });
+        const stopped = vi.fn(() => void playback?.close());
+        ctx.service.player.onStopRequested(stopped);
         const wrapper = mountCard(ctx, entryOf(ctx), { playing: true });
         expect(card(wrapper, "playing").text()).toBe("Playing");
         const remove = vi.spyOn(ctx.service, "remove");
         const notify = vi.spyOn(ctx.notifications, "addNotification");
         await card(wrapper, "remove").trigger("click");
         expect(remove).not.toHaveBeenCalled();
-        expect(wrapper.text()).toContain("“Item 1” will be removed from this device.");
-        await wrapper.get("[data-test='modal-primary-button']").trigger("click");
-        await settle();
-        expect(remove).toHaveBeenCalledWith(["d1"]);
-        expect(notify).toHaveBeenCalledWith(
-            expect.objectContaining({ title: "“Item 1” is playing and was kept." }),
+        expect(wrapper.text()).toContain(
+            "“Item 1” is playing right now. Removing it stops playback and deletes it from this device.",
         );
+        const confirm = wrapper.get("[data-test='modal-primary-button']");
+        expect(confirm.text()).toBe("Stop and remove");
+        await confirm.trigger("click");
+        await settle();
+        expect(remove).toHaveBeenCalledWith(["d1"], { stopPlaying: true });
+        expect(stopped).toHaveBeenCalledWith("d1");
+        expect(notify).not.toHaveBeenCalled();
+        expect(ctx.service.entries.value).toEqual([]);
     });
 
     it("says nothing when the engine no longer holds the download it removes", async () => {

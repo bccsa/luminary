@@ -39,7 +39,7 @@ const sections = computed(() =>
         : groupByActivityDate(sorted.value, (entry) => entry.createdAt),
 );
 
-/** The download the player is playing now, which the engine will not delete. */
+/** The download the player is playing now: deleting it stops playback first. */
 const playingId = computed(() => {
     // What the viewer hears: a session an open of the same item is replacing still plays, and is still held.
     const playing = service?.player.heard?.value;
@@ -75,13 +75,9 @@ watch(sorted, (entries) => {
 const selectedEntries = computed(() =>
     sorted.value.filter((entry) => selected.value.has(entry.downloadId)),
 );
-const skipped = computed(
-    () => new Set(playingId.value && selected.value.has(playingId.value) ? [playingId.value] : []),
-);
-const freed = computed(() => freedBytes(selectedEntries.value, skipped.value));
-const deletable = computed(() =>
-    selectedEntries.value.filter((entry) => !skipped.value.has(entry.downloadId)),
-);
+const stopsPlaying = computed(() => !!playingId.value && selected.value.has(playingId.value));
+const freed = computed(() => freedBytes(selectedEntries.value, new Set()));
+const deletable = selectedEntries;
 
 const size = (bytes: number) => formatBytes(bytes, locale.value);
 const confirming = ref(false);
@@ -95,20 +91,24 @@ async function deleteSelected() {
     confirming.value = false;
     if (!service || deleting.value) return;
     const doomed: DownloadEntry[] = deletable.value;
-    const kept = selectedEntries.value.filter((entry) => skipped.value.has(entry.downloadId));
     deleting.value = true;
     try {
-        const results = doomed.length ? await service.remove(doomed.map((e) => e.downloadId)) : [];
+        const results = doomed.length
+            ? await service.remove(
+                  doomed.map((e) => e.downloadId),
+                  { stopPlaying: true },
+              )
+            : [];
         const total = results.reduce((sum, r) => sum + (r.removed ? r.freedBytes : 0), 0);
         const entryOf = (downloadId: string) => doomed.find((e) => e.downloadId === downloadId);
         // The engine holds no such download: nothing of it is left on the device.
         const refused = results.filter((r) => !r.removed && r.code !== "unknown-download");
-        // The engine refuses a download being played too, should the player have opened one meanwhile.
+        // Still refused when the player did not let go of it in time.
         const locked = refused
             .filter((r) => r.code === "locked")
             .map((r) => entryOf(r.downloadId))
             .filter((e): e is DownloadEntry => Boolean(e));
-        for (const entry of [...kept, ...locked]) {
+        for (const entry of locked) {
             notify(t("downloads.page.kept_playing", { title: entry.content.title }));
         }
         for (const result of refused.filter((r) => r.code !== "locked")) {
@@ -301,11 +301,11 @@ onMounted(async () => {
                         </span>
                     </p>
                     <p
-                        v-if="skipped.size"
+                        v-if="stopsPlaying"
                         class="text-xs text-zinc-500 dark:text-slate-400"
-                        data-test="downloads-selection-skips"
+                        data-test="downloads-selection-stops"
                     >
-                        {{ t("downloads.page.skips_playing") }}
+                        {{ t("downloads.page.stops_playing") }}
                     </p>
                 </div>
                 <LButton

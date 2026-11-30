@@ -462,7 +462,7 @@ export const mockLanguageDtoEng: LanguageDto = {
         "downloads.page.selection": "Selected downloads",
         "downloads.page.selected": "{count} selected",
         "downloads.page.frees": "frees {size}",
-        "downloads.page.skips_playing": "The download being played is kept.",
+        "downloads.page.stops_playing": "The download that is playing will stop and be removed.",
         "downloads.page.delete_selected": "Delete",
         "downloads.page.delete_title": "Delete the selected downloads?",
         "downloads.page.delete_message": "This frees {size} on this device.",
@@ -488,6 +488,9 @@ export const mockLanguageDtoEng: LanguageDto = {
         "downloads.page.remove_title": "Remove this download?",
         "downloads.page.remove_message": "“{title}” will be removed from this device.",
         "downloads.page.remove_confirm": "Remove",
+        "downloads.page.remove_playing_message":
+            "“{title}” is playing right now. Removing it stops playback and deletes it from this device.",
+        "downloads.page.remove_playing_confirm": "Stop and remove",
         "downloads.page.attention.no_space":
             "There is not enough space. Free up space, then resume.",
         "downloads.page.attention.interrupted": "The download was interrupted. Resume to continue.",
