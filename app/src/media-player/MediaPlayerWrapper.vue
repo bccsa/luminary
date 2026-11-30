@@ -611,7 +611,7 @@ function syncDataSaverCap(): boolean {
     const state = player.value?.state;
     const headingFor =
         state?.activeAngleId === AUDIO_ONLY_ANGLE_ID
-            ? state.activeAngleId
+            ? state?.activeAngleId
             : (state?.videoAngleId ?? state?.activeAngleId);
     startAngleId.value = headingFor ?? startAngleId.value;
     preservePosition.value = true;

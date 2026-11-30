@@ -20,6 +20,7 @@ import type {
     DownloadsEngine,
     DownloadsEngineErrorCode,
     DownloadsEngineEvents,
+    DownloadSelection,
 } from "@/build-time/contracts/downloads/contract";
 import { buildTimeline, spansFor } from "./fakeTimeline";
 import { selectionKey } from "./selection";
