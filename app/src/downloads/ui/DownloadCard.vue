@@ -26,6 +26,8 @@ import { displayedStatus, plannedBytes, remainingBytes, statusKey, storedBytes }
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
 import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
+// Right below: import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
+import DownloadStatusBadge from "./DownloadBadge.vue";
 
 type Props = {
     entry: DownloadEntry;
@@ -35,6 +37,22 @@ type Props = {
     /** The player is playing this download: removing it stops playback first. */
     playing?: boolean;
 };
+
+type ButtonMode = "remove" | "contextual";
+
+const actionButtons = computed(() =>
+    view.value.actions.map((action) => {
+        const mode: ButtonMode = action === "remove" ? "remove" : "contextual";
+        return {
+            action,
+            mode,
+            icon: ACTIONS[action].icon,
+            variant: mode === "remove" ? ("tertiary" as const) : ("secondary" as const),
+            label: t(ACTIONS[action].key),
+        };
+    }),
+);
+
 const props = withDefaults(defineProps<Props>(), {
     selecting: false,
     selected: false,
@@ -78,13 +96,13 @@ const sizeText = computed(() => {
         : size(planned);
 });
 
-function languageName(code: string): string {
+/*function languageName(code: string): string {
     try {
         return new Intl.DisplayNames([locale.value], { type: "language" }).of(code) ?? code;
     } catch {
         return code;
     }
-}
+}*/
 
 const selectionText = computed(() => {
     const selection = props.entry.selection;
@@ -94,7 +112,7 @@ const selectionText = computed(() => {
             : t("downloads.page.kind_video"),
     ];
     if (selection.kind === "video" && selection.qualityId) parts.push(`${selection.qualityId}p`);
-    if (selection.audioLanguage) parts.push(languageName(selection.audioLanguage));
+   // if (selection.audioLanguage) parts.push(languageName(selection.audioLanguage));
     return parts.join(" · ");
 });
 
@@ -113,6 +131,26 @@ const view = computed(() =>
         canAddChapters: Boolean(service?.capabilities.sheet && eligible?.value),
     }),
 );
+
+const storageLabel = computed(() => {
+    const fromView = view.value as { storageLabel?: string; volumeLabel?: string };
+    if (fromView.storageLabel) return fromView.storageLabel;
+    if (fromView.volumeLabel) return fromView.volumeLabel;
+
+    const entryWithVolume = props.entry as { volumeId?: string; storage?: string };
+    const volumes = service?.storage.value?.volumes ?? [];
+    const matched = volumes.find((v) => v.id === entryWithVolume.volumeId);
+    const kind = matched?.kind ?? entryWithVolume.storage;
+
+    if (!kind) return null;
+    if (kind === "removable" || kind === "sd" || kind === "sd_card") {
+        return t("downloads.page.storage_sd");
+    }
+    if (kind === "internal" || kind === "phone") {
+        return t("downloads.page.storage_phone");
+    }
+    return null;
+});
 
 const artwork = ref<string | undefined>(undefined);
 watch(
@@ -229,8 +267,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
 
 <template>
     <article
-        class="relative flex flex-row
-         overflow-hidden rounded-lg bg-white shadow dark:bg-slate-800"
+        class="relative flex flex-row items-stretch overflow-hidden rounded-lg bg-white shadow ring-1 ring-zinc-950/10 dark:bg-slate-800 dark:ring-white/10"
         :class="
             selecting && selected
                 ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
@@ -251,7 +288,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
         >
         <!-- CHANGED HERE: `dark:bg-slate-700/70` gives the muted slate dark-mode background -->
             <div
-                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700/ sm:w-32"
+                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700/70 sm:w-32"
             >
                 <img
                     v-if="artwork"
@@ -262,8 +299,13 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 />
             <!-- CHANGED HERE: Shown whenever `artwork` is missing (`v-else`) -->
                 <div v-else class="flex h-full w-full items-center justify-center">
-                    <PlayIcon
+                    <MusicalNoteIcon
                         v-if="entry.selection.kind === 'audio'"
+                        class="h-7 w-7 text-zinc-400 dark:text-slate-400/80"
+                        aria-hidden="true"
+                    />
+                    <PlayIcon
+                        v-else
                         class="h-7 w-7 text-zinc-400 dark:text-slate-400/80"
                         aria-hidden="true"
                     />
@@ -293,17 +335,47 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     {{ title }}
                 </h3>
                 <p
-                    class="text-xs text-zinc-500 dark:text-slate-400"
+                    class="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-slate-400"
                     data-test="download-card-selection"
                 >
-                    {{ selectionText }}
+                    <ArrowDownTrayIcon
+                        class="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400"
+                        aria-hidden="true"
+                    />
+                    <template v-if="transferring">
+                        <span class="font-medium text-zinc-700 dark:text-slate-200">{{ percent }}%</span>
+                        <span aria-hidden="true">·</span>
+                        <span class="tabular-nums" data-test="download-card-size">{{ sizeText }}</span>
+                    </template>
+                    <template v-else>
+                        <span>{{ selectionText }}</span>
+                        <template v-if="chapters">
+                            <span aria-hidden="true">·</span>
+                            <span data-test="download-card-chapters">
+                                {{ t("downloads.page.chapters", chapters) }}
+                            </span>
+                        </template>
+                        <span aria-hidden="true">·</span>
+                        <span class="tabular-nums" data-test="download-card-size">{{ sizeText }}</span>
+                    </template>
+                    <!--<span>{{ selectionText }}</span>
+                        {{ selectionText }}
                     <template v-if="chapters">
                         ·
                         <span data-test="download-card-chapters">{{
                             t("downloads.page.chapters", chapters)
                         }}</span>
-                    </template>
+                    </template>-->
                 </p>
+
+            <!--    <div v-if="storageLabel" class="pt-0.5"
+                    <span
+                        class="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-600 dark:bg-slate-700/80 dark:text-slate-300"
+                        data-test="download-card-storage"
+                    >
+                        {{ storageLabel }}
+                    </span>
+                </div>-->
                 <p
                     class="flex flex-wrap items-center gap-x-2 text-xs text-zinc-600 dark:text-slate-300"
                 >
@@ -337,6 +409,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             </div>
         </component>
 
+        <!--
         <div
             v-if="!selecting && view.actions.length"
             class="flex flex-wrap gap-2 border-t border-zinc-100 px-3 py-2 dark:border-slate-700"
@@ -355,8 +428,27 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             >
                 {{ t(ACTIONS[action].key) }}
             </LButton>
-        </div>
+        </div>-->
 
+        <div
+            v-if="!selecting && actionButtons.length"
+            class="flex shrink-0 items-start gap-1 p-2.5"
+            role="group"
+            :aria-label="t('downloads.page.actions', { title })"
+        >
+            <LButton
+                v-for="btn in actionButtons"
+                :key="btn.action"
+                size="sm"
+                variant="tertiary"
+                :icon="btn.icon"
+                :disabled="busy"
+                :aria-label="t(btn.label)"
+                :title="t(btn.label)"
+                :data-test="`download-card-${btn.action}`"
+                @click.stop="act(btn.action)"
+            />
+        </div>
         <div
             v-if="transferring"
             class="absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-zinc-200 dark:bg-slate-600"
