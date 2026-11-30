@@ -5,6 +5,7 @@ import { db, useDexieLiveQuery, type ContentDto } from "luminary-shared";
 import {
     ArrowDownTrayIcon,
     ArrowPathIcon,
+    CheckIcon,
     ExclamationTriangleIcon,
     KeyIcon,
     MusicalNoteIcon,
@@ -17,8 +18,8 @@ import {
 } from "@heroicons/vue/20/solid";
 import LButton from "@/components/button/LButton.vue";
 import LDialog from "@/components/common/LDialog.vue";
+import DownloadBadge from "./DownloadBadge.vue";    
 import { useNotificationStore } from "@/stores/notification";
-import { openMediaPlayer } from "@/media-player/mediaPlayer";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadEntry } from "@/build-time/contracts/downloads/contract";
 import { contentFromSnapshot } from "../content";
@@ -29,7 +30,7 @@ import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
 
 type Props = {
     entry: DownloadEntry;
-    /** The list is choosing downloads to delete: a tap selects instead of playing. */
+    /** The list is choosing downloads to delete: a tap selects instead of opening the wizard. */
     selecting?: boolean;
     selected?: boolean;
     /** The player is playing this download, so it cannot be deleted now. */
@@ -94,7 +95,7 @@ const selectionText = computed(() => {
             : t("downloads.page.kind_video"),
     ];
     if (selection.kind === "video" && selection.qualityId) parts.push(`${selection.qualityId}p`);
-    if (selection.audioLanguage) parts.push(languageName(selection.audioLanguage));
+    //if (selection.audioLanguage) parts.push(languageName(selection.audioLanguage));
     return parts.join(" · ");
 });
 
@@ -128,16 +129,15 @@ watch(
     { immediate: true },
 );
 
-/** The content page, when its doc is on the device: without it the route would not resolve offline. */
-const route = computed(() =>
-    stored.value?.slug ? { name: "content", params: { slug: stored.value.slug } } : undefined,
-);
-
-/** Plays the item in the app's player, from the stored doc or, without it, a stand-in made from the download. */
-function play() {
-    if (props.selecting) return;
-    openMediaPlayer(stored.value ?? contentFromSnapshot(props.entry), undefined, {
-        audio: props.entry.selection.kind === "audio",
+/**
+ * Opens the download wizard for this entry, as if its control had been tapped in the player: a tap on the
+ * card manages the download instead of playing it. `selection` hints the wizard with what is already held.
+ */
+function openWizard() {
+    if (props.selecting || !service) return;
+    void service.openSheet(stored.value ?? contentFromSnapshot(props.entry), {
+        context: "downloads",
+        selection: props.entry.selection,
     });
 }
 
@@ -226,27 +226,63 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     addChapters: { key: "downloads.page.add_chapters", icon: PlusIcon },
     remove: { key: "downloads.page.remove", icon: TrashIcon },
 };
+/*
+const storageLabel = computed(() => {
+    const fromView = view.value as { storageLabel?: string; volumeLabel?: string };
+    if (fromView.storageLabel) return fromView.storageLabel;
+    if (fromView.volumeLabel) return fromView.volumeLabel;
+
+    const entryWithVolume = props.entry as { volumeId?: string; storage?: string };
+    const volumes = service?.storage.value?.volumes ?? [];
+    const matched = volumes.find((v) => v.id === entryWithVolume.volumeId);
+    const kind = matched?.kind ?? entryWithVolume.storage;
+
+    if (!kind) return null;
+    if (kind === "removable" || kind === "sd" || kind === "sd_card") {
+        return t("downloads.page.storage_sd");
+    }
+    if (kind === "internal" || kind === "phone") {
+        return t("downloads.page.storage_phone");
+    }
+    return null;
+});*/
 </script>
 
 <template>
     <article
-        class="relative flex flex-col overflow-hidden rounded-lg bg-white shadow ring-1 ring-zinc-950/10 dark:bg-slate-800 dark:ring-white/10"
+<<<<<<< Updated upstream
+        class="relative flex flex-col overflow-hidden rounded-lg bg-white shadow dark:bg-slate-800"
+        :class="
+            selecting && selected
+                ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
+                : 'ring-1 ring-zinc-950/10 dark:ring-white/10'
+        "
+=======
+        class="relative flex flex-row items-stretch overflow-hidden rounded-lg bg-white shadow ring-1 ring-zinc-950/10 dark:bg-slate-800 dark:ring-white/10"
         :class="{ 'ring-2 ring-yellow-500 dark:ring-yellow-400': selecting && selected }"
+>>>>>>> Stashed changes
         :aria-label="title"
         :data-download-id="entry.downloadId"
         :data-status="entry.status"
         data-test="download-card"
     >
         <component
+<<<<<<< Updated upstream
+            :is="selecting ? 'label' : 'button'"
+            v-bind="selecting ? {} : { type: 'button' }"
+            class="ease-out-expo group flex min-h-24 w-full gap-3 text-left transition"
+=======
             :is="selecting ? 'label' : route ? 'RouterLink' : 'button'"
             v-bind="selecting ? {} : route ? { to: route } : { type: 'button' }"
-            class="ease-out-expo group flex min-h-24 w-full gap-3 text-left transition"
+            class="ease-out-expo group flex min-h-24 min-w-0 flex-1 gap-3.5 text-left transition"
+>>>>>>> Stashed changes
             :class="selecting ? 'cursor-pointer' : 'hover:brightness-[1.15]'"
             data-test="download-card-open"
-            @click="play"
+            @click="openWizard"
         >
+        <!-- CHANGED HERE: `dark:bg-slate-700/70` gives the muted slate dark-mode background -->
             <div
-                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700 sm:w-36"
+                class="relative w-28 shrink-0 overflow-hidden bg-zinc-200 dark:bg-slate-700/70 sm:w-32"
             >
                 <img
                     v-if="artwork"
@@ -255,26 +291,28 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     class="h-full w-full object-cover"
                     data-test="download-card-artwork"
                 />
+                <!-- CHANGED HERE: Shown whenever `artwork` is missing (`v-else`) -->
                 <div v-else class="flex h-full w-full items-center justify-center">
-                    <MusicalNoteIcon
-                        v-if="entry.selection.kind === 'audio'"
-                        class="h-8 w-8 text-zinc-400 dark:text-slate-500"
-                        aria-hidden="true"
-                    />
-                    <ArrowDownTrayIcon
-                        v-else
-                        class="h-8 w-8 text-zinc-400 dark:text-slate-500"
+                    <PlayIcon
+                        class="h-7 w-7 text-zinc-400 dark:text-slate-400/80"
                         aria-hidden="true"
                     />
                 </div>
                 <input
                     v-if="selecting"
                     type="checkbox"
-                    class="absolute left-2 top-2 h-5 w-5 rounded border-zinc-300 text-yellow-500 focus:ring-yellow-500 dark:border-slate-500 dark:bg-slate-600"
+                    class="absolute left-2 top-2 h-6 w-6 cursor-pointer appearance-none rounded-full border-2 border-white bg-white/80 shadow ring-1 ring-zinc-950/20 checked:border-yellow-500 checked:bg-yellow-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 dark:border-slate-300 dark:bg-slate-800/70 dark:checked:border-yellow-400 dark:checked:bg-yellow-400 dark:focus-visible:outline-yellow-400"
                     :checked="selected"
                     :aria-label="t('downloads.page.select_item', { title })"
                     data-test="download-card-select"
                     @change="emit('toggle')"
+                />
+                <!-- A box without the native look has no tick of its own. -->
+                <CheckIcon
+                    v-if="selecting && selected"
+                    class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-white"
+                    aria-hidden="true"
+                    data-test="download-card-check"
                 />
             </div>
 
@@ -284,18 +322,42 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 >
                     {{ title }}
                 </h3>
+                <!-- CHANGED: Single metadata line with `·` separators -->
                 <p
                     class="text-xs text-zinc-500 dark:text-slate-400"
                     data-test="download-card-selection"
                 >
-                    {{ selectionText }}
-                    <template v-if="chapters">
-                        ·
-                        <span data-test="download-card-chapters">{{
-                            t("downloads.page.chapters", chapters)
-                        }}</span>
-                    </template>
+                    <ArrowDownTrayIcon
+                        class="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400"
+                        aria-hidden="true"
+                    />                    
+                    <template v-if="transferring">                       
+                        <span class="font-medium text-zinc-700 dark:text-slate-200">{{ percent }}%</span>
+                        <span aria-hidden="true"> · </span>
+                        <span class="tabular-nums" data-test="download-card-size">{{ sizeText }}</span>
+                    </template>   
+                    <template v-else>
+                        <span>{{ selectionText }}</span>
+                        <template v-if="chapters">
+                            <span aria-hidden="true"> · </span>
+                            <span data-test="download-card-chapters">
+                                {{ t("downloads.page.chapters", chapters) }}
+                            </span>
+                        </template>
+                        <span aria-hidden="true"> · </span>
+                        <span class="tabular-nums" data-test="download-card-size">{{ sizeText }}</span>
+                    </template>  
+                    <!--                                 
+                    <span
+                        v-if="playing"
+                        class="text-yellow-700 dark:text-yellow-400"
+                        data-test="download-card-playing"
+                    >
+                        · {{ t("downloads.page.playing") }}
+                    </span>
+                    --> 
                 </p>
+                <!--
                 <p
                     class="flex flex-wrap items-center gap-x-2 text-xs text-zinc-600 dark:text-slate-300"
                 >
@@ -313,7 +375,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     >
                         {{ sizeText }}
                     </span>
-                </p>
+                </p>-->
                 <p
                     v-if="view.attention"
                     class="flex items-start gap-1 text-xs text-red-700 dark:text-red-400"
@@ -329,7 +391,30 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             </div>
         </component>
 
+        <!-- CHANGED: Top-right remove button using `TrashIcon` (already imported) -->
         <div
+            v-if="!selecting && view.actions.includes('remove')"
+            class="flex shrink-0 items-start p-2.5"
+            role="group"
+            :aria-label="t('downloads.page.actions', { title })"
+    >
+            <LButton
+                size="sm"
+                class="rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700/70 dark:hover:text-slate-200"
+                v-for="action in view.actions"
+                variant="tertiary"
+                :icon="ACTIONS[action].icon"
+                :key="action"
+                :disabled="busy"
+                :aria-label="t(ACTIONS[action].key)"
+                :title="t(ACTIONS.remove.key)"
+                :data-test="`download-card-${action}`"
+                @click="act(action)"
+            />
+        </div>
+    
+
+        <!--<div
             v-if="!selecting && view.actions.length"
             class="flex flex-wrap gap-2 border-t border-zinc-100 px-3 py-2 dark:border-slate-700"
             role="group"
@@ -347,7 +432,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             >
                 {{ t(ACTIONS[action].key) }}
             </LButton>
-        </div>
+        </div> -->
 
         <div
             v-if="transferring"
