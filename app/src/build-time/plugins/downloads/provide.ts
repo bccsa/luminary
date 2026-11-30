@@ -1,4 +1,4 @@
-import type { App } from "vue";
+import { computed, type App } from "vue";
 import type { Router } from "vue-router";
 import appRouter from "@/router";
 import { DownloadsKey, providedDownloads } from "@/build-time/contracts/downloads/token";
@@ -46,13 +46,24 @@ export async function provideFakeDownloads(
     app: App,
     options: ProvideDownloadsOptions = {},
 ): Promise<{ service: DownloadsService; dispose(): void }> {
-    const [{ createFakeEngine }, { mountFakeDownloadsPanel }] = await Promise.all([
+    const [{ createFakeEngine, FAKE_SEED_GROUP }, { mountFakeDownloadsPanel }] = await Promise.all([
         import("@/downloads/fakeEngine"),
         import("@/downloads/ui/fakePanel"),
     ]);
     const router = options.router ?? appRouter;
-    const engine = createFakeEngine({ intervalMs: 1500, card: true });
-    const service = provideDownloads(app, engine, { ...options, router });
+    const engine = createFakeEngine({ intervalMs: 1500, card: true, seed: true });
+    const appDeps = options.deps ?? createAppDeps({ app, router });
+    const deps: DownloadsDeps = {
+        ...appDeps,
+        accessMap: computed(() => ({
+            ...appDeps.accessMap.value,
+            [FAKE_SEED_GROUP]: {
+                post: { view: true, download: true },
+                tag: { view: true, download: true },
+            },
+        })),
+    };
+    const service = provideDownloads(app, engine, { ...options, router, deps });
     const unmountPanel = mountFakeDownloadsPanel(engine);
     void router.isReady().then(() => {
         const here = router.currentRoute.value;
