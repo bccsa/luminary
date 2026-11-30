@@ -147,12 +147,22 @@ const mobileFilterStyle = computed(() => ({
         : "translateY(var(--top-bar-h, 74px))",
 }));
 
-// The list keeps room for the bar, so its last card can be scrolled clear of it.
-const selectionBar = ref<HTMLElement | null>(null);
+// Phones: whatever is pinned rides above the menu and the minimised player, moving with them as they step aside on
+// scroll. From lg up there is no menu: it sits at the foot, clear of the safe area and the player's card.
+const dockClass = computed(() => [
+    "fixed inset-x-0 bottom-[calc(var(--mobile-menu-h,0px)+var(--media-bar-h,0px))] border-t transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform after:absolute after:inset-x-0 after:top-full after:h-[max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px))] after:content-[''] lg:bottom-0 lg:translate-y-0 lg:after:hidden",
+    mobileChrome.hidden.value
+        ? "translate-y-[calc(var(--mobile-menu-h,0px)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))]"
+        : "translate-y-0",
+    playerCard.value ? "lg:pr-[26.5rem]" : "",
+]);
+
+// The list keeps room for what is pinned, so its last card can be scrolled clear of it. One of the two shows.
+const dock = ref<HTMLElement | null>(null);
 const barHeight = ref(0);
 let barObserver: ResizeObserver | undefined;
-const measureBar = () => (barHeight.value = selectionBar.value?.offsetHeight ?? 0);
-watch(selectionBar, (element, previous) => {
+const measureBar = () => (barHeight.value = dock.value?.offsetHeight ?? 0);
+watch(dock, (element, previous) => {
     if (previous) barObserver?.unobserve(previous);
     if (element) barObserver?.observe(element);
     measureBar();
@@ -205,11 +215,7 @@ onMounted(async () => {
             <div
                 class="isolate mx-auto max-w-5xl space-y-4 pb-4"
                 :class="{ 'min-h-[calc(100dvh+18rem)] xl:min-h-0': showToolbar }"
-                :style="
-                    selecting && barHeight
-                        ? { paddingBottom: `calc(${barHeight}px + 1.5rem)` }
-                        : undefined
-                "
+                :style="barHeight ? { paddingBottom: `calc(${barHeight}px + 1.5rem)` } : undefined"
                 data-test="downloads-page"
             >
                 <ResumeBanner />
@@ -266,23 +272,14 @@ onMounted(async () => {
                         </template>
                     </div>
                 </template>
-
-                <StorageCard />
             </div>
         </div>
 
-        <!-- Phones: rides above the menu and the minimised player, moving with them as they step aside on scroll.
-             From lg up there is no menu: it sits at the foot, clear of the safe area and the player's card. -->
         <div
             v-if="selecting"
-            ref="selectionBar"
-            class="fixed inset-x-0 bottom-[calc(var(--mobile-menu-h,0px)+var(--media-bar-h,0px))] z-40 border-t border-zinc-200 bg-white px-4 py-3 shadow-lg transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform after:absolute after:inset-x-0 after:top-full after:h-[max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px))] after:bg-white after:content-[''] dark:border-slate-700 dark:bg-slate-900 dark:after:bg-slate-900 lg:bottom-0 lg:translate-y-0 lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:after:hidden"
-            :class="[
-                mobileChrome.hidden.value
-                    ? 'translate-y-[calc(var(--mobile-menu-h,0px)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))]'
-                    : 'translate-y-0',
-                playerCard ? 'lg:pr-[26.5rem]' : '',
-            ]"
+            ref="dock"
+            class="z-40 border-zinc-200 bg-white px-4 py-3 shadow-lg after:bg-white dark:border-slate-700 dark:bg-slate-900 dark:after:bg-slate-900 lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+            :class="dockClass"
             :data-chrome-hidden="mobileChrome.hidden.value"
             role="region"
             :aria-label="t('downloads.page.selection')"
@@ -312,6 +309,7 @@ onMounted(async () => {
                     variant="danger"
                     size="sm"
                     :icon="TrashIcon"
+                    class="[&:disabled_svg]:!text-zinc-400"
                     :disabled="deletable.length === 0 || deleting"
                     data-test="downloads-delete-selected"
                     @click="confirming = true"
@@ -319,6 +317,18 @@ onMounted(async () => {
                     {{ t("downloads.page.delete_selected") }}
                 </LButton>
             </div>
+        </div>
+
+        <!-- Gives its place to the selection bar while the viewer is choosing. -->
+        <div
+            v-else-if="showToolbar"
+            ref="dock"
+            class="z-30 border-zinc-300 bg-zinc-200 after:bg-zinc-200 dark:border-white/10 dark:bg-slate-950 dark:after:bg-slate-950 lg:pb-[env(safe-area-inset-bottom)]"
+            :class="dockClass"
+            :data-chrome-hidden="mobileChrome.hidden.value"
+            data-test="downloads-storage-dock"
+        >
+            <StorageCard />
         </div>
 
         <LDialog

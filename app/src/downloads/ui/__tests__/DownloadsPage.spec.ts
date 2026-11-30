@@ -293,6 +293,44 @@ describe("DownloadsPage", () => {
         expect(classes()).toContain("xl:min-h-0");
     });
 
+    it("pins the storage card above the bottom chrome, and gives its place to the selection bar", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
+        const dock = () => wrapper.get("[data-test='downloads-storage-dock']");
+        expect(dock().find("[data-test='downloads-storage']").exists()).toBe(true);
+        // Outside the scrolling list.
+        expect(
+            wrapper
+                .get("[data-test='downloads-page']")
+                .find("[data-test='downloads-storage']")
+                .exists(),
+        ).toBe(false);
+        expect(dock().classes()).toContain("fixed");
+        expect(dock().classes()).toContain(
+            "bottom-[calc(var(--mobile-menu-h,0px)+var(--media-bar-h,0px))]",
+        );
+        expect(dock().classes()).toContain("translate-y-0");
+
+        useMobileChromeAutoHide().hidden.value = true;
+        await settle();
+        expect(dock().classes()).toContain(
+            "translate-y-[calc(var(--mobile-menu-h,0px)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))]",
+        );
+
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-storage-dock']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='downloads-selection-bar']").exists()).toBe(true);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-storage-dock']").exists()).toBe(true);
+    });
+
+    it("pins no storage card on an empty page", async () => {
+        const ctx = await setupUi();
+        const wrapper = mountPage(ctx);
+        expect(wrapper.find("[data-test='downloads-storage']").exists()).toBe(false);
+    });
+
     it("keeps the selection bar above the bottom chrome and moves it with the chrome", async () => {
         const ctx = await setupUi();
         await threeDownloads(ctx);

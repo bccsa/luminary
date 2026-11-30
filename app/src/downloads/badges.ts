@@ -6,8 +6,13 @@ import type {
     DownloadVolume,
 } from "@/build-time/contracts/downloads/contract";
 
-/** Reasons that clear by themselves or were the viewer's own choice, so they never ask for attention. */
-const QUIET_REASONS: ReadonlySet<DownloadReason> = new Set(["network", "user", "access"]);
+/** Reasons that are a wait or the viewer's own choice, so they never ask for attention. */
+const QUIET_REASONS: ReadonlySet<DownloadReason> = new Set([
+    "network",
+    "metered",
+    "user",
+    "access",
+]);
 
 /** Only an item refresh is left: a few kilobytes the viewer did not ask for, so the download shows as complete. */
 export function isRefreshing(entry: DownloadEntry): boolean {

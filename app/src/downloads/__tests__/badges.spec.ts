@@ -128,14 +128,15 @@ describe("badgeFor", () => {
         }
     });
 
-    it("waiting for the network shows progress, waiting for Wi-Fi needs attention", () => {
-        const network = makeEntry({ status: "waiting", reason: "network", ...pending });
-        const metered = makeEntry({ status: "waiting", reason: "metered", ...pending });
-        expect(badgeFor(network, progress(1, 4), mounted)).toEqual({
-            state: "progress",
-            percent: 25,
-        });
-        expect(badgeFor(metered, progress(1, 4), mounted)).toEqual({ state: "attention" });
+    it("waiting for the network or for Wi-Fi shows progress, not a problem", () => {
+        for (const reason of ["network", "metered"] as const) {
+            const waiting = makeEntry({ status: "waiting", reason, ...pending });
+            expect(needsAttention(waiting)).toBe(false);
+            expect(badgeFor(waiting, progress(1, 4), mounted)).toEqual({
+                state: "progress",
+                percent: 25,
+            });
+        }
     });
 
     it("a refreshing download waiting for Wi-Fi is downloaded, a paused one with every unit done is progress", () => {

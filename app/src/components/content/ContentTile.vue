@@ -161,7 +161,6 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                     <PlayIcon class="absolute h-9 w-9 text-white blur-sm" />
                     <PlayIcon class="relative h-9 w-9 text-white" />
                 </div>
-                <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                 <span v-if="downloads" class="absolute right-1 top-1 z-30">
                     <component :is="downloads.ui.DownloadBadge" :parent-id="content.parentId" />
                 </span>
@@ -314,7 +313,6 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                                 :style="{ width: `${displayProgress}%` }"
                             ></div>
                         </div>
-                        <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                         <span v-if="downloads" class="absolute right-1.5 top-1.5 z-30">
                             <component
                                 :is="downloads.ui.DownloadBadge"

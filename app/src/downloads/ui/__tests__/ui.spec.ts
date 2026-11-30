@@ -84,6 +84,39 @@ describe("DownloadBadge", () => {
         expect(badge().attributes("aria-label")).toBe("Download needs attention");
     });
 
+    it("draws one shape for every state, only the colour and the ring telling them apart", async () => {
+        const { fake, global } = await setup();
+        await fake.start(request(1));
+        const wrapper = mount(DownloadBadge, { props: { parentId: "post-1" }, global });
+        const arrow = () => wrapper.get("path").attributes("d");
+        const disc = () => wrapper.get("circle").classes();
+        const ring = () => wrapper.find("[data-test='download-badge-ring']").exists();
+        const drawn = arrow();
+        expect(ring()).toBe(true);
+        for (let i = 0; i < 4; i++) fake.tick();
+        await wrapper.vm.$nextTick();
+        expect(arrow()).toBe(drawn);
+        expect(disc()).toContain("fill-yellow-500");
+        expect(ring()).toBe(false);
+        fake.fail("d1", "http");
+        await wrapper.vm.$nextTick();
+        expect(arrow()).toBe(drawn);
+        expect(disc()).toContain("fill-red-600");
+    });
+
+    it("takes the size of its place, a picture's with a shadow by default", async () => {
+        const { fake, global } = await setup();
+        await fake.start(request(1));
+        const classes = (props: { parentId: string; size?: 16 | 20 }) =>
+            mount(DownloadBadge, { props, global }).classes();
+        expect(classes({ parentId: "post-1" })).toEqual(
+            expect.arrayContaining(["h-[18px]", "w-[18px]", "shadow"]),
+        );
+        expect(classes({ parentId: "post-1", size: 16 })).toContain("h-4");
+        expect(classes({ parentId: "post-1", size: 20 })).toContain("h-5");
+        expect(classes({ parentId: "post-1", size: 16 })).not.toContain("shadow");
+    });
+
     it("re-renders only the tile whose badge changed", async () => {
         const { fake, global } = await setup();
         await fake.start(request(1));

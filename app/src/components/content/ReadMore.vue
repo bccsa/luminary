@@ -172,7 +172,6 @@ watch(visibleItems, () => nextTick(remeasureAll));
                             size="thumbnailCompact"
                             :rounded="false"
                         />
-                        <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                         <span v-if="downloads" class="absolute right-1 top-1 z-10">
                             <component
                                 :is="downloads.ui.DownloadBadge"
@@ -204,7 +203,6 @@ watch(visibleItems, () => nextTick(remeasureAll));
                                 {{ item.title }}
                             </h3>
                         </div>
-                        <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                         <span v-if="downloads" class="absolute right-1.5 top-1.5 z-10">
                             <component
                                 :is="downloads.ui.DownloadBadge"

@@ -842,6 +842,7 @@ defineExpose({
                                 v-if="downloads"
                                 :is="downloads.ui.DownloadBadge"
                                 :parent-id="result.parentId"
+                                :size="20"
                                 class="self-center"
                             />
                             <div
