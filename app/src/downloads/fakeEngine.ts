@@ -10,6 +10,7 @@ import type {
     DownloadProgress,
     DownloadReason,
     DownloadRemoveResult,
+    DownloadSelection,
     DownloadSheetAction,
     DownloadSheetModel,
     DownloadSheetTexts,
