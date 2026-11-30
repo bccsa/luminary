@@ -993,7 +993,7 @@ describe("SingleContent", () => {
         }
     });
 
-    it.skip("does not show edit button when cmsUrl is not defined", async () => {
+    it("does not show edit button when cmsUrl is not defined", async () => {
         cmsUrl.value = "";
 
         wrapper = mount(SingleContent, {
