@@ -178,6 +178,82 @@ describe("IdentityCacheService", () => {
         });
     });
 
+    describe("parallel misses", () => {
+        /** A resolve that stays pending until the test settles it. */
+        const deferred = () => {
+            let settle: { resolve: (r: IdentityResult) => void; reject: (e: Error) => void };
+            const promise = new Promise<IdentityResult>((resolve, reject) => {
+                settle = { resolve, reject };
+            });
+            return { promise, ...settle };
+        };
+
+        it("resolves once for parallel requests with the same token", async () => {
+            const { svc, authIdentity } = makeService(cacheCfg);
+            const pending = deferred();
+            authIdentity.resolveOrDefault.mockReturnValueOnce(pending.promise);
+
+            const requests = Array.from({ length: 25 }, () => svc.resolveOrDefault("t", "p"));
+            pending.resolve(authResult());
+            const results = await Promise.all(requests);
+
+            expect(authIdentity.resolveOrDefault).toHaveBeenCalledTimes(1);
+            expect(results.every((r) => r.status === "authenticated")).toBe(true);
+            expect(results.map((r) => r.userDetails.userId)).toEqual(Array(25).fill("user-1"));
+        });
+
+        it("gives each waiting request its own groups array", async () => {
+            const { svc, authIdentity } = makeService(cacheCfg);
+            const pending = deferred();
+            authIdentity.resolveOrDefault.mockReturnValueOnce(pending.promise);
+
+            const first = svc.resolveOrDefault("t", "p");
+            const second = svc.resolveOrDefault("t", "p");
+            pending.resolve(authResult());
+            const [a, b] = await Promise.all([first, second]);
+
+            b.userDetails.groups.push("added");
+            expect(a.userDetails.groups).toEqual(["g1", "g2"]);
+        });
+
+        it("resolves separately for different tokens", async () => {
+            const { svc, authIdentity } = makeService(cacheCfg);
+            await Promise.all([svc.resolveOrDefault("t1", "p"), svc.resolveOrDefault("t2", "p")]);
+            expect(authIdentity.resolveOrDefault).toHaveBeenCalledTimes(2);
+        });
+
+        it("fails every waiting request when the shared resolve fails, and retries afterwards", async () => {
+            const { svc, authIdentity } = makeService(cacheCfg);
+            const pending = deferred();
+            authIdentity.resolveOrDefault.mockReturnValueOnce(pending.promise);
+
+            const requests = Array.from({ length: 3 }, () => svc.resolveOrDefault("t", "p"));
+            pending.reject(new Error("boom"));
+            const outcomes = await Promise.allSettled(requests);
+
+            expect(outcomes.every((o) => o.status === "rejected")).toBe(true);
+            expect(authIdentity.resolveOrDefault).toHaveBeenCalledTimes(1);
+
+            await svc.resolveOrDefault("t", "p");
+            expect(authIdentity.resolveOrDefault).toHaveBeenCalledTimes(2);
+        });
+
+        it("resolves again for waiting requests when the cache was invalidated meanwhile", async () => {
+            const { svc, authIdentity } = makeService(cacheCfg);
+            const pending = deferred();
+            authIdentity.resolveOrDefault.mockReturnValueOnce(pending.promise);
+
+            const first = svc.resolveOrDefault("t", "p");
+            const second = svc.resolveOrDefault("t", "p");
+            svc.invalidate();
+            pending.resolve(authResult());
+            await Promise.all([first, second]);
+
+            // The first result predates the invalidation, so the waiter does not reuse it.
+            expect(authIdentity.resolveOrDefault).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe("invalidation", () => {
         const seed = async (svc: IdentityCacheService) => {
             await svc.resolveOrDefault("t", "p"); // miss → cache
