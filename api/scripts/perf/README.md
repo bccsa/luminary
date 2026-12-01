@@ -145,18 +145,20 @@ document for nothing.
   words uniformly, so "frequent" and "rare" only differ by how common their _trigrams_ are:
   `content` (widely shared trigrams) against `rhythm` (unusual ones). The run log states the
   terms in use and whether they were pinned.
-- **Wait for the view build before auditing.** The seeder pre-warms `fts-trigram-index` and
-  `fts-corpus-stats`, but Node's `fetch` gives up after five minutes and the seeder swallows the
+- **Wait for the view build before auditing.** The seeder pre-warms `fts-content-index` (search)
+  and `fts-corpus-stats`, but Node's `fetch` gives up after five minutes and the seeder swallows the
   error — on a large corpus it prints `Seeded` while CouchDB is still indexing. Confirm
-  `GET /<db>/_design/fts-trigram-index/_info` reports `updater_running: false` first.
+  `GET /<db>/_design/fts-content-index/_info` reports `updater_running: false` first.
 - **Compact the view after each seed.** CouchDB's B-tree is append-only, so a freshly built view
   carries 25–30% dead space, and the share differs from one build to the next — left alone it
-  would leak into the series as a second variable. `POST /<db>/_compact/fts-trigram-index`, wait
+  would leak into the series as a second variable. `POST /<db>/_compact/fts-content-index`, wait
   for `compact_running: false` in `_info`, and `sizes.file` drops to about `sizes.active`. It
   also keeps the auto-compactor from starting on its own in the middle of a run on a large
   corpus. Record in the run context that views were compacted; production's are probably not.
-- **Check disk between sizes.** Every trigram view row carries the document's filter metadata,
-  so the view grows far faster than the database. Run `--suites=indexes` after each seed and
+- **Check disk between sizes.** The trigram view has a row for every trigram of every document,
+  so it grows far faster than the database (on the production copy, `fts-content-index` is 32 MB
+  for 2,550 documents; the older `fts-trigram-index`, which copied each document's details into
+  every row, is 177 MB). Run `--suites=indexes` after each seed and
   read `sizes.file` before seeding the next. Fauxton's "Data size on disk" is `sizes.external`
   (the uncompressed size), not the file size.
 

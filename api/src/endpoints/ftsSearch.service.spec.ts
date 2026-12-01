@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { Test } from "@nestjs/testing";
 import { HttpException, HttpStatus } from "@nestjs/common";
 import { FtsSearchService } from "./ftsSearch.service";
-import { DbService, FtsCandidateRow, FtsCandidateValue } from "../db/db.service";
+import { DbService, FtsContentDocValue } from "../db/db.service";
 import { WINSTON_MODULE_PROVIDER } from "nest-winston";
 import type { Logger } from "winston";
 import { AclPermission, DocType, PublishStatus } from "../enums";
@@ -17,11 +17,28 @@ describe("FtsSearchService", () => {
         ftsCorpusStats: jest.Mock;
         ftsTrigramDf: jest.Mock;
         ftsTrigramCandidates: jest.Mock;
+        ftsContentDocs: jest.Mock;
         ftsAuxTrigramDf: jest.Mock;
         ftsAuxTrigramCandidates: jest.Mock;
         getDocs: jest.Mock;
     };
     let logger: Logger;
+    /**
+     * What the index holds, as rows carrying a weight plus the document's details (the shape the
+     * old index stored). The fake db serves them as the new index does: slim trigram rows for the
+     * languages asked for, and the details from the docs view.
+     */
+    let indexRows: jest.Mock;
+    /**
+     * The bodies `getDocs` returns. Like CouchDB, a fetched body carries the fields its index row
+     * holds unless the test sets them itself.
+     */
+    let fetchedBodies: jest.Mock;
+
+    /** A document's index row: weight first, then the docs-view details after the revision. */
+    type IndexValue = [number, ...Tail<FtsContentDocValue>];
+    type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
+    type IndexRow = { docId: string; trigram: string; value: IndexValue };
 
     const ENG = "lang-eng";
     const POST_GROUP = "group-post";
@@ -29,7 +46,7 @@ describe("FtsSearchService", () => {
 
     const mockUser = { accessMap: {} } as any;
 
-    // helper to build the embedded view value tuple
+    // helper to build a document's index row value
     function value(
         partial: Partial<{
             tf: number;
@@ -44,7 +61,7 @@ describe("FtsSearchService", () => {
             title: string | null;
             author: string | null;
         }> = {},
-    ): FtsCandidateValue {
+    ): IndexValue {
         return [
             partial.tf ?? 5,
             partial.parentType ?? DocType.Post,
@@ -60,7 +77,7 @@ describe("FtsSearchService", () => {
         ];
     }
 
-    function row(docId: string, trigram: string, v: FtsCandidateValue): FtsCandidateRow {
+    function row(docId: string, trigram: string, v: IndexValue): IndexRow {
         return { docId, trigram, value: v };
     }
 
@@ -69,6 +86,21 @@ describe("FtsSearchService", () => {
     }
 
     beforeEach(async () => {
+        indexRows = jest.fn().mockResolvedValue([]);
+        fetchedBodies = jest.fn().mockResolvedValue({ docs: [] });
+        let served: IndexRow[] = [];
+        const indexedFields = (docId: string) => {
+            const r = served.find((row) => row.docId === docId);
+            if (!r) return {};
+            const [, parentType, status, publishDate, expiryDate, language, memberOf, parentTags] =
+                r.value;
+            const [updatedTimeUtc, title, author] = r.value.slice(8);
+            return {
+                type: DocType.Content,
+                ...{ parentType, status, publishDate, expiryDate, language, memberOf, parentTags },
+                ...{ updatedTimeUtc, title, author },
+            };
+        };
         dbService = {
             executeFindQuery: jest.fn().mockResolvedValue({ docs: [] }),
             on: jest.fn(),
@@ -81,14 +113,35 @@ describe("FtsSearchService", () => {
                     ["den", 3],
                 ]),
             ),
-            ftsTrigramCandidates: jest.fn().mockResolvedValue([]),
+            ftsTrigramCandidates: jest.fn(
+                async (trigrams: string[], languages: string[] | null) => {
+                    served = await indexRows(trigrams);
+                    return served
+                        .filter((r) => !languages || languages.includes(r.value[5]))
+                        .map((r) => ({ trigram: r.trigram, docId: r.docId, tf: r.value[0] }));
+                },
+            ),
+            ftsContentDocs: jest.fn(
+                async (ids?: string[]) =>
+                    new Map(
+                        served
+                            .filter((r) => !ids || ids.includes(r.docId))
+                            .map((r) => [r.docId, [1, ...r.value.slice(1)]]),
+                    ),
+            ),
             ftsAuxTrigramDf: jest
                 .fn()
                 .mockImplementation((_view: string, trigrams: string[]) =>
                     Promise.resolve(new Map(trigrams.map((t) => [t, 3]))),
                 ),
             ftsAuxTrigramCandidates: jest.fn().mockResolvedValue([]),
-            getDocs: jest.fn().mockResolvedValue({ docs: [] }),
+            getDocs: jest.fn(async (ids: string[], types: DocType[]) => {
+                const res = await fetchedBodies(ids, types);
+                return {
+                    ...res,
+                    docs: res.docs.map((doc: any) => ({ ...indexedFields(doc._id), ...doc })),
+                };
+            }),
         } as any;
         logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn() } as unknown as Logger;
 
@@ -159,11 +212,11 @@ describe("FtsSearchService", () => {
     });
 
     it("excludes docs in groups the user cannot view", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("doc-allowed", "gar", value()),
             row("doc-denied", "gar", value({ memberOf: ["other-group"] })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "doc-allowed", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -177,13 +230,13 @@ describe("FtsSearchService", () => {
 
     it("excludes draft, scheduled and expired docs on the non-cms path", async () => {
         const now = Date.now();
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("ok", "gar", value({ publishDate: now - 1000 })),
             row("draft", "gar", value({ status: PublishStatus.Draft })),
             row("scheduled", "gar", value({ publishDate: now + 100000 })),
             row("expired", "gar", value({ expiryDate: now - 1 })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "ok", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -192,10 +245,10 @@ describe("FtsSearchService", () => {
     });
 
     it("includes drafts on the cms path", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("draft", "gar", value({ status: PublishStatus.Draft, language: "other-lang" })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "draft", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -204,11 +257,11 @@ describe("FtsSearchService", () => {
     });
 
     it("applies the tags filter (parentTags intersect)", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("tagged", "gar", value({ parentTags: ["t1", "t2"] })),
             row("untagged", "gar", value({ parentTags: ["t9"] })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "tagged", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -217,12 +270,12 @@ describe("FtsSearchService", () => {
     });
 
     it("applies the publishDate range filter", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("inrange", "gar", value({ publishDate: 500 })),
             row("tooearly", "gar", value({ publishDate: 100 })),
             row("toolate", "gar", value({ publishDate: 900 })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "inrange", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -234,12 +287,12 @@ describe("FtsSearchService", () => {
     });
 
     it("applies the expiryDate range filter", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("inrange", "gar", value({ expiryDate: 500 })),
             row("tooearly", "gar", value({ expiryDate: 100 })),
             row("toolate", "gar", value({ expiryDate: 900 })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [{ _id: "inrange", title: "garden", ftsTokenCount: 10 }],
         });
 
@@ -251,11 +304,11 @@ describe("FtsSearchService", () => {
     });
 
     it("ranks by score and returns trimmed docs without fts index fields", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("low", "gar", value({ tf: 1 })),
             row("high", "gar", value({ tf: 50 })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [
                 { _id: "low", title: "x", ftsTokenCount: 10, fts: ["gar:1"] },
                 { _id: "high", title: "garden", ftsTokenCount: 10, fts: ["gar:50"] },
@@ -284,12 +337,12 @@ describe("FtsSearchService", () => {
                 ["den", 4000], // highest df — pushes the running budget over 3000, so dropped
             ]),
         );
-        dbService.ftsTrigramCandidates.mockResolvedValue([]); // empty → search returns []
+        indexRows.mockResolvedValue([]); // empty → search returns []
 
         await service.search(makeReq({ queryString: "garden" }), mockUser);
 
         // Only the three lowest-df trigrams are fetched (sorted rarest-first); "den" is pruned.
-        expect(dbService.ftsTrigramCandidates).toHaveBeenCalledWith(["gar", "ard", "rde"]);
+        expect(dbService.ftsTrigramCandidates).toHaveBeenCalledWith(["gar", "ard", "rde"], [ENG]);
     });
 
     it("keeps the min-trigram floor and reports over-budget stats", async () => {
@@ -309,7 +362,7 @@ describe("FtsSearchService", () => {
         );
 
         expect(results).toEqual([]);
-        expect(dbService.ftsTrigramCandidates).toHaveBeenCalledWith(["gar", "ard", "rde"]);
+        expect(dbService.ftsTrigramCandidates).toHaveBeenCalledWith(["gar", "ard", "rde"], [ENG]);
         expect(stats).toMatchObject({
             keptTrigrams: 3,
             estimatedCandidateRows: 12300,
@@ -319,11 +372,11 @@ describe("FtsSearchService", () => {
     });
 
     it("returns private cost stats from searchWithStats", async () => {
-        dbService.ftsTrigramCandidates.mockResolvedValue([
+        indexRows.mockResolvedValue([
             row("d1", "gar", value({ tf: 1 })),
             row("d2", "ard", value({ tf: 2 })),
         ]);
-        dbService.getDocs.mockResolvedValue({
+        fetchedBodies.mockResolvedValue({
             docs: [
                 { _id: "d1", title: "garden", ftsTokenCount: 10 },
                 { _id: "d2", title: "garden bed", ftsTokenCount: 10 },
@@ -346,8 +399,8 @@ describe("FtsSearchService", () => {
 
     it("exact-scores only the fixed blocks of 150 a page overlaps", async () => {
         const rows = Array.from({ length: 400 }, (_, i) => row(`d${i}`, "gar", value()));
-        dbService.ftsTrigramCandidates.mockResolvedValue(rows);
-        dbService.getDocs.mockResolvedValue({ docs: [] });
+        indexRows.mockResolvedValue(rows);
+        fetchedBodies.mockResolvedValue({ docs: [] });
 
         await service.search(makeReq(), mockUser);
         expect(dbService.getDocs.mock.calls[0][0]).toHaveLength(150);
@@ -368,8 +421,8 @@ describe("FtsSearchService", () => {
         const rows = Array.from({ length: 400 }, (_, i) =>
             row(`d${String(i).padStart(3, "0")}`, "gar", value({ tf: 400 - i })),
         );
-        dbService.ftsTrigramCandidates.mockResolvedValue(rows);
-        dbService.getDocs.mockImplementation((ids: string[]) => ({
+        indexRows.mockResolvedValue(rows);
+        fetchedBodies.mockImplementation((ids: string[]) => ({
             docs: ids.map((id) => ({
                 _id: id,
                 title: Number(id.slice(1)) % 7 === 0 ? "garden" : "other",
@@ -401,8 +454,8 @@ describe("FtsSearchService", () => {
         });
 
         it("fetches only the page's documents once the scored docs are cached", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
-            dbService.getDocs.mockImplementation(bodies);
+            indexRows.mockResolvedValue(rows());
+            fetchedBodies.mockImplementation(bodies);
 
             const first = await service.search(makeReq(), mockUser);
             expect(dbService.getDocs).toHaveBeenCalledTimes(1);
@@ -417,12 +470,12 @@ describe("FtsSearchService", () => {
         });
 
         it("drops a cached result whose document is gone, then fetches it again", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
-            dbService.getDocs.mockImplementation(bodies);
+            indexRows.mockResolvedValue(rows());
+            fetchedBodies.mockImplementation(bodies);
             await service.search(makeReq(), mockUser);
 
             // d0 deleted before the change feed reported it
-            dbService.getDocs.mockImplementation((ids: string[]) =>
+            fetchedBodies.mockImplementation((ids: string[]) =>
                 bodies(ids.filter((id) => id !== "d0")),
             );
             const res = await service.search(makeReq(), mockUser);
@@ -434,8 +487,8 @@ describe("FtsSearchService", () => {
         });
 
         it("scores with a newer revision from the change feed", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
-            dbService.getDocs.mockImplementation(bodies);
+            indexRows.mockResolvedValue(rows());
+            fetchedBodies.mockImplementation(bodies);
             const before = await service.search(makeReq(), mockUser);
             expect(before.find((r) => r.docId === "d3").wordMatchScore).toBe(0);
 
@@ -447,15 +500,156 @@ describe("FtsSearchService", () => {
         });
     });
 
+    describe("permission checks with the language-keyed index and cached details", () => {
+        const contentDoc = (id: string, extra: Record<string, unknown> = {}) => ({
+            _id: id,
+            _rev: "2-new",
+            type: DocType.Content,
+            parentType: DocType.Post,
+            status: PublishStatus.Published,
+            publishDate: 1000,
+            language: ENG,
+            memberOf: [POST_GROUP],
+            title: "garden",
+            ftsTokenCount: 10,
+            fts: ["gar:5"],
+            ...extra,
+        });
+        const feed = (doc: unknown) =>
+            dbService.on.mock.calls
+                .filter(([event]) => event === "update")
+                .forEach(([, handler]) => handler(doc));
+
+        it("reads only the languages the user may see and asked for", async () => {
+            await service.search(makeReq({ languages: [ENG, "lang-fra"] }), mockUser);
+            expect(dbService.ftsTrigramCandidates).toHaveBeenLastCalledWith(expect.any(Array), [
+                ENG,
+            ]);
+
+            await service.search(makeReq({ cms: true }), mockUser);
+            expect(dbService.ftsTrigramCandidates).toHaveBeenLastCalledWith(
+                expect.any(Array),
+                null,
+            );
+
+            await service.search(makeReq({ cms: true, languages: ["lang-fra"] }), mockUser);
+            expect(dbService.ftsTrigramCandidates).toHaveBeenLastCalledWith(expect.any(Array), [
+                "lang-fra",
+            ]);
+        });
+
+        it("never returns a page document whose fetched revision the user may not see", async () => {
+            indexRows.mockResolvedValue([
+                row("unpublished", "gar", value()),
+                row("moved", "gar", value()),
+                row("expired", "gar", value()),
+                row("still-visible", "gar", value()),
+            ]);
+            fetchedBodies.mockResolvedValue({
+                docs: [
+                    contentDoc("unpublished", { status: PublishStatus.Draft }),
+                    contentDoc("moved", { memberOf: ["other-group"] }),
+                    contentDoc("expired", { expiryDate: 1 }),
+                    contentDoc("still-visible"),
+                ],
+            });
+
+            const res = await service.search(makeReq(), mockUser);
+            expect(res.map((r) => r.docId)).toEqual(["still-visible"]);
+        });
+
+        it("judges a fetched body itself when the cache holds a conflicting revision of the same number", async () => {
+            indexRows.mockResolvedValue([
+                row("conflicted", "gar", value()),
+                row("kept", "gar", value()),
+            ]);
+            // The feed delivered 2-aaa (published); CouchDB's winner, fetched now, is 2-bbb (draft).
+            feed(contentDoc("conflicted", { _rev: "2-aaa" }));
+            fetchedBodies.mockResolvedValue({
+                docs: [
+                    contentDoc("conflicted", { _rev: "2-bbb", status: PublishStatus.Draft }),
+                    contentDoc("kept"),
+                ],
+            });
+
+            const res = await service.search(makeReq(), mockUser);
+            expect(res.map((r) => r.docId)).toEqual(["kept"]);
+        });
+
+        it("drops a fetched body when a newer revision the user may not see arrives meanwhile", async () => {
+            indexRows.mockResolvedValue([row("d1", "gar", value()), row("d2", "gar", value())]);
+            fetchedBodies.mockImplementation(async (ids: string[]) => {
+                feed(contentDoc("d1", { _rev: "3-c", memberOf: ["other-group"] }));
+                return { docs: ids.map((id) => contentDoc(id)) };
+            });
+
+            const res = await service.search(makeReq(), mockUser);
+            expect(res.map((r) => r.docId)).toEqual(["d2"]);
+        });
+
+        it("checks groups again on the CMS path, where drafts stay visible", async () => {
+            indexRows.mockResolvedValue([
+                row("draft", "gar", value({ status: PublishStatus.Draft })),
+                row("moved", "gar", value({ status: PublishStatus.Draft })),
+            ]);
+            fetchedBodies.mockResolvedValue({
+                docs: [
+                    contentDoc("draft", { status: PublishStatus.Draft }),
+                    contentDoc("moved", { status: PublishStatus.Draft, memberOf: ["other"] }),
+                ],
+            });
+
+            const res = await service.search(makeReq({ cms: true }), mockUser);
+            expect(res.map((r) => r.docId)).toEqual(["draft"]);
+        });
+
+        it("never returns a strict-mode page document the user may not see", async () => {
+            indexRows.mockResolvedValue([
+                row("moved", "gar", value({ title: "Garden" })),
+                row("kept", "gar", value({ title: "Garden" })),
+            ]);
+            fetchedBodies.mockResolvedValue({
+                docs: [contentDoc("moved", { memberOf: ["other-group"] }), contentDoc("kept")],
+            });
+
+            const res = await service.search(makeReq({ matchAllWords: true }), mockUser);
+            expect(res.map((r) => r.docId)).toEqual(["kept"]);
+        });
+
+        it("filters on a newer revision from the change feed before fetching anything", async () => {
+            indexRows.mockResolvedValue([row("d1", "gar", value()), row("d2", "gar", value())]);
+            fetchedBodies.mockImplementation((ids: string[]) => ({
+                docs: ids.map((id) => contentDoc(id, { _rev: "1-a" })),
+            }));
+            await service.search(makeReq(), mockUser);
+
+            feed(contentDoc("d1", { _rev: "3-c", status: PublishStatus.Draft }));
+            dbService.getDocs.mockClear();
+            const res = await service.search(makeReq(), mockUser);
+
+            expect(res.map((r) => r.docId)).toEqual(["d2"]);
+            expect(dbService.getDocs.mock.calls.flat(2)).not.toContain("d1");
+        });
+
+        it("skips a candidate the index holds no details for", async () => {
+            indexRows.mockResolvedValue([row("d1", "gar", value())]);
+            dbService.ftsContentDocs.mockResolvedValue(new Map());
+
+            const res = await service.search(makeReq(), mockUser);
+            expect(res).toEqual([]);
+            expect(dbService.getDocs).not.toHaveBeenCalled();
+        });
+    });
+
     describe("strict mode (matchAllWords + sort)", () => {
         // Return a minimal body for whatever page ids the strict path fetches.
         const echoDocs = () =>
-            dbService.getDocs.mockImplementation((ids: string[]) => ({
+            fetchedBodies.mockImplementation((ids: string[]) => ({
                 docs: ids.map((id) => ({ _id: id, ftsTokenCount: 10 })),
             }));
 
         it("keeps only title/author substring matches and orders by the sort field", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("party", "gar", value({ title: "Garden party", updatedTimeUtc: 100 })),
                 row("guide", "gar", value({ title: "Gardening guide", updatedTimeUtc: 300 })),
                 row("other", "gar", value({ title: "Unrelated", updatedTimeUtc: 200 })),
@@ -475,7 +669,7 @@ describe("FtsSearchService", () => {
         });
 
         it("returns stats from searchWithStats on the strict path", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("old", "gar", value({ title: "Garden A", updatedTimeUtc: 100 })),
                 row("new", "gar", value({ title: "Garden B", updatedTimeUtc: 300 })),
             ]);
@@ -503,7 +697,7 @@ describe("FtsSearchService", () => {
         });
 
         it("supports partial (substring) matching", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("x", "gar", value({ title: "Gardening", updatedTimeUtc: 1 })),
             ]);
             echoDocs();
@@ -517,7 +711,7 @@ describe("FtsSearchService", () => {
         });
 
         it("matches against author as well as title", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("byauthor", "gar", value({ title: "Nothing here", author: "Garden Smith" })),
             ]);
             echoDocs();
@@ -527,7 +721,7 @@ describe("FtsSearchService", () => {
         });
 
         it("ANDs across query words", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("both", "gar", value({ title: "Garden meeting notes" })),
                 row("oneonly", "gar", value({ title: "Garden party" })),
             ]);
@@ -541,7 +735,7 @@ describe("FtsSearchService", () => {
         });
 
         it("sorts by title ascending, case-insensitive, nulls last (sort without matchAllWords)", async () => {
-            dbService.ftsTrigramCandidates.mockResolvedValue([
+            indexRows.mockResolvedValue([
                 row("n", "gar", value({ title: null })),
                 row("b", "gar", value({ title: "banana" })),
                 row("a", "gar", value({ title: "Apple" })),
@@ -595,7 +789,7 @@ describe("FtsSearchService", () => {
         }
 
         const echoUsers = () =>
-            dbService.getDocs.mockImplementation((ids: string[]) => ({
+            fetchedBodies.mockImplementation((ids: string[]) => ({
                 docs: ids.map((id) => ({ _id: id, type: DocType.User })),
             }));
 
@@ -718,7 +912,7 @@ describe("FtsSearchService", () => {
             dbService.ftsAuxTrigramCandidates.mockResolvedValue([
                 userRow("u1", "gar", { name: "Gardener" }),
             ]);
-            dbService.getDocs.mockResolvedValue({
+            fetchedBodies.mockResolvedValue({
                 docs: [{ _id: "u1", type: DocType.User, name: "Gardener", fts: ["gar:1"] }],
             });
 
@@ -744,7 +938,7 @@ describe("FtsSearchService", () => {
                 redirectRow("r-toslug", "x", "garden-2"),
                 redirectRow("r-miss", "abc", "def"),
             ]);
-            dbService.getDocs.mockImplementation((ids: string[]) => ({
+            fetchedBodies.mockImplementation((ids: string[]) => ({
                 docs: ids.map((id) => ({ _id: id, type: DocType.Redirect })),
             }));
 
