@@ -136,6 +136,7 @@ import {
     openMediaPlayer,
     expandMediaPlayer,
     mediaPlayerItem,
+    mediaPlayerOpening,
     mediaPlayerView,
     minimiseMediaPlayer,
     chosenAudio,
@@ -606,6 +607,10 @@ const starting = computed(() => {
         !live.value &&
         duration.value === 0
     );
+});
+// The page's Play spinner stops once the player has set the item up, or failed to.
+watch([() => item.value?.content._id, starting], ([id, isStarting]) => {
+    if (id && id === mediaPlayerOpening.value && !isStarting) mediaPlayerOpening.value = null;
 });
 /**
  * The item's picture has drawn: time has moved while it plays. Until then the now-playing stage keeps the item's own

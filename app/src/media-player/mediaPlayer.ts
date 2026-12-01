@@ -21,6 +21,9 @@ export const mediaPlayerItem = shallowRef<MediaPlayerItem | null>(null);
 
 export const mediaPlayerView = ref<MediaPlayerView>("expanded");
 
+/** The content whose Play was pressed while its player is still being set up; its button shows a spinner meanwhile. */
+export const mediaPlayerOpening = ref<string | null>(null);
+
 /**
  * Data Saver as the quality menu set it for the item playing (true: on, as Light), overriding Settings; null follows
  * Settings. Cleared whenever another item starts, so the choice lasts for that playback only.
@@ -131,6 +134,7 @@ export function openMediaPlayer(
     options: { audio?: boolean } = {},
 ): void {
     const current = mediaPlayerItem.value;
+    if (mediaPlayerOpening.value !== content._id) mediaPlayerOpening.value = null;
     if (current?.content._id !== content._id) {
         mediaPlayerItem.value = { content, language, audio: options.audio };
     } else if (options.audio !== undefined) {
@@ -149,6 +153,7 @@ export function expandMediaPlayer(): void {
 
 /** Stops playback and removes the player. */
 export function closeMediaPlayer(): void {
+    mediaPlayerOpening.value = null;
     mediaPlayerItem.value = null;
     mediaPlayerView.value = "expanded";
 }

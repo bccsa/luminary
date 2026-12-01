@@ -5,13 +5,21 @@ import { mockEnglishContentDto } from "@/tests/mockdata";
 import { removeMediaProgress, setMediaProgress } from "@/contentProgress";
 import { PLAYER_ICONS } from "../playerIcons";
 import MediaAction from "../MediaAction.vue";
-import { mediaPlayerItem, mediaPlayerView } from "../mediaPlayer";
+import {
+    closeMediaPlayer,
+    mediaPlayerItem,
+    mediaPlayerOpening,
+    mediaPlayerView,
+} from "../mediaPlayer";
 
 const i18n = createI18n({
     legacy: false,
     locale: "eng",
     messages: { eng: { "media_player.play": "Play" } },
 });
+
+/** Past the frame the press paints its spinner in, when the player is opened. */
+const afterPaint = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 const videoUrl = mockEnglishContentDto.parentMedia!.hlsUrl!;
 
@@ -24,6 +32,7 @@ const mountAction = (corner = false) =>
 describe("MediaAction", () => {
     beforeEach(() => {
         mediaPlayerItem.value = null;
+        mediaPlayerOpening.value = null;
         mediaPlayerView.value = "mini";
     });
 
@@ -33,6 +42,7 @@ describe("MediaAction", () => {
         expect(play.text()).toBe("Play");
 
         await play.trigger("click");
+        await afterPaint();
         expect(mediaPlayerItem.value?.content._id).toBe(mockEnglishContentDto._id);
         expect(mediaPlayerItem.value?.language).toBe("eng");
         // Sound or picture is the player's choice (Data Saver), switched there.
@@ -57,7 +67,51 @@ describe("MediaAction", () => {
         );
 
         await play.trigger("click");
+        await afterPaint();
         expect(mediaPlayerView.value).toBe("expanded");
+    });
+
+    it.each([true, false])(
+        "shows a spinner in play's place from the press until the player is set up (corner: %s)",
+        async (corner) => {
+            const wrapper = mountAction(corner);
+            const play = wrapper.find("[data-test='mediaPlay']");
+            const spinner = () => wrapper.find("[data-test='mediaPlaySpinner']");
+            expect(spinner().exists()).toBe(false);
+
+            await play.trigger("click");
+            // Painted before the player is opened, so the press shows at once.
+            expect(spinner().exists()).toBe(true);
+            expect(play.attributes("aria-busy")).toBe("true");
+            expect(mediaPlayerItem.value).toBeNull();
+
+            await afterPaint();
+            expect(mediaPlayerItem.value?.content._id).toBe(mockEnglishContentDto._id);
+            expect(spinner().exists()).toBe(true);
+
+            // The player clears it once the item is set up.
+            mediaPlayerOpening.value = null;
+            await wrapper.vm.$nextTick();
+            expect(spinner().exists()).toBe(false);
+            expect(play.attributes("aria-busy")).toBe("false");
+        },
+    );
+
+    it("opens at once, with no spinner, for the content already in the player", async () => {
+        mediaPlayerItem.value = { content: mockEnglishContentDto, language: "eng" };
+        const wrapper = mountAction(true);
+        await wrapper.find("[data-test='mediaPlay']").trigger("click");
+        expect(mediaPlayerView.value).toBe("expanded");
+        expect(wrapper.find("[data-test='mediaPlaySpinner']").exists()).toBe(false);
+    });
+
+    it("drops the spinner when the player is closed before it is set up", async () => {
+        const wrapper = mountAction(true);
+        await wrapper.find("[data-test='mediaPlay']").trigger("click");
+        await afterPaint();
+        closeMediaPlayer();
+        await wrapper.vm.$nextTick();
+        expect(wrapper.find("[data-test='mediaPlaySpinner']").exists()).toBe(false);
     });
 
     it("sits on no background of its own", () => {
