@@ -10,7 +10,7 @@ const { t } = useI18n();
 
 <template>
     <span
-        class="inline-flex items-center gap-1 self-start rounded-full bg-zinc-500/10 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-slate-400/15 dark:text-slate-400"
+        class="inline-flex items-center gap-1 self-start text-xs text-zinc-500 dark:text-slate-400"
         data-test="download-card-volume"
     >
         <DevicePhoneMobileIcon v-if="kind === 'internal'" class="h-3.5 w-3.5" aria-hidden="true" />

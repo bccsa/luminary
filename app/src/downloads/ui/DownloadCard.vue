@@ -24,9 +24,8 @@ import { contentFromSnapshot } from "../content";
 import { displayedStatus, plannedBytes, remainingBytes, statusKey, storedBytes } from "../entries";
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
-import DownloadBadge from "./DownloadBadge.vue";
-import DownloadVolumeTag from "./DownloadVolumeTag.vue";
 import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
+import DownloadVolumeTag from "./DownloadVolumeTag.vue";
 
 type Props = {
     entry: DownloadEntry;
@@ -113,11 +112,12 @@ const stored = useDexieLiveQuery(
 
 const view = computed(() => cardView(props.entry, service?.storage.value?.volumes ?? []));
 
-/** Where the download is kept; said only on a device that has a card to tell it apart from. */
 const volumeKind = computed(() => {
     const volumes = service?.storage.value?.volumes ?? [];
-    if (!volumes.some((volume) => volume.kind === "card")) return undefined;
-    return volumes.find((volume) => volume.id === props.entry.volumeId)?.kind;
+    //const hasSdCard = volumes.some((v) => v.kind === "removable");
+    if (!volumes.some((v) => v.kind === "card")) return undefined;
+
+    return volumes.find((v) => v.id === props.entry.volumeId)?.kind;
 });
 
 const artwork = ref<string | undefined>(undefined);
@@ -218,9 +218,7 @@ function act(action: CardAction) {
 
 /** Whether anything shows under the text; removing sits in the card's corner. */
 const hasFooter = computed(
-    () =>
-        Boolean(volumeKind.value) ||
-        (!props.selecting && view.value.actions.some((action) => action !== "remove")),
+    () => !props.selecting && view.value.actions.some((action) => action !== "remove"),
 );
 
 const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
@@ -308,12 +306,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 >
                     {{ title }}
                 </h3>
-                <div class="flex items-center gap-1" :class="{ 'pr-9': !selecting }">
-                    <DownloadBadge
-                        :parent-id="entry.parentId"
-                        :size="16"
-                        :revoked="entry.status === 'revoked'"
-                    />
                     <p
                         class="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
                         data-test="download-card-info"
@@ -359,7 +351,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                             {{ t("downloads.page.playing") }}
                         </span>
                     </p>
-                </div>
+                <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
                 <p
                     v-if="view.attention"
                     class="flex items-start gap-1 text-xs"
@@ -385,7 +377,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             class="ml-28 flex flex-wrap items-center gap-2 px-3 sm:ml-36"
             :class="{ 'pb-2': hasFooter }"
         >
-            <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
             <div
                 v-if="!selecting && view.actions.length"
                 class="contents"
