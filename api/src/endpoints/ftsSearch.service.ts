@@ -18,9 +18,10 @@ import {
     generateSearchTrigrams,
     idf,
     queryWords,
-    wordMatchScore,
+    wordMatchScoreOf,
 } from "../util/ftsScoring";
 import { normalizeText } from "../util/ftsIndexing";
+import { FtsScoringCache, FtsScoringEntry } from "./ftsScoringCache";
 
 /** Document fields a strict (sorted) Content FTS search may order by. */
 const FTS_SORT_FIELDS = new Set(["title", "publishDate", "expiryDate", "updatedTimeUtc"]);
@@ -121,12 +122,14 @@ export type FtsSearchWithStats = {
 export class FtsSearchService {
     /** In-memory languages cache for the accessible-language filter (mirrors QueryService). */
     private languages: LanguageDto[] = [];
+    private readonly scoringCache: FtsScoringCache;
 
     constructor(
         @Inject(WINSTON_MODULE_PROVIDER)
         private readonly logger: Logger,
         private db: DbService,
     ) {
+        this.scoringCache = new FtsScoringCache(db);
         this.db.on("languageUpdate", (doc) => {
             if (doc.type === DocType.Language) {
                 const i = this.languages.findIndex((l) => l._id == doc._id);
@@ -438,36 +441,43 @@ export class FtsSearchService {
         const topKIds = prelim.slice(blockStart, blockEnd).map((c) => c.docId);
         stats.topK = topKIds.length;
 
-        // Step 7: fetch the top-K docs for the full BM25 + word-match pass and the
-        // returned doc body.
+        // Step 7: full BM25 + word-match pass over the top-K. Scoring needs only each doc's
+        // length and word-match text, which the scoring cache keeps, so only docs missing from it
+        // are fetched here; the page's bodies are fetched after ranking.
         // NOTE: use `_all_docs` by keys (getDocs), NOT a Mango `_find` with `_id: {$in}`.
         // Mango `$in` on `_id` range-scans the primary index between the min/max id in
         // the set — with random UUIDs that scans most of the DB and is ~6x slower.
         // `_all_docs` does direct point lookups. The `fts` array is stripped from the
         // response anyway (stripFtsFields), so the client payload is lean regardless.
-        const fetched = await this.db.getDocs(topKIds, [DocType.Content]);
-        const docMap = new Map<string, ContentDto>(
-            (fetched.docs as ContentDto[]).map((d) => [d._id, d]),
-        );
+        const fetched = new Map<string, ContentDto>();
+        const scoring = new Map<string, FtsScoringEntry>();
+        const misses: Uuid[] = [];
+        for (const docId of topKIds) {
+            const entry = this.scoringCache.get(docId);
+            if (entry) scoring.set(docId, entry);
+            else misses.push(docId);
+        }
+        if (misses.length > 0) {
+            const res = await this.db.getDocs(misses, [DocType.Content]);
+            for (const doc of res.docs as ContentDto[]) {
+                fetched.set(doc._id, doc);
+                scoring.set(doc._id, this.scoringCache.store(doc));
+            }
+        }
         const words = queryWords(req.queryString);
 
         // Ranked a block at a time: the score tolerance is not transitive, so sorting two
         // blocks together could order the first differently from sorting it alone.
-        const ranked: Array<{
-            docId: string;
-            score: number;
-            wordMatchScore: number;
-            doc: ContentDto;
-        }> = [];
+        const ranked: Array<{ docId: string; score: number; wordMatchScore: number }> = [];
         for (let i = 0; i < topKIds.length; i += FTS_TOP_K) {
             const block: typeof ranked = [];
             for (const docId of topKIds.slice(i, i + FTS_TOP_K)) {
-                const doc = docMap.get(docId);
-                if (!doc) continue;
+                const entry = scoring.get(docId);
+                if (!entry) continue;
                 const tfMap = perDocTf.get(docId)!;
-                const wm = wordMatchScore(words, doc as Record<string, any>);
-                const score = bm25Score(tfMap, doc.ftsTokenCount || 1, idfMap, avgdl, k1, b) + wm;
-                block.push({ docId, score, wordMatchScore: wm, doc });
+                const wm = wordMatchScoreOf(words, entry.text);
+                const score = bm25Score(tfMap, entry.tokenCount || 1, idfMap, avgdl, k1, b) + wm;
+                block.push({ docId, score, wordMatchScore: wm });
             }
             block.sort((a, b2) => {
                 if (Math.abs(b2.score - a.score) > 0.001) return b2.score - a.score;
@@ -476,14 +486,24 @@ export class FtsSearchService {
             ranked.push(...block);
         }
 
-        // Step 8: paginate and trim the FTS index fields before returning
+        // Step 8: paginate, fetch the page bodies not fetched above, and trim the FTS index fields
         const pageStart = offset - blockStart;
-        const results = ranked.slice(pageStart, pageStart + limit).map((r) => ({
-            docId: r.docId,
-            score: r.score,
-            wordMatchScore: r.wordMatchScore,
-            doc: stripFtsFields(r.doc),
-        }));
+        const page = ranked.slice(pageStart, pageStart + limit);
+        const bodiesToFetch = page.map((r) => r.docId).filter((id) => !fetched.has(id));
+        if (bodiesToFetch.length > 0) {
+            const res = await this.db.getDocs(bodiesToFetch, [DocType.Content]);
+            for (const doc of res.docs as ContentDto[]) fetched.set(doc._id, doc);
+            // Scored from the cache but gone since (deleted before the change feed said so).
+            for (const id of bodiesToFetch) if (!fetched.has(id)) this.scoringCache.delete(id);
+        }
+        const results = page
+            .filter((r) => fetched.has(r.docId))
+            .map((r) => ({
+                docId: r.docId,
+                score: r.score,
+                wordMatchScore: r.wordMatchScore,
+                doc: stripFtsFields(fetched.get(r.docId)),
+            }));
         return { results, stats };
     }
 

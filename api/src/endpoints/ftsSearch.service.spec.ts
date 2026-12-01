@@ -387,6 +387,66 @@ describe("FtsSearchService", () => {
         expect(new Set(seen).size).toBe(400);
     });
 
+    describe("scoring cache", () => {
+        const rows = () =>
+            Array.from({ length: 60 }, (_, i) => row(`d${i}`, "gar", value({ tf: 60 - i })));
+        const bodies = (ids: string[]) => ({
+            docs: ids.map((id) => ({
+                _id: id,
+                _rev: "1-a",
+                type: DocType.Content,
+                title: id === "d7" ? "garden" : "other",
+                ftsTokenCount: 10,
+            })),
+        });
+
+        it("fetches only the page's documents once the scored docs are cached", async () => {
+            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
+            dbService.getDocs.mockImplementation(bodies);
+
+            const first = await service.search(makeReq(), mockUser);
+            expect(dbService.getDocs).toHaveBeenCalledTimes(1);
+            expect(dbService.getDocs.mock.calls[0][0]).toHaveLength(60);
+
+            dbService.getDocs.mockClear();
+            const second = await service.search(makeReq(), mockUser);
+            expect(dbService.getDocs).toHaveBeenCalledTimes(1);
+            expect(dbService.getDocs.mock.calls[0][0]).toEqual(second.map((r) => r.docId));
+            expect(second).toHaveLength(20);
+            expect(second).toEqual(first);
+        });
+
+        it("drops a cached result whose document is gone, then fetches it again", async () => {
+            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
+            dbService.getDocs.mockImplementation(bodies);
+            await service.search(makeReq(), mockUser);
+
+            // d0 deleted before the change feed reported it
+            dbService.getDocs.mockImplementation((ids: string[]) =>
+                bodies(ids.filter((id) => id !== "d0")),
+            );
+            const res = await service.search(makeReq(), mockUser);
+            expect(res.map((r) => r.docId)).not.toContain("d0");
+
+            dbService.getDocs.mockClear();
+            await service.search(makeReq(), mockUser);
+            expect(dbService.getDocs.mock.calls[0][0]).toContain("d0");
+        });
+
+        it("scores with a newer revision from the change feed", async () => {
+            dbService.ftsTrigramCandidates.mockResolvedValue(rows());
+            dbService.getDocs.mockImplementation(bodies);
+            const before = await service.search(makeReq(), mockUser);
+            expect(before.find((r) => r.docId === "d3").wordMatchScore).toBe(0);
+
+            const onUpdate = dbService.on.mock.calls.find(([event]) => event === "update")[1];
+            onUpdate({ _id: "d3", _rev: "2-b", type: DocType.Content, title: "garden" });
+
+            const after = await service.search(makeReq(), mockUser);
+            expect(after.find((r) => r.docId === "d3").wordMatchScore).toBeCloseTo(3.0, 6);
+        });
+    });
+
     describe("strict mode (matchAllWords + sort)", () => {
         // Return a minimal body for whatever page ids the strict path fetches.
         const echoDocs = () =>
