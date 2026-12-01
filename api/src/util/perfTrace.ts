@@ -146,6 +146,18 @@ export function serializeTrace(trace: PerfTrace): string {
     });
 }
 
+/** Readable form of a finished trace for the per-request log line. */
+export function traceLogEntry(trace: PerfTrace, status: number) {
+    return {
+        route: trace.route,
+        status,
+        totalMs: round(performance.now() - trace.startedAt),
+        spans: trace.spans,
+        db: trace.db,
+        meta: trace.meta,
+    };
+}
+
 function round(ms: number): number {
     return Math.round(ms * 1000) / 1000;
 }

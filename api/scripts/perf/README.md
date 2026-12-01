@@ -178,3 +178,27 @@ Fastify `onRequest` hook (before guards, so auth is included), phase spans at th
 a proxy around the nano scope that counts every CouchDB round trip. The result is returned in an
 `X-Perf-Trace` response header, leaving response bodies untouched. With the flag off, every hook
 short-circuits on a memoized boolean.
+
+`npm run start:debug` sets the flag for you.
+
+### Trace log
+
+With the flag on, every request also writes one `Perf trace` line through the API logger — the
+console in development, `api.log` (JSON) in production:
+
+```json
+{"level":"info","message":"Perf trace","route":"POST /fts","status":200,"totalMs":84.2,
+ "spans":{"auth":0.3,"search":81.9},"db":{"find":0,"get":1,"view":3,"write":0,"other":0,"ms":70.1},
+ "meta":{"authenticated":false,"groups":1,"results":20,"bytes":13250,…},"timestamp":"…"}
+```
+
+- `route` is the matched route pattern (`POST /query`), never the raw URL; a URL that matches no
+  route logs as `(no route)`.
+- `totalMs` is the whole request, including compression and sending. The header's total is taken just
+  before that, so it reads slightly lower.
+- `spans` are the endpoint phases, `db` the CouchDB round trips by kind and their summed time,
+  `meta` the endpoint's own figures (rows examined, index used, result counts, response bytes).
+
+`PERF_TRACE_MIN_MS=<ms>` logs only requests at least that slow (default `0`, every request). Set
+it whenever the flag is on in production: `api.log` keeps five 1 MB files and a line is about
+0.5 KB, so logging every request pushes the other log entries out after roughly 10,000 requests.

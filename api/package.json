@@ -8,7 +8,7 @@
         "start": "nest start",
         "start:dev": "nest start --watch",
         "dev": "npm run start:dev",
-        "start:debug": "nest start --debug --watch",
+        "start:debug": "PERF_TRACE=true nest start --debug --watch",
         "start:prod": "NODE_ENV=production node dist/src/main",
         "lint": "eslint \"{src,apps,libs,test}/**/*.ts\"",
         "lint:fix": "npm run lint -- --fix",
