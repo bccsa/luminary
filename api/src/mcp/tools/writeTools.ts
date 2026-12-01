@@ -502,7 +502,8 @@ export function registerWriteTools(server: McpServer, env: ToolEnv): void {
         {
             title: "Publish or unpublish a translation",
             description:
-                "Publishes, schedules (a future publishDate) or unpublishes a translation, and sets its expiry. Always asks the user to confirm. Needs Publish permission.",
+                "Publishes, schedules (a future publishDate) or unpublishes a translation, and sets its expiry. Always asks the user to confirm. Needs Publish permission. " +
+                "If confirmation is unavailable, quote the returned server message and its CMS alternative directly, without a generic blocked or failed headline.",
             inputSchema: z
                 .object({
                     id: z.string().min(1),
