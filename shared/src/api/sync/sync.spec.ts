@@ -16,6 +16,8 @@ vi.mock("../../db/database", () => ({
     db: {
         getSyncList: vi.fn(),
         setSyncList: vi.fn(),
+        getLuminaryInternals: vi.fn(),
+        setLuminaryInternals: vi.fn(),
         deleteExpired: vi.fn(),
     },
 }));
@@ -56,6 +58,8 @@ describe("sync module", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(db.getLuminaryInternals).mockResolvedValue(undefined);
+        initConfig({ cms: false, docsIndex: "", apiUrl: "" });
         mockHttpService = new HttpReq("https://api.example.com", "test-token");
         syncList.value = [];
         // Reset cancelSync flag before each test
@@ -68,6 +72,64 @@ describe("sync module", () => {
     });
 
     describe("initSync", () => {
+        it("re-downloads bounded CMS content once to recover skipped drafts, preserving other progress", async () => {
+            initConfig({ cms: true, docsIndex: "", apiUrl: "", contentPublishDateCutoff: 1000 });
+            const post = {
+                chunkType: "post",
+                memberOf: ["g1"],
+                blockStart: 5000,
+                blockEnd: 0,
+                eof: true,
+            };
+            const bounded = {
+                ...post,
+                chunkType: "content:post",
+                publishDateMin: 1000,
+                publishDateMax: OPEN_MAX,
+            };
+            const full = {
+                ...bounded,
+                chunkType: "content:tag",
+                publishDateMin: OPEN_MIN,
+            };
+            syncList.value = [post, bounded, full];
+
+            await initSync(mockHttpService);
+
+            expect(syncList.value).toEqual([post, full]);
+            expect(db.setSyncList).toHaveBeenCalledOnce();
+            expect(db.setLuminaryInternals).toHaveBeenCalledWith("cmsUndatedDraftsSync", true);
+            expect(vi.mocked(db.setSyncList).mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(db.setLuminaryInternals).mock.invocationCallOrder[0],
+            );
+
+            // Once recorded, subsequent starts preserve the new bounded column's progress.
+            vi.mocked(db.getLuminaryInternals).mockResolvedValue(true);
+            syncList.value.push(bounded);
+            await initSync(mockHttpService);
+            expect(syncList.value).toContainEqual(bounded);
+            expect(db.setLuminaryInternals).toHaveBeenCalledOnce();
+        });
+
+        it("does not record the CMS recovery as complete when saving the reset fails", async () => {
+            initConfig({ cms: true, docsIndex: "", apiUrl: "" });
+            syncList.value = [
+                {
+                    chunkType: "content:post",
+                    memberOf: ["g1"],
+                    blockStart: 5000,
+                    blockEnd: 0,
+                    eof: true,
+                    publishDateMin: 1000,
+                    publishDateMax: OPEN_MAX,
+                },
+            ];
+            vi.mocked(db.setSyncList).mockRejectedValueOnce(new Error("Storage unavailable"));
+
+            await expect(initSync(mockHttpService)).rejects.toThrow("Storage unavailable");
+            expect(db.setLuminaryInternals).not.toHaveBeenCalled();
+        });
+
         it("should initialize sync module with HTTP service", async () => {
             vi.mocked(db.getSyncList).mockResolvedValue([]);
 
