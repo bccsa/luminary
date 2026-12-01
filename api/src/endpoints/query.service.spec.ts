@@ -9,6 +9,7 @@ import { AclPermission, DocType, PublishStatus } from "../enums";
 import { MongoQueryDto } from "../dto/MongoQueryDto";
 import { MongoSelectorDto } from "../dto/MongoSelectorDto";
 import * as permissions from "../permissions/permissions.service";
+import { MAX_ID_FANOUT, MAX_PARENT_FANOUT } from "../util/queryIdFanout";
 
 describe("QueryService", () => {
     let service: QueryService;
@@ -1051,6 +1052,107 @@ describe("QueryService", () => {
 
             await service.query(query, mockUser);
 
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("parentId list fan-out", () => {
+        beforeEach(() => {
+            const access = {
+                [DocType.Post]: ["gp1"],
+                [DocType.Tag]: ["gt1"],
+                [DocType.Language]: ["lang-g1"],
+            } as any;
+            (permissions.PermissionSystem.accessMapToGroups as jest.Mock).mockReturnValue(access);
+            (service as any).languages = [{ _id: "lang-eng", memberOf: ["lang-g1"] }];
+            dbService.executeFindQuery.mockImplementation(async (q: any) => {
+                const parent = q.selector.$and.find((c: any) => typeof c.parentId === "string");
+                const n = Number(parent?.parentId.slice(1) ?? 0);
+                return { docs: [{ _id: `c${n}`, publishDate: n, updatedTimeUtc: 1 }] };
+            });
+        });
+
+        const parentQuery = (parents: string[], sort?: any) => {
+            const query = makeQuery((s) => {
+                (s as any).type = DocType.Content;
+                (s as any).parentId = { $in: parents };
+            });
+            query.limit = 2;
+            if (sort) query.sort = sort;
+            (query as any).use_index = "content-publishDate-index";
+            return query;
+        };
+
+        it("seeks each parent with the permission, status and language filters", async () => {
+            const res = await service.query(
+                parentQuery(["p1", "p2", "p3"], [{ publishDate: "desc" }]),
+                mockUser,
+            );
+
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(3);
+            for (const [sub] of dbService.executeFindQuery.mock.calls as any[]) {
+                expect(sub.use_index).toBe("content-parentId-publishDate-index");
+                expect(sub.selector.$and).toContainEqual({ status: "published" });
+                expect(sub.selector.$and).toContainEqual({ language: { $in: ["lang-eng"] } });
+                expect(sub.selector.$and.some((c: any) => c.$or)).toBe(true); // permission
+            }
+            expect(res.docs.map((d: any) => d._id)).toEqual(["c3", "c2"]);
+        });
+
+        it("runs the single query for any sort other than publishDate", async () => {
+            await service.query(parentQuery(["p1", "p2"], [{ title: "asc" }]), mockUser);
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs the single query for an unsorted CMS query, so undated drafts are kept", async () => {
+            const query = parentQuery(["p1", "p2"]);
+            query.cms = true;
+            await service.query(query, mockUser);
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+        });
+
+        it("fans out a CMS query sorted by publishDate", async () => {
+            const query = parentQuery(["p1", "p2"], [{ publishDate: "desc" }]);
+            query.cms = true;
+            await service.query(query, mockUser);
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(2);
+        });
+
+        it("runs the single query above the fan-out cap", async () => {
+            const parents = Array.from({ length: MAX_PARENT_FANOUT + 1 }, (_, i) => `p${i}`);
+            await service.query(parentQuery(parents), mockUser);
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+        });
+
+        it("splits by _id, never by parent, when a query has both lists", async () => {
+            const withIds = (ids: string[]) => {
+                const query = parentQuery(["p1", "p2", "p3"], [{ publishDate: "desc" }]);
+                (query.selector as any)._id = { $in: ids };
+                return query;
+            };
+            await service.query(withIds(["c1", "c2"]), mockUser);
+
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(2);
+            for (const [sub] of dbService.executeFindQuery.mock.calls as any[]) {
+                expect(sub.selector.$and.some((c: any) => c._id?.$eq)).toBe(true);
+                expect(sub.selector.$and).toContainEqual({ parentId: { $in: ["p1", "p2", "p3"] } });
+            }
+
+            // Too many ids for the _id split: one query, as before, not a parent split.
+            dbService.executeFindQuery.mockClear();
+            const ids = Array.from({ length: MAX_ID_FANOUT + 1 }, (_, i) => `c${i}`);
+            await service.query(withIds(ids), mockUser);
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+        });
+
+        it("never splits a parent list for a type other than content", async () => {
+            const query = makeQuery((s) => {
+                (s as any).type = DocType.Post;
+                (s as any).parentId = { $in: ["p1", "p2"] };
+            });
+            query.limit = 2;
+            query.sort = [{ publishDate: "desc" }];
+            await service.query(query, mockUser);
             expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
         });
     });

@@ -23,15 +23,35 @@ export const MAX_ID_FANOUT = 50;
 export const ID_FANOUT_CONCURRENCY = 4;
 
 /**
+ * Above this many parents one query beats the per-parent seeks: a long list matches many
+ * documents, so CouchDB's walk in date order fills the limit early. The app already splits
+ * lists of up to 25 parents itself (`FANOUT_MAX_PARENTS` in shared), so the lists that reach
+ * the API are the longer ones.
+ */
+export const MAX_PARENT_FANOUT = 150;
+
+/** Serves a `parentId` equality in `publishDate` order — one seek per parent. */
+const PARENT_ID_INDEX = "content-parentId-publishDate-index";
+
+type ListHit = { clause: MongoSelectorDto; ids: string[] };
+
+/**
  * Locate a top-level `{ _id: { $in: [...strings] } }` clause in an expanded `$and`.
  * Returns the clause (for identity replacement) and its string ids, or `undefined`
  * when the selector isn't a plain id-list shape.
  */
-export function findIdInList(
-    and: MongoSelectorDto[] | undefined,
-): { clause: MongoSelectorDto; ids: string[] } | undefined {
+export function findIdInList(and: MongoSelectorDto[] | undefined): ListHit | undefined {
+    return findInList(and, "_id");
+}
+
+/** Same as {@link findIdInList}, for a `{ parentId: { $in: [...strings] } }` clause. */
+export function findParentIdInList(and: MongoSelectorDto[] | undefined): ListHit | undefined {
+    return findInList(and, "parentId");
+}
+
+function findInList(and: MongoSelectorDto[] | undefined, field: string): ListHit | undefined {
     for (const clause of and ?? []) {
-        const criteria = (clause as Record<string, unknown>)._id;
+        const criteria = (clause as Record<string, unknown>)[field];
         if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) continue;
         if (Object.keys(clause).length !== 1) continue;
         const $in = (criteria as Record<string, unknown>).$in;
@@ -72,7 +92,7 @@ function blockRange(docs: { updatedTimeUtc?: number }[]): { blockStart: number; 
  */
 export async function runIdListFanout(
     query: MongoQueryDto,
-    hit: { clause: MongoSelectorDto; ids: string[] },
+    hit: ListHit,
     execFind: (q: MongoQueryDto) => Promise<DbQueryResult>,
 ): Promise<DbQueryResult> {
     const results = await mapWithConcurrency(hit.ids, ID_FANOUT_CONCURRENCY, (id) => {
@@ -102,6 +122,67 @@ export async function runIdListFanout(
     }
     if (typeof query.limit === "number") docs = docs.slice(0, query.limit);
 
+    return merged(results, docs);
+}
+
+/**
+ * The order a parent fan-out returns, or `undefined` when it can't stand in for the query:
+ * it needs a numeric limit, and a sort by `publishDate` alone (the only order the parentId
+ * index serves). A query with no sort gets newest first, which is as valid as any order —
+ * except in CMS mode, where it can match drafts without a `publishDate`, which that index
+ * leaves out.
+ */
+export function parentFanoutOrder(query: MongoQueryDto, cms: boolean): "asc" | "desc" | undefined {
+    if (typeof query.limit !== "number") return undefined;
+    const sort = query.sort;
+    if (!Array.isArray(sort) || sort.length === 0) return cms ? undefined : "desc";
+    if (sort.length !== 1 || !sort[0] || typeof sort[0] !== "object") return undefined;
+    const entries = Object.entries(sort[0]);
+    if (entries.length !== 1 || entries[0][0] !== "publishDate") return undefined;
+    const dir = entries[0][1];
+    return dir === "asc" || dir === "desc" ? dir : undefined;
+}
+
+/**
+ * Fan a content query's parent list into one seek per parent on the parentId index, then
+ * merge in `order` and cut to the limit. A single query can't use that index for a list of
+ * parents and a date order together, so CouchDB walks content in date order until the limit
+ * fills — nearly all of it when the parents have few documents. Mirrors the app's own
+ * per-parent split (`planRemoteContentQueries` in shared).
+ */
+export async function runParentIdFanout(
+    query: MongoQueryDto,
+    hit: ListHit,
+    order: "asc" | "desc",
+    execFind: (q: MongoQueryDto) => Promise<DbQueryResult>,
+): Promise<DbQueryResult> {
+    const results = await mapWithConcurrency(hit.ids, ID_FANOUT_CONCURRENCY, (id) =>
+        execFind({
+            ...query,
+            selector: {
+                $and: (query.selector.$and ?? []).map((c) =>
+                    c === hit.clause ? { parentId: id } : c,
+                ),
+            },
+            sort: [{ publishDate: order }],
+            use_index: PARENT_ID_INDEX,
+        } as MongoQueryDto),
+    );
+
+    // Ties on publishDate fall back to _id, in the same direction as a CouchDB index walk.
+    const dir = order === "asc" ? 1 : -1;
+    const byOrder = (a: any, b: any) =>
+        dir * (a.publishDate - b.publishDate || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+    const docs = results
+        .flatMap((r) => r.docs ?? [])
+        .sort(byOrder)
+        .slice(0, query.limit);
+
+    return merged(results, docs);
+}
+
+/** A fan-out's merged result, with its sub-queries' execution stats summed. */
+function merged(results: DbQueryResult[], docs: any[]): DbQueryResult {
     const stat = (key: string) =>
         results.reduce((sum, r) => sum + ((r.execution_stats as any)?.[key] ?? 0), 0);
 

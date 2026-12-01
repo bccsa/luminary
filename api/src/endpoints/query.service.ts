@@ -11,7 +11,15 @@ import { LanguageDto } from "../dto/LanguageDto";
 import { expandMangoSelector } from "../util/expandMangoQuery";
 import { isExpiredContent, stripExpiredContent } from "../util/stripExpiredContent";
 import { mark, span } from "../util/perfTrace";
-import { findIdInList, MAX_ID_FANOUT, runIdListFanout } from "../util/queryIdFanout";
+import {
+    findIdInList,
+    findParentIdInList,
+    MAX_ID_FANOUT,
+    MAX_PARENT_FANOUT,
+    parentFanoutOrder,
+    runIdListFanout,
+    runParentIdFanout,
+} from "../util/queryIdFanout";
 
 @Injectable()
 export class QueryService {
@@ -279,10 +287,23 @@ export class QueryService {
         // Mango can't seek the primary index for `_id: { $in: [...] }` — it scans the
         // whole partition. Fan a bounded id-list out to per-id lookups instead.
         const idHit = findIdInList(query.selector.$and);
+        // Likewise a content query by a list of parents walks all content in date order;
+        // fan it out to one parentId-index seek per parent.
+        const parentHit =
+            !idHit && type === DocType.Content
+                ? findParentIdInList(query.selector.$and)
+                : undefined;
+        const parentOrder =
+            parentHit && parentHit.ids.length <= MAX_PARENT_FANOUT
+                ? parentFanoutOrder(query, isCms)
+                : undefined;
+        const execFind = (q: MongoQueryDto) => this.db.executeFindQuery(q);
         const result = await span("couch", () =>
             idHit && idHit.ids.length <= MAX_ID_FANOUT
-                ? runIdListFanout(query, idHit, (q) => this.db.executeFindQuery(q))
-                : this.db.executeFindQuery(query),
+                ? runIdListFanout(query, idHit, execFind)
+                : parentOrder
+                  ? runParentIdFanout(query, parentHit, parentOrder, execFind)
+                  : this.db.executeFindQuery(query),
         );
         const postStart = performance.now();
 

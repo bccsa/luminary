@@ -1,4 +1,12 @@
-import { findIdInList, MAX_ID_FANOUT, runIdListFanout } from "./queryIdFanout";
+import {
+    findIdInList,
+    findParentIdInList,
+    MAX_ID_FANOUT,
+    MAX_PARENT_FANOUT,
+    parentFanoutOrder,
+    runIdListFanout,
+    runParentIdFanout,
+} from "./queryIdFanout";
 
 describe("findIdInList", () => {
     it("finds a single-key `_id: { $in: [strings] }` clause and dedupes", () => {
@@ -29,7 +37,10 @@ describe("runIdListFanout", () => {
         const hit = findIdInList(q.selector.$and)!;
         const execFind = jest.fn(async (sub: any) => {
             const id = sub.selector.$and.find((c: any) => c._id?.$eq)._id.$eq;
-            return { docs: [{ _id: id, updatedTimeUtc: id === "a" ? 10 : 20 }], execution_stats: { total_docs_examined: 1 } };
+            return {
+                docs: [{ _id: id, updatedTimeUtc: id === "a" ? 10 : 20 }],
+                execution_stats: { total_docs_examined: 1 },
+            };
         });
 
         const res = await runIdListFanout(q as any, hit, execFind);
@@ -70,4 +81,123 @@ describe("runIdListFanout", () => {
 it("MAX_ID_FANOUT is a sane cap", () => {
     expect(MAX_ID_FANOUT).toBeGreaterThanOrEqual(25);
     expect(MAX_ID_FANOUT).toBeLessThanOrEqual(500);
+});
+
+describe("parentFanoutOrder", () => {
+    it("is newest first for a query without a sort", () => {
+        expect(parentFanoutOrder({ limit: 50 } as any, false)).toBe("desc");
+        expect(parentFanoutOrder({ limit: 50, sort: [] } as any, false)).toBe("desc");
+    });
+
+    it("declines an unsorted CMS query, which can match drafts without a publishDate", () => {
+        expect(parentFanoutOrder({ limit: 50 } as any, true)).toBeUndefined();
+        expect(parentFanoutOrder({ limit: 50, sort: [] } as any, true)).toBeUndefined();
+    });
+
+    it("keeps a publishDate sort in either direction, in CMS mode too", () => {
+        for (const cms of [false, true]) {
+            expect(
+                parentFanoutOrder({ limit: 50, sort: [{ publishDate: "asc" }] } as any, cms),
+            ).toBe("asc");
+            expect(
+                parentFanoutOrder({ limit: 50, sort: [{ publishDate: "desc" }] } as any, cms),
+            ).toBe("desc");
+        }
+    });
+
+    it("declines any other sort, and a query without a numeric limit", () => {
+        expect(
+            parentFanoutOrder({ limit: 50, sort: [{ title: "asc" }] } as any, false),
+        ).toBeUndefined();
+        expect(
+            parentFanoutOrder(
+                { limit: 50, sort: [{ publishDate: "desc" }, { title: "asc" }] } as any,
+                false,
+            ),
+        ).toBeUndefined();
+        expect(
+            parentFanoutOrder({ sort: [{ publishDate: "desc" }] } as any, false),
+        ).toBeUndefined();
+    });
+});
+
+describe("runParentIdFanout", () => {
+    const query = (extra: any = {}) => ({
+        selector: {
+            $and: [
+                { type: "content" },
+                { parentId: { $in: ["p1", "p2", "p1"] } },
+                { status: "published" },
+            ],
+        },
+        use_index: "content-publishDate-index",
+        limit: 3,
+        ...extra,
+    });
+    // p1 has docs published at 10 and 30, p2 at 20 and 30
+    const docsByParent: Record<string, any[]> = {
+        p1: [
+            { _id: "a", publishDate: 10, updatedTimeUtc: 1 },
+            { _id: "c", publishDate: 30, updatedTimeUtc: 3 },
+        ],
+        p2: [
+            { _id: "b", publishDate: 20, updatedTimeUtc: 2 },
+            { _id: "d", publishDate: 30, updatedTimeUtc: 4 },
+        ],
+    };
+    const execFind = () =>
+        jest.fn(async (sub: any) => {
+            const parent = sub.selector.$and.find((c: any) => typeof c.parentId === "string");
+            return {
+                docs: docsByParent[parent.parentId],
+                execution_stats: { total_docs_examined: 2 },
+            };
+        });
+
+    it("seeks each parent once on the parentId index, keeping the other conditions", async () => {
+        const q = query();
+        const hit = findParentIdInList(q.selector.$and)!;
+        const find = execFind();
+
+        await runParentIdFanout(q as any, hit, "desc", find);
+
+        expect(find).toHaveBeenCalledTimes(2);
+        for (const [sub] of find.mock.calls as any[]) {
+            expect(sub.use_index).toBe("content-parentId-publishDate-index");
+            expect(sub.sort).toEqual([{ publishDate: "desc" }]);
+            expect(sub.limit).toBe(3);
+            expect(sub.selector.$and).toContainEqual({ status: "published" });
+            expect(sub.selector.$and.some((c: any) => c.parentId?.$in)).toBe(false);
+        }
+    });
+
+    it("merges newest first, ties by _id, cut to the limit, and sums the stats", async () => {
+        const q = query();
+        const res = await runParentIdFanout(
+            q as any,
+            findParentIdInList(q.selector.$and)!,
+            "desc",
+            execFind(),
+        );
+
+        expect(res.docs.map((d: any) => d._id)).toEqual(["d", "c", "b"]);
+        expect(res.execution_stats?.total_docs_examined).toBe(4);
+        expect(res.execution_stats?.results_returned).toBe(3);
+    });
+
+    it("merges oldest first for an ascending sort", async () => {
+        const q = query({ sort: [{ publishDate: "asc" }] });
+        const res = await runParentIdFanout(
+            q as any,
+            findParentIdInList(q.selector.$and)!,
+            "asc",
+            execFind(),
+        );
+
+        expect(res.docs.map((d: any) => d._id)).toEqual(["a", "b", "c"]);
+    });
+});
+
+it("MAX_PARENT_FANOUT covers the lists the app no longer splits itself", () => {
+    expect(MAX_PARENT_FANOUT).toBeGreaterThan(25);
 });
