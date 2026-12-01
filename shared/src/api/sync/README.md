@@ -36,6 +36,12 @@ Each sync operation creates entries in the `syncList` array with the following s
 `Content` and its sibling `DeleteCmd` entries — other chunk types have no `publishDate`
 field and leave them undefined (treated as an open range).
 
+In CMS mode, a bounded Content pull also includes drafts whose `publishDate` is absent or
+null. These drafts are kept locally for browsing and search; dated content continues to obey
+the configured window. On the first startup with this behavior, existing bounded CMS Content
+progress is reset once so previously skipped drafts are downloaded. Documents, queued changes,
+and progress for other types are preserved.
+
 **Language keep (Content).** `languages` is the language _set_ a Content column applies to. The
 Content sync query does not filter by exact membership: it uses a **set-based priority-fallback
 keep** — keep a doc if its `language` is in the set, OR (fallback) none of the set's languages has a
