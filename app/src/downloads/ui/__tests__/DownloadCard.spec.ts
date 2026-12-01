@@ -126,7 +126,6 @@ describe("DownloadCard", () => {
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
         const remove = card(wrapper, "remove");
-        expect(remove.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
         expect(remove.attributes("aria-label")).toBe("Remove");
         expect(remove.text()).toBe("");
         const info = card(wrapper, "info");
@@ -229,6 +228,12 @@ describe("DownloadCard", () => {
         await wrapper.setProps({ entry: entryOf(ctx) });
         expect(card(wrapper, "status").text()).toBe("Paused");
         expect(actions(wrapper)).toEqual(["resume", "cancel", "remove"]);
+        expect(wrapper.get("[role='group']").classes()).toEqual(
+            expect.arrayContaining(["absolute", "right-1", "top-1"]),
+        );
+        expect(card(wrapper, "resume").text()).toBe("");
+        expect(card(wrapper, "resume").attributes("aria-label")).toBe("Resume");
+        expect(card(wrapper, "remove").text()).toBe("");
         await card(wrapper, "resume").trigger("click");
         await settle();
         expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: false });

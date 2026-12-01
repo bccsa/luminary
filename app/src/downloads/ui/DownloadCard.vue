@@ -82,6 +82,14 @@ const sizeText = computed(() => {
         : size(planned);
 });
 
+const actionPadding = computed(() => {
+    if (props.selecting) return "";
+    if (view.value.actions.length <= 1) return "pr-12";
+    if (view.value.actions.length === 2) return "pr-24";
+    if (view.value.actions.length === 3) return "pr-32";
+    return "pr-44";
+});
+
 function languageName(code: string): string {
     try {
         return new Intl.DisplayNames([locale.value], { type: "language" }).of(code) ?? code;
@@ -216,11 +224,6 @@ function act(action: CardAction) {
     }
 }
 
-/** Whether anything shows under the text; removing sits in the card's corner. */
-const hasFooter = computed(
-    () => !props.selecting && view.value.actions.some((action) => action !== "remove"),
-);
-
 const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     fetchKey: { key: "downloads.page.fetch_key", icon: KeyIcon },
     useMobileData: { key: "downloads.page.use_mobile_data", icon: SignalIcon },
@@ -302,7 +305,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             <div class="ml-28 flex min-w-0 flex-1 flex-col justify-start gap-1 px-3 py-2 sm:ml-36">
                 <h3
                     class="line-clamp-2 font-semibold leading-snug text-zinc-800 dark:text-slate-50"
-                    :class="{ 'pr-9': !selecting }"
+                    :class="actionPadding"
                 >
                     {{ title }}
                 </h3>
@@ -374,40 +377,37 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
         </component>
 
         <div
-            class="ml-28 flex flex-wrap items-center gap-2 px-3 sm:ml-36"
-            :class="{ 'pb-2': hasFooter }"
+            v-if="!selecting && view.actions.length"
+            class="absolute right-1 top-1 flex items-center gap-0.5"
+            role="group"
+            :aria-label="t('downloads.page.actions', { title })"
         >
-            <div
-                v-if="!selecting && view.actions.length"
-                class="contents"
-                role="group"
-                :aria-label="t('downloads.page.actions', { title })"
-            >
-                <template v-for="action in view.actions" :key="action">
-                    <button
-                        v-if="action === 'remove'"
-                        type="button"
-                        class="absolute right-1 top-1 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 disabled:opacity-50 dark:text-slate-400 dark:hover:text-slate-100"
-                        :disabled="busy"
-                        :aria-label="t(ACTIONS.remove.key)"
-                        :title="t(ACTIONS.remove.key)"
-                        data-test="download-card-remove"
-                        @click="act(action)"
-                    >
-                        <TrashIcon class="h-5 w-5" aria-hidden="true" />
-                    </button>
-                    <LButton
-                        v-else
-                        size="sm"
-                        :icon="ACTIONS[action].icon"
-                        :disabled="busy"
-                        :data-test="`download-card-${action}`"
-                        @click="act(action)"
-                    >
-                        {{ t(ACTIONS[action].key) }}
-                    </LButton>
-                </template>
-            </div>
+            <LButton
+                v-for="action in view.actions.filter((action) => action !== 'remove')"
+                :key="action"
+                is="button"
+                type="button"
+                size="sm"
+                variant="tertiary"
+                :icon="ACTIONS[action].icon"
+                :disabled="busy"
+                :aria-label="t(ACTIONS[action].key)"
+                :title="t(ACTIONS[action].key)"
+                :data-test="`download-card-${action}`"
+                @click.stop="act(action)"
+            />
+            <LButton
+                v-if="view.actions.includes('remove')"
+                is="button"
+                size="sm"
+                variant="tertiary"
+                :icon="TrashIcon"
+                :disabled="busy"
+                :aria-label="t(ACTIONS.remove.key)"
+                :title="t(ACTIONS.remove.key)"
+                data-test="download-card-remove"
+                @click.stop="act('remove')"
+            />
         </div>
 
         <div
