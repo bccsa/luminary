@@ -71,7 +71,7 @@ export class CouchClient {
 
     async designDocInfo(ddocId: string): Promise<DesignDocInfo | undefined> {
         try {
-            const res = await this.json(`${this.base}/${ddocId.replace("/", "%2F")}/_info`);
+            const res = await this.json(`${this.base}/${encodeURIComponent(ddocId)}/_info`);
             return {
                 name: res.name,
                 diskSize: res.view_index?.sizes?.file ?? res.view_index?.disk_size ?? 0,
