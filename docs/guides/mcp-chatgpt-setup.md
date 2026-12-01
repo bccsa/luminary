@@ -1,0 +1,557 @@
+# Set up Luminary MCP with Auth0 and ChatGPT
+
+This guide connects a local Luminary installation to ChatGPT so you can search documents,
+read their contents, and create or edit drafts using your existing CMS permissions. It
+covers the API, a public development URL through ngrok, Auth0 sign-in, CMS access, and the
+ChatGPT plugin.
+
+MCP means **Model Context Protocol**: the interface ChatGPT uses to call Luminary's tools.
+The MCP server is already part of the Luminary API. Setting up the connection does not
+require creating another server application.
+
+Follow the numbered steps in order. Menu labels can vary between Auth0 and ChatGPT versions.
+
+## Before you start
+
+You need:
+
+- A working local Luminary API, CMS, and CouchDB database, with dependencies installed.
+- Administrator access to the Auth0 tenant used by that CMS.
+- A CMS user with permission to configure auth providers, users, and groups.
+- An ngrok account and the ngrok command-line tool.
+- A ChatGPT account or workspace that allows custom MCP plugins. Creating a plugin and
+  using its write tools also depend on your ChatGPT plan and workspace settings.
+
+For initial project installation, use the [local setup wizard](../../scripts/README.md).
+For the server's tools and implementation details, see [MCP server documentation](../../api/docs/mcp.md).
+
+### Keep these accounts and credentials separate
+
+| Item                        | What it is used for                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Auth0 administrator account | Configure the tenant, API, connections, and login Action.                                                            |
+| CMS user account            | Sign into Luminary through ChatGPT. Use the same Google or other login you use for the CMS.                          |
+| ngrok authtoken             | Connect the ngrok program on your computer to your ngrok account. This is a secret.                                  |
+| MCP URL                     | Tell ChatGPT where Luminary's MCP endpoint is. The URL is public configuration.                                      |
+| OAuth access token          | Issued automatically by Auth0 after sign-in. ChatGPT sends it to Luminary; you do not paste it into the plugin form. |
+
+### Example configuration
+
+These are the public configuration values used in the local development setup. Replace
+them when configuring a different tenant, provider, or public address.
+
+| Setting                   | Development example                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| Local API                 | `http://localhost:3000`                                                               |
+| Local CMS                 | `http://localhost:4175`                                                               |
+| Auth0 tenant domain       | `dev-tx6saf3juplbvgex.us.auth0.com`                                                   |
+| Existing CMS API audience | `https://luminary-development-api`                                                    |
+| Luminary auth provider ID | `7445538d-c038-4d99-a0a5-2bfd188c9be6`                                                |
+| Public API address        | `https://aflame-flier-mashed.ngrok-free.dev`                                          |
+| Full MCP URL              | `https://aflame-flier-mashed.ngrok-free.dev/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6` |
+| Auth0 Action secret name  | `mcpDomain`                                                                           |
+
+The **full MCP URL** must match in four places:
+
+1. The new MCP API's **Identifier** in Auth0.
+2. The `mcpDomain` secret in the Auth0 login Action.
+3. The **MCP URL** in the Luminary auth provider's settings.
+4. The server URL entered when creating the ChatGPT plugin.
+
+Include `/mcp/<provider ID>` every time. Use the same spelling and scheme, without
+surrounding quotation marks, spaces, or an extra trailing slash.
+
+## 1 Start the local API and CMS
+
+Start CouchDB using your existing local development setup. Run the API and CMS in separate
+terminals, from their respective package folders.
+
+**API terminal**, starting from the repository root:
+
+```bash
+cd api
+npm run start:dev
+```
+
+**CMS terminal**, starting from the repository root:
+
+```bash
+cd cms
+npm run dev
+```
+
+Open `http://localhost:4175/`, sign in, and confirm that the CMS finishes loading.
+The API normally listens on port `3000`.
+
+Run one API development instance. If startup reports `EADDRINUSE` for port `3000`, another
+process already owns the port; identify that instance before starting another one.
+
+**Checkpoint:** the CMS opens successfully and the API reports that it has started.
+
+## 2 Confirm the provider and Auth0 tenant
+
+1. In the CMS, open **Auth Providers** and edit the provider used for your CMS sign-in.
+2. Note its **Domain**, **Client ID**, **Audience**, and user claim mappings.
+3. Identify the provider's document ID. This is the final part of the suggested URL in its
+   **AI connector (MCP)** section: `/mcp/<provider ID>`.
+   Turning on the toggle in the form reveals the suggested URL. Complete and save its
+   public URL settings in step 10.
+4. Sign into the Auth0 dashboard and select the tenant whose domain matches the CMS provider.
+
+For the development example, use `dev-tx6saf3juplbvgex.us.auth0.com`.
+If the dashboard shows another tenant, use its tenant selector or sign into the account
+that owns the correct tenant.
+
+Continue using the existing CMS provider, client ID, and CMS API audience. The next steps
+add a separate MCP API within the same Auth0 tenant.
+
+**Checkpoint:** the tenant you are configuring is the one the CMS already uses.
+
+## 3 Install ngrok and save its authtoken
+
+ngrok gives your local API a public HTTPS address that ChatGPT can reach. ChatGPT cannot
+connect directly to your computer's `localhost:3000`.
+
+1. Install the ngrok agent using the [official installation instructions](https://ngrok.com/docs/start).
+2. Check the installation:
+
+    ```bash
+    ngrok version
+    ```
+
+3. In the ngrok dashboard, find **Your Authtoken**.
+4. Create a private configuration folder:
+
+    ```bash
+    mkdir -p "$HOME/.config/luminary-mcp"
+    chmod 700 "$HOME/.config/luminary-mcp"
+    ```
+
+5. Run this command in a Bash terminal:
+
+    ```bash
+    read -rs -p "Paste ngrok authtoken, then press Enter: " mcp_ngrok_token
+    ```
+
+6. At the prompt, paste the actual token and press Enter. The terminal hides what you type.
+   Keep the prompt text in the command as written; the token is entered afterward.
+7. Save the token, remove the shell variable, and restrict access to the saved file:
+
+    ```bash
+    ngrok config add-authtoken "$mcp_ngrok_token" --config "$HOME/.config/luminary-mcp/ngrok.yml"
+    unset mcp_ngrok_token
+    chmod 600 "$HOME/.config/luminary-mcp/ngrok.yml"
+    ```
+
+The token is now stored on your computer in `~/.config/luminary-mcp/ngrok.yml`.
+Keep that file outside the repository.
+
+If you are reusing the temporary installation from the earlier local setup, replace `ngrok`
+in these commands with `/tmp/luminary-mcp-tools/ngrok`. Files under `/tmp` may disappear
+after a restart; an installed agent and the configuration folder above are easier to reuse.
+
+**Checkpoint:** ngrok confirms that it saved the authtoken. No token is needed in ChatGPT.
+
+## 4 Start a tunnel for the MCP routes
+
+Expose the MCP endpoint and its public OAuth discovery document. The policy below returns
+`404` for other API paths through this tunnel.
+
+Create the policy file with this command. If your provider ID differs from the example,
+replace it in **both paths** before running the command.
+
+```bash
+cat > "$HOME/.config/luminary-mcp/traffic-policy.json" <<'JSON'
+{
+  "on_http_request": [
+    {
+      "expressions": [
+        "req.url.path != \"/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6\" && req.url.path != \"/.well-known/oauth-protected-resource/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6\""
+      ],
+      "actions": [
+        {
+          "type": "deny",
+          "config": {
+            "status_code": 404
+          }
+        }
+      ]
+    }
+  ]
+}
+JSON
+```
+
+In a third terminal, start ngrok:
+
+```bash
+ngrok http http://127.0.0.1:3000 \
+  --config "$HOME/.config/luminary-mcp/ngrok.yml" \
+  --traffic-policy-file "$HOME/.config/luminary-mcp/traffic-policy.json" \
+  --inspect=false
+```
+
+Keep this terminal running. Copy the public HTTPS address ngrok displays, then append
+`/mcp/<provider ID>` to form your full MCP URL. Use your actual address in the remaining steps.
+
+The tunnel forwards requests to the API; Auth0 sign-in and Luminary permissions protect the
+MCP tools. The route restriction follows ngrok's [Traffic Policy](https://ngrok.com/docs/gateway/traffic-policy/getting-started/agent-endpoints)
+and [Deny action](https://ngrok.com/docs/gateway/traffic-policy/actions/deny) configuration.
+
+**Checkpoint:** ngrok shows a public HTTPS address forwarding to `http://127.0.0.1:3000`.
+
+## 5 Create the MCP API in Auth0
+
+The MCP server already exists in Luminary. This Auth0 API registration tells Auth0 which
+service the new access tokens are intended for.
+
+1. In the correct Auth0 tenant, open **Applications → APIs → Create API**.
+2. Enter:
+
+    | Field             | Value                      |
+    | ----------------- | -------------------------- |
+    | Name              | `Luminary MCP Development` |
+    | Identifier        | Your full MCP URL          |
+    | Signing algorithm | `RS256`                    |
+
+3. Create the API. Use a JWT access-token profile, such as **Auth0**, if that option is shown.
+4. In this API's **Settings**, enable **Allow Offline Access** so a client requesting
+   `offline_access` can obtain refresh tokens. These allow renewal after an access token expires.
+5. Find **Default Permissions for Third-Party Applications** and set:
+
+    | Setting               | Value for this development setup |
+    | --------------------- | -------------------------------- |
+    | User-Delegated Access | `All`                            |
+    | Client Access         | `Unauthorized`                   |
+
+6. Save the settings.
+
+User-delegated access means ChatGPT acts for a signed-in user. `All` here covers the Auth0
+API's current and future permissions; Luminary still checks its own document permissions.
+`McpView` is configured in the CMS, not as an Auth0 role or API scope.
+
+See Auth0's [third-party API access settings](https://auth0.com/docs/get-started/applications/application-access-to-apis-client-grants)
+and [refresh-token requirements](https://auth0.com/docs/secure/tokens/refresh-tokens/get-refresh-tokens).
+
+**Checkpoint:** the new API Identifier is the full MCP URL, distinct from the CMS API audience.
+
+## 6 Enable resource selection and automatic client registration
+
+ChatGPT sends a `resource` parameter to identify the MCP API. It also needs to register
+itself as an OAuth client. This setup uses **CIMD**, short for Client ID Metadata Documents.
+
+1. Open Auth0 **Settings → Advanced** for the tenant.
+2. Enable **Resource Parameter Compatibility Profile**.
+3. Enable **Client ID Metadata Document Registration**.
+4. Enable **Dynamic CIMD Registration** underneath it.
+5. Save the tenant settings.
+
+The resource setting makes Auth0 select the MCP API from the URL ChatGPT supplies.
+The CIMD settings let Auth0 discover and register ChatGPT from its published client metadata.
+See Auth0's [resource parameter guidance](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0)
+and [CIMD setup instructions](https://auth0.com/blog/registering-mcp-clients-with-cimd-in-auth0/).
+
+**Checkpoint:** the tenant's OAuth discovery document reports
+`"client_id_metadata_document_supported": true`:
+
+```text
+https://dev-tx6saf3juplbvgex.us.auth0.com/.well-known/oauth-authorization-server
+```
+
+Use your tenant domain if it differs from the example.
+
+## 7 Make your CMS sign-in connection available to ChatGPT
+
+The connection is the sign-in method, such as Google or email and password. Select the
+method you actually use for the CMS.
+
+For **Google sign-in**:
+
+1. Open **Authentication → Social**.
+2. Select **google-oauth2**.
+3. Open **Settings** and locate **Promote Connection to Domain Level**, usually under Advanced.
+4. Enable it and save.
+
+For **email and password**, open **Authentication → Database**, select the connection
+you use, such as **Username-Password-Authentication**, and enable the same setting.
+
+Promoting a connection makes it available to third-party applications in this tenant,
+including dynamically registered clients. See [Auth0's domain-level connection guide](https://auth0.com/docs/authenticate/identity-providers/promote-connections-to-domain-level).
+
+**Checkpoint:** the connection used for CMS sign-in is available at domain level.
+
+## 8 Add the Luminary account claims Action
+
+Luminary needs the token's account details to find the existing CMS user. The example
+below matches these CMS provider settings under **User field names**:
+
+| CMS field     | Claim path                                |
+| ------------- | ----------------------------------------- |
+| User ID claim | `https://luminary-dev.com/metadata.sub`   |
+| Email claim   | `https://luminary-dev.com/metadata.email` |
+| Name claim    | `https://luminary-dev.com/metadata.name`  |
+
+Check the existing mappings before changing anything. If your provider uses another
+namespace or claim names, adapt the Action to those mappings. Avoid replacing an unrelated
+Action used by another application.
+
+### Create the Action and its configuration value
+
+1. Open **Actions → Library → Create Action → Build from scratch**.
+2. Name it **Luminary Account Claims**.
+3. Select **Login / Post Login** and a supported Node.js runtime.
+4. In the editor, open **Secrets** using the key icon and add:
+
+    | Field | Value             |
+    | ----- | ----------------- |
+    | Name  | `mcpDomain`       |
+    | Value | Your full MCP URL |
+
+Despite the name, `mcpDomain` holds the **entire URL**, including `/mcp/<provider ID>`.
+Enter the value **without quotation marks**. Quotation marks would become part of the
+stored value and prevent the audience comparison below from matching.
+
+The MCP URL itself is public configuration. Storing it in the Action's Secrets panel is a
+convenient way to reference it from the code.
+
+### Add the code and attach the Action
+
+Replace the editor's handler with this code. Change the CMS audience string if yours differs.
+
+```javascript
+exports.onExecutePostLogin = async (event, api) => {
+    const audience = event.resource_server?.identifier;
+    const luminaryAudiences = ["https://luminary-development-api", event.secrets.mcpDomain];
+
+    // Add account details only to tokens intended for Luminary's APIs.
+    if (!audience || !luminaryAudiences.includes(audience)) {
+        return;
+    }
+
+    api.accessToken.setCustomClaim("https://luminary-dev.com/metadata", {
+        sub: event.user.user_id,
+        email: event.user.email,
+        name: event.user.name || event.user.nickname || event.user.email,
+    });
+};
+```
+
+1. Save and **Deploy** the Action.
+2. Open **Actions → Triggers → Post Login**. Some dashboard versions call this **Flows → Login**.
+3. Add **Luminary Account Claims** between **Start** and **Complete**.
+4. Click **Apply**.
+
+Deploying puts the code into an executable version; attaching it and clicking Apply makes
+it part of sign-in. See Auth0's [Action creation and deployment instructions](https://auth0.com/docs/customize/actions/write-your-first-action).
+
+**Checkpoint:** the deployed Action is present in the Post Login trigger. The secret name
+in the editor and `event.secrets.mcpDomain` match exactly.
+
+## 9 Grant MCP access in the CMS
+
+Grant access to the intended users through their CMS groups. For this development example,
+the editor belongs to **Super Admins** and works on **Public Content** in English and French.
+
+### Check group membership first
+
+1. Confirm that the user's CMS record belongs to the intended editor group.
+2. Review provider-less **Auto Group Mappings**. These are global defaults assigned even to
+   unauthenticated visitors.
+3. Keep privileged groups such as **Super Admins** out of global defaults. If one is present,
+   first ensure authorized administrators have explicit membership, then remove it from the
+   default mapping. Public defaults can remain **Public Users**.
+
+This matters when testing permissions: a globally assigned administrator group can make
+an unlinked or restricted account appear to have broad access.
+
+### Grant access to posts and tags
+
+1. Open **Groups → Public Content**.
+2. In **Accessors for Public Content**, find or add a direct entry for the intended editor
+   group, such as **Super Admins**, using **+**.
+3. Use **Add / Remove** to include **Post** and **Tag** if needed.
+4. Use the permission editor beside each type to enable **McpView**.
+5. Save the changes on the outer group editor.
+
+Grey entries marked **via another group** show inherited access. Use a direct editable
+entry when adding these permissions. Closing a permission popup alone does not save the
+outer group document.
+
+### Grant access to languages
+
+1. Open **Groups → Languages**.
+2. Add or edit the same editor group's direct accessor entry.
+3. Enable **McpView** for **Language**.
+4. Save the outer group editor.
+
+Post or Tag access and Language access are both needed to read translated content.
+`McpView` also grants `CmsView`; normal **Edit**, **Translate**, **Publish**, and **Assign**
+permissions still govern writes. Grant only the permissions the editor needs for the task.
+
+**Checkpoint:** the intended editor group has MCP access to the relevant content and languages.
+
+## 10 Enable MCP on the existing auth provider
+
+1. Open **Auth Providers** in the CMS and edit the provider identified in step 2.
+2. Enable **AI connector (MCP)**.
+3. Set:
+
+    | Field              | Value                                                      |
+    | ------------------ | ---------------------------------------------------------- |
+    | MCP URL            | Your full public MCP URL                                   |
+    | CMS URL            | `http://localhost:4175` for this local setup               |
+    | Allowed client IDs | Leave empty for the automatic CIMD registration used here. |
+
+4. Save the provider.
+5. Open CMS **Settings → AI connector (MCP)** and copy its connector URL.
+
+Use the public ngrok URL for **MCP URL**, even if the suggested value starts with
+`http://localhost:3000`. The CMS URL is used for links back to the editor; localhost links
+are useful only on the computer running this development CMS.
+
+The optional client allowlist is for a deliberately restricted set of OAuth clients.
+When apps register themselves, entering the CMS SPA client ID here would reject their tokens.
+
+**Checkpoint:** the CMS Settings card shows the same full MCP URL as the Auth0 MCP API Identifier.
+
+## 11 Check the public endpoint
+
+Open this discovery URL in a browser, substituting your public address and provider ID:
+
+```text
+https://aflame-flier-mashed.ngrok-free.dev/.well-known/oauth-protected-resource/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6
+```
+
+It should return JSON containing:
+
+```json
+{
+    "resource": "https://aflame-flier-mashed.ngrok-free.dev/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6",
+    "authorization_servers": ["https://dev-tx6saf3juplbvgex.us.auth0.com/"]
+}
+```
+
+Additional fields are normal. If ngrok shows a browser warning, choose **Visit Site**.
+
+You can also check the protected endpoint from a terminal:
+
+```bash
+curl --include 'https://aflame-flier-mashed.ngrok-free.dev/mcp/7445538d-c038-4d99-a0a5-2bfd188c9be6'
+```
+
+Without a token, the expected response is **401 Authentication required**, with a
+`WWW-Authenticate` header pointing to the discovery document. This confirms that the
+endpoint is reachable and requires sign-in. With the tunnel policy above, other paths,
+including the public site's root, return `404`.
+
+**Checkpoint:** discovery returns JSON, and the protected MCP URL requests authentication.
+
+## 12 Create and connect the ChatGPT plugin
+
+Use ChatGPT in a browser. Firefox worked for the local connection when Chrome could not
+complete it; either browser can be used when its connection flow works.
+
+1. Open **Plugins** in the intended ChatGPT account or workspace.
+2. Select **+ → Add custom MCP server**.
+3. Enter the following settings:
+
+    | Field          | Value                                |
+    | -------------- | ------------------------------------ |
+    | Name           | `Luminary Development`               |
+    | Description    | `Search and edit Luminary documents` |
+    | Connection URL | Your full MCP URL                    |
+    | Authentication | `OAuth`                              |
+
+4. Use automatic client registration. Leave optional OAuth client ID and secret fields
+   empty for this CIMD setup.
+5. Review the connection warning and select **Create as a plugin**.
+6. Complete sign-in when prompted. If the plugin is created before sign-in, open its
+   settings and select **Connect**.
+7. On the Auth0 page, use the **same Google or other account used for the CMS** and complete
+   consent when prompted.
+
+Some interfaces expose creation under **Settings → Apps → Create** and use **Scan Tools**
+before **Create**. Follow the equivalent controls shown for your account. See
+[OpenAI's connection instructions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+
+**Checkpoint:** Luminary Development shows a connected account in ChatGPT.
+
+## 13 Verify identity and search
+
+Start a new ChatGPT conversation. Type `@` and select **Luminary Development**, then ask:
+
+> Call `whoami` and show my Luminary identity and MCP permissions.
+
+Check that the result includes your **Luminary user ID**, **name**, and **email**, plus the
+expected groups and readable content. An empty profile or an **unlinked login** warning
+means account linking is incomplete. Group permissions alone do not prove that the correct
+user was recognized. An unlinked account cannot write through MCP.
+
+Then try a title you know exists:
+
+> Search Luminary for "a known document title" and show the results.
+
+Ask ChatGPT to read one result:
+
+> Fetch that document and show its full text. If the text is paginated, fetch the remaining parts.
+
+**Checkpoint:** ChatGPT identifies your CMS user and can search and read permitted documents.
+
+## 14 Verify draft creation in the CMS
+
+Ask ChatGPT:
+
+> Create a blog post titled "MCP Test Draft" with an English draft translation containing
+> "This is a test." Keep it unpublished.
+
+Then verify the saved result yourself:
+
+1. Open the CMS connected to the same local API.
+2. Select **Posts → Blog** and choose **English** as the working language.
+3. Reset existing filters, then select **Publish Status → Draft** or **All**.
+4. Search for **MCP Test Draft** and open it.
+5. Confirm the title, text, and draft status.
+
+A post and its translation are separate records, so both must be created. A draft can
+legitimately have no publication date. The CMS loading code must include undated drafts;
+use a checkout containing that fix if an older build hides them.
+
+For later editing tests, change this test draft and read it back in both ChatGPT and the CMS.
+Publishing and edits to live content require confirmation when the client supports it;
+`whoami` reports this as `canConfirmLiveChanges`. Clients without that support can still
+read documents and save drafts, but live changes must be made in the CMS.
+
+## Restarting development later
+
+For an existing configuration, start CouchDB, the API, the CMS, and the same ngrok tunnel.
+You do not need to recreate the Auth0 API, Action, or ChatGPT plugin on every start.
+
+Keep the API and tunnel running while using ChatGPT. The CMS development server is needed
+when opening the editor and checking saved changes.
+
+If the public address changes, update the CMS MCP URL, Action configuration, and ChatGPT
+server URL. Auth0 must also have an MCP API with an Identifier matching the new full URL;
+create a replacement API registration if the existing Identifier cannot be edited. Apply the
+same MCP settings to that registration and sign in again through ChatGPT.
+
+After changing an Action or its configuration, deploy the change and reconnect the ChatGPT
+account to obtain a fresh token. Tokens issued earlier retain their original claims.
+
+## Troubleshooting
+
+| Symptom                                                        | Check and next step                                                                                                                                                                                                        |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `whoami` returns an empty user profile or an unlinked warning  | Check the claim mappings, the Action's deployed code, the exact `mcpDomain` value, and its attachment to Post Login. Confirm you used the CMS account, then obtain a fresh token by reconnecting.                          |
+| The Action secret contains quotation marks                     | Remove the quotation marks, save and deploy, then reconnect. The URL must match the audience as a plain string.                                                                                                            |
+| Google sign-in is missing                                      | Promote the Google connection to domain level in the correct tenant. Promoting only the database connection does not enable Google.                                                                                        |
+| Discovery returns `404`                                        | Check the provider ID, saved MCP toggle and URL, and both allowed paths in the ngrok policy.                                                                                                                               |
+| ngrok reports an offline endpoint or cannot reach the upstream | Confirm the tunnel and local API are running. Check ngrok's terminal for network or DNS errors.                                                                                                                            |
+| Sign-in succeeds but the MCP endpoint rejects the token        | Compare the Auth0 MCP API Identifier, CMS MCP URL, and token audience reported in the Auth0 exchange log. Check resource compatibility and any client allowlist.                                                           |
+| `403` or no MCP access                                         | Verify saved `McpView` permissions on the target Post or Tag and on Language. Save the outer group editor after changing permissions.                                                                                      |
+| Chrome cannot connect but Firefox can                          | Use Firefox to continue. In Chrome, test with a clean profile or temporarily disable content blockers, then reload. A `runner.html` CSP error alone does not identify the connection failure.                              |
+| ChatGPT says it could not confirm the connection               | In browser developer tools, open Network, filter by `connectors`, retry Connect once, and inspect the failed request's status and Response error. Share only the error, not request credentials.                           |
+| Auth0 shows Failed Silent Auth for Luminary                    | Check the Application column. A failure for the CMS application is separate from a ChatGPT attempt; look at ChatGPT's own Login and Exchange events.                                                                       |
+| The draft exists through MCP but is missing in the CMS         | Confirm both post and translation were saved, the CMS uses the same API, English is selected, filters are reset, and the checkout includes undated-draft loading. Reload the CMS and allow its content download to finish. |
+
+Keep access tokens, refresh tokens, authorization codes, cookies, client secrets, and the
+ngrok authtoken out of screenshots and shared logs.

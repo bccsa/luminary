@@ -17,6 +17,7 @@ Contributor and workflow documentation spanning more than one package:
 | Guide | Description |
 |-------|-------------|
 | [setup-vue-app.md](guides/setup-vue-app.md) | VS Code setup, env, running app and CMS locally |
+| [mcp-chatgpt-setup.md](guides/mcp-chatgpt-setup.md) | Local API tunnel, Auth0, CMS permissions, and connecting ChatGPT to Luminary MCP |
 | [translations.md](guides/translations.md) | i18n keys, CouchDB language docs, interpolation |
 | [media-encoder-integration.md](guides/media-encoder-integration.md) | Luminary Media Convert flow, what is temporary and must be removed, testing on dev |
 

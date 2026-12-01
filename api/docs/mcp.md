@@ -45,8 +45,9 @@ The identity provider stays the OAuth authorization server; the API only checks 
 
 Auth0, Okta and Keycloak can; Entra ID and Google can't be used as they are.
 
-**Auth0.** These steps follow Auth0's documentation and haven't been tried end to end against a
-real tenant yet:
+**Auth0.** For the complete local setup, including ngrok, account claims, CMS permissions, and
+ChatGPT, follow [Set up Luminary MCP with Auth0 and ChatGPT](../../docs/guides/mcp-chatgpt-setup.md).
+The main identity-provider requirements are:
 
 1. Create a new API whose **identifier is exactly the MCP URL**, signing algorithm RS256. Keep it
    separate from the API used by the CMS and app, whose identifier is the provider's `audience`.
