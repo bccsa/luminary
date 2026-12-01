@@ -412,7 +412,7 @@ export function createDownloadsService(
         const heard = player.heard.value;
         if (heard?.parentId === content.parentId && !heard.playbackId)
             await player.chooseSource(content.parentId, "downloaded");
-        deps.play(content, { audio: entry.selection.kind === "audio", fromDevice: true });
+        deps.play(content, { audio: entry.selection.kind === "audio" });
     }
 
     const service: DownloadsRuntime = {

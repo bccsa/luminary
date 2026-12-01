@@ -85,7 +85,6 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     reopenedHeaderCard: "downloads.sheet.reopened_header_card",
     changeDownload: "downloads.sheet.change_download",
     noChapters: "downloads.sheet.no_chapters",
-    play: "downloads.sheet.play",
     redownloadTitle: "downloads.sheet.redownload_title",
     redownloadMessage: "downloads.sheet.redownload_message",
     redownloadConfirm: "downloads.sheet.redownload_confirm",

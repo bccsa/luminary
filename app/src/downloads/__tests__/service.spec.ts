@@ -438,7 +438,7 @@ describe("playDownload", () => {
         const chosen = vi.fn();
         service.player.onSourceChosen(chosen);
         await service.playDownload(makeContent());
-        expect(deps.play).toHaveBeenCalledWith(makeContent(), { audio: true, fromDevice: true });
+        expect(deps.play).toHaveBeenCalledWith(makeContent(), { audio: true });
         expect(chosen).not.toHaveBeenCalled();
     });
 

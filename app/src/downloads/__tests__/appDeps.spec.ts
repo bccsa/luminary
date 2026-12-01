@@ -215,14 +215,8 @@ describe("play", () => {
 
     it("plays from the device a new item after Online was picked, and keeps that pick", () => {
         preferredSource.value = true;
-        appDeps().deps.play(makeContent(), { audio: true, fromDevice: true });
+        appDeps().deps.play(makeContent(), { audio: true });
         expect(playOnlineOverride.value).toBe(false);
         expect(preferredSource.value).toBe(true);
-    });
-
-    it("otherwise starts from the last source picked", () => {
-        preferredSource.value = true;
-        appDeps().deps.play(makeContent(), { audio: true });
-        expect(playOnlineOverride.value).toBe(true);
     });
 });

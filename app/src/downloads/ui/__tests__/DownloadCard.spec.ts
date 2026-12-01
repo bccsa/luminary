@@ -168,7 +168,6 @@ describe("DownloadCard", () => {
         await settle();
         expect(ctx.deps.play).toHaveBeenCalledWith(expect.objectContaining({ _id: "content-1" }), {
             audio: true,
-            fromDevice: true,
         });
         expect(openSheet).not.toHaveBeenCalled();
     });

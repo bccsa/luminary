@@ -277,8 +277,6 @@ export type DownloadSheetModel = Omit<DownloadOptions, "chapters"> & {
         /** A move under way; `progress` is 0 to 1 while copying. */
         move?: { phase: "waiting" | "copying"; progress: number };
     };
-    /** The reopened sheet offers Play: opened from the Downloads page, on a download that can play. */
-    canPlay?: boolean;
 };
 
 /**
@@ -305,8 +303,6 @@ export type DownloadSheetAction =
     | { action: "retry" }
     /** Move to, with the volume picked; the sheet stays up. */
     | { action: "move"; volumeId: string }
-    /** Play, on a model with `canPlay`: the sheet closes and the item opens in the player. */
-    | { action: "play" }
     | { action: "dismissed" };
 
 /** The sheet's words; any left out, or empty, stay English. `{size}` is filled in where a text names it. */
@@ -385,7 +381,6 @@ export type DownloadSheetTexts = Partial<
         | "reopenedHeaderCard"
         | "changeDownload"
         | "noChapters"
-        | "play"
         | "redownloadTitle"
         | "redownloadMessage"
         | "redownloadConfirm"

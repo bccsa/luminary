@@ -190,10 +190,10 @@ export function createAppDeps(options: { app: App; router: Router }): DownloadsD
         navigate(path) {
             void router.push(path);
         },
-        play(content, { audio, fromDevice }) {
+        play(content, { audio }) {
             openMediaPlayer(content, content.language, { audio });
             // Set after opening: a new item starts from the last source picked, which may be online.
-            if (fromDevice) playOnlineOverride.value = false;
+            playOnlineOverride.value = false;
         },
         reportError(error, op) {
             reportError(error, { area: "downloads", op });
