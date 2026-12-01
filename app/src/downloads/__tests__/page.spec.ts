@@ -69,24 +69,24 @@ describe("chapterCount", () => {
 });
 
 describe("cardView", () => {
-    it("offers only removal for a revoked download, saying why and what restores it", () => {
+    it("offers no button for a revoked download, saying why and what restores it", () => {
         expect(cardView(makeEntry({ status: "revoked", reason: "access" }), volumes)).toEqual({
             attention: "downloads.page.attention.revoked_access",
-            actions: ["remove"],
+            actions: [],
         });
     });
 
-    it("offers only removal on a card that is not inserted", () => {
+    it("offers no button on a card that is not inserted", () => {
         expect(cardView(makeEntry({ volumeId: "card-1" }), volumes)).toEqual({
             attention: "downloads.page.attention.card_unmounted",
-            actions: ["remove"],
+            actions: [],
         });
     });
 
     it("asks for the key again first when it is missing", () => {
         expect(cardView(makeEntry({ key: "missing" }), volumes)).toEqual({
             attention: "downloads.page.attention.key_missing",
-            actions: ["fetchKey", "remove"],
+            actions: ["fetchKey"],
         });
     });
 
@@ -98,7 +98,7 @@ describe("cardView", () => {
             });
             expect(cardView(entry, volumes)).toEqual({
                 attention: null,
-                actions: ["pause", "cancel", "remove"],
+                actions: ["pause", "cancel"],
             });
         }
         const metered = makeEntry({
@@ -109,7 +109,7 @@ describe("cardView", () => {
         expect(cardView(metered, volumes)).toEqual({
             attention: "downloads.page.attention.metered",
             neutral: true,
-            actions: ["useMobileData", "pause", "cancel", "remove"],
+            actions: ["useMobileData", "pause", "cancel"],
         });
     });
 
@@ -117,7 +117,7 @@ describe("cardView", () => {
         const refreshing = makeEntry({ status: "waiting", reason: "metered" });
         expect(cardView(refreshing, volumes)).toEqual({
             attention: null,
-            actions: ["remove"],
+            actions: [],
         });
     });
 
@@ -127,7 +127,7 @@ describe("cardView", () => {
             cardView(makeEntry({ status: "paused", reason, units: pending }), volumes);
         expect(paused("user")).toEqual({
             attention: null,
-            actions: ["resume", "cancel", "remove"],
+            actions: ["resume", "cancel"],
         });
         expect(paused("no-space").attention).toBe("downloads.page.attention.no_space");
         expect(paused("interrupted").attention).toBe("downloads.page.attention.interrupted");
@@ -136,7 +136,7 @@ describe("cardView", () => {
     it("retries a failed download, saying why by its reason", () => {
         const failed = (reason: "source-changed" | "source-gone" | "integrity" | "http" | null) =>
             cardView(makeEntry({ status: "failed", reason }), volumes);
-        expect(failed("http").actions).toEqual(["retry", "cancel", "remove"]);
+        expect(failed("http").actions).toEqual(["retry", "cancel"]);
         expect(failed("source-changed").attention).toBe("downloads.page.attention.source_changed");
         expect(failed("source-gone").attention).toBe("downloads.page.attention.source_gone");
         expect(failed("integrity").attention).toBe("downloads.page.attention.integrity");

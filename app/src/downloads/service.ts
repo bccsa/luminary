@@ -373,6 +373,16 @@ export function createDownloadsService(
         );
     }
 
+    async function playDownload(content: ContentDto) {
+        const entry = state.byParent.value.get(content.parentId);
+        if (!entry) return;
+        // The player already streams this item: it has to be told to switch copies.
+        const heard = player.heard.value;
+        if (heard?.parentId === content.parentId && !heard.playbackId)
+            await player.chooseSource(content.parentId, "downloaded");
+        deps.play(content, { audio: entry.selection.kind === "audio", fromDevice: true });
+    }
+
     const service: DownloadsRuntime = {
         capabilities: engine.capabilities,
         ready: state.ready,
@@ -387,6 +397,7 @@ export function createDownloadsService(
         eligibility,
         openSheet: (content, options) => sheet.open(content, options),
         warmSheet: (content) => sheet.warm(content),
+        playDownload,
         pause,
         resume,
         resumeAll,

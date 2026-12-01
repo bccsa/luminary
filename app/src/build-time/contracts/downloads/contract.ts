@@ -720,6 +720,11 @@ export type DownloadsService = {
      * sheet opens on its first step. Optional: a service without it opens as before.
      */
     warmSheet?(content: ContentDto): void;
+    /**
+     * Opens the download of `content` in the player from the device, even where online was picked before. Does nothing
+     * without a download of it.
+     */
+    playDownload(content: ContentDto): Promise<void>;
     pause(downloadId: string): Promise<void>;
     /**
      * Resumes one download, first doing what its failed reason needs (a source check, a takedown re-check). Callers

@@ -161,6 +161,7 @@ export function createDownloadsServiceStub(
         entryFor: (parentId) => entriesRef.value.find((e) => e.parentId === parentId),
         eligibility: () => ref(false),
         openSheet: vi.fn(async () => {}),
+        playDownload: vi.fn(async () => {}),
         pause: vi.fn(async () => {}),
         resume: vi.fn(async () => {}),
         resumeAll: vi.fn(async () => {}),

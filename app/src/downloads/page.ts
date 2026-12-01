@@ -11,8 +11,7 @@ export const DOWNLOAD_SORTS = ["newest", "oldest", "largest"] as const;
 export type DownloadSort = (typeof DOWNLOAD_SORTS)[number];
 
 /** What a download's card offers, in the order it shows them. */
-export type CardAction =
-    "fetchKey" | "useMobileData" | "resume" | "retry" | "pause" | "cancel" | "remove";
+export type CardAction = "fetchKey" | "useMobileData" | "resume" | "retry" | "pause" | "cancel";
 
 /** What a card says beside its status line, and the buttons it offers. */
 export type CardView = {
@@ -75,7 +74,7 @@ export function chapterCount(entry: DownloadEntry): { done: number; total: numbe
 
 /**
  * The card's attention text and actions, from the download's status, reason, key and volume. A card on a card that
- * is not inserted, or of a revoked download, can only be removed: nothing else would work until that changes.
+ * is not inserted, or of a revoked download, offers none: nothing would work until that changes.
  */
 export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[]): CardView {
     if (entry.status === "revoked") {
@@ -84,11 +83,11 @@ export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[
                 entry.reason === "access"
                     ? "downloads.page.attention.revoked_access"
                     : "downloads.page.attention.revoked",
-            actions: ["remove"],
+            actions: [],
         };
     }
     if (isVolumeUnmounted(entry, volumes)) {
-        return { attention: "downloads.page.attention.card_unmounted", actions: ["remove"] };
+        return { attention: "downloads.page.attention.card_unmounted", actions: [] };
     }
     const keyMissing = entry.key === "missing";
     const head: CardAction[] = keyMissing ? ["fetchKey"] : [];
@@ -96,7 +95,7 @@ export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[
 
     // A refreshing download fetches only what the viewer never asked for, so it is shown as downloaded.
     if (entry.status === "complete" || isRefreshing(entry)) {
-        return { attention: keyAttention, actions: [...head, "remove"] };
+        return { attention: keyAttention, actions: head };
     }
     switch (entry.status) {
         case "failed":
@@ -105,7 +104,7 @@ export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[
                     keyAttention ??
                     (entry.reason && FAILED_KEYS[entry.reason]) ??
                     "downloads.page.attention.failed",
-                actions: [...head, "retry", "cancel", "remove"],
+                actions: [...head, "retry", "cancel"],
             };
         case "paused":
             return {
@@ -114,24 +113,24 @@ export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[
                     (entry.reason && entry.reason !== "user"
                         ? (FAILED_KEYS[entry.reason] ?? "downloads.page.attention.interrupted")
                         : null),
-                actions: [...head, "resume", "cancel", "remove"],
+                actions: [...head, "resume", "cancel"],
             };
         case "waiting":
             if (entry.reason === "metered") {
                 return {
                     attention: keyAttention ?? "downloads.page.attention.metered",
                     neutral: !keyAttention,
-                    actions: [...head, "useMobileData", "pause", "cancel", "remove"],
+                    actions: [...head, "useMobileData", "pause", "cancel"],
                 };
             }
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", "remove"],
+                actions: [...head, "pause", "cancel"],
             };
         default:
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", "remove"],
+                actions: [...head, "pause", "cancel"],
             };
     }
 }

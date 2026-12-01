@@ -5,6 +5,7 @@ import { db, useDexieLiveQuery, type ContentDto } from "luminary-shared";
 import {
     ArrowPathIcon,
     CheckIcon,
+    Cog6ToothIcon,
     ExclamationTriangleIcon,
     KeyIcon,
     MusicalNoteIcon,
@@ -12,16 +13,20 @@ import {
     PlayIcon,
     SignalIcon,
     StopIcon,
-    TrashIcon,
 } from "@heroicons/vue/20/solid";
 import { PlayIcon as OverlayPlayIcon } from "@heroicons/vue/24/solid";
 import LButton from "@/components/button/LButton.vue";
-import LDialog from "@/components/common/LDialog.vue";
-import { useNotificationStore } from "@/stores/notification";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadEntry } from "@/build-time/contracts/downloads/contract";
 import { contentFromSnapshot } from "../content";
-import { displayedStatus, plannedBytes, remainingBytes, statusKey, storedBytes } from "../entries";
+import {
+    displayedStatus,
+    isPlayable,
+    plannedBytes,
+    remainingBytes,
+    statusKey,
+    storedBytes,
+} from "../entries";
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
 import DownloadBadge from "./DownloadBadge.vue";
@@ -30,10 +35,10 @@ import DownloadVolumeTag from "./DownloadVolumeTag.vue";
 
 type Props = {
     entry: DownloadEntry;
-    /** The list is choosing downloads to delete: a tap selects instead of opening the wizard. */
+    /** The list is choosing downloads to delete: a tap selects instead of playing. */
     selecting?: boolean;
     selected?: boolean;
-    /** The player is playing this download: removing it stops playback first. */
+    /** The player is playing this download. */
     playing?: boolean;
 };
 const props = withDefaults(defineProps<Props>(), {
@@ -135,23 +140,28 @@ watch(
     { immediate: true },
 );
 
-/**
- * Opens the download wizard for this entry, as if its control had been tapped in the player: a tap on the
- * card manages the download instead of playing it. `selection` hints the wizard with what is already held.
- */
+const contentDoc = () => stored.value ?? contentFromSnapshot(props.entry);
+
+/** Opens the download wizard with what is already held as its selection. */
 function openWizard() {
     if (props.selecting || !service) return;
-    void service.openSheet(stored.value ?? contentFromSnapshot(props.entry), {
+    void service.openSheet(contentDoc(), {
         context: "downloads",
         selection: props.entry.selection,
     });
+}
+
+/** A tap on the card plays the copy on the device; with nothing to play, the wizard says why. */
+function openCard() {
+    if (props.selecting || !service) return;
+    if (isPlayable(props.entry, service.storage.value)) void service.playDownload(contentDoc());
+    else openWizard();
 }
 
 // ---- actions ----------------------------------------------------------------------------------------------
 
 const busy = ref(false);
 const askingMetered = ref(false);
-const confirmingRemove = ref(false);
 
 async function run(task: () => Promise<unknown>) {
     if (busy.value) return;
@@ -165,29 +175,6 @@ async function run(task: () => Promise<unknown>) {
 
 function resume(meteredConsent: boolean) {
     void run(() => service!.resume(id.value, { meteredConsent }));
-}
-
-async function remove() {
-    confirmingRemove.value = false;
-    await run(async () => {
-        let result;
-        try {
-            [result] = await service!.remove([id.value], { stopPlaying: props.playing });
-        } catch {
-            result = undefined;
-        }
-        // The engine holds no such download: nothing of it is left on the device.
-        if (result?.removed || result?.code === "unknown-download") return;
-        useNotificationStore().addNotification({
-            title:
-                result?.code === "locked"
-                    ? t("downloads.page.kept_playing", { title: title.value })
-                    : t("downloads.page.remove_failed", { title: title.value }),
-            state: result?.code === "locked" ? "info" : "error",
-            type: "toast",
-            timeout: 6000,
-        });
-    });
 }
 
 function act(action: CardAction) {
@@ -211,16 +198,18 @@ function act(action: CardAction) {
         case "fetchKey":
             void run(() => service.lifecycle.recheck());
             return;
-        case "remove":
-            confirmingRemove.value = true;
-            return;
     }
 }
 
-/** Whether anything shows under the text; removing sits in the card's corner. */
-const hasFooter = computed(
-    () => !props.selecting && view.value.actions.some((action) => action !== "remove"),
-);
+const hasActions = computed(() => !props.selecting && view.value.actions.length > 0);
+/** Whether anything sits in the row at the bottom of the card. */
+const hasFooter = computed(() => Boolean(volumeKind.value) || hasActions.value);
+
+/** The row is outside the card's tap target, so a tap beside its buttons is passed on. */
+function tapFooter() {
+    if (props.selecting) emit("toggle");
+    else openCard();
+}
 
 const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     fetchKey: { key: "downloads.page.fetch_key", icon: KeyIcon },
@@ -229,7 +218,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     retry: { key: "downloads.page.retry", icon: ArrowPathIcon },
     pause: { key: "downloads.page.pause", icon: PauseIcon },
     cancel: { key: "downloads.page.cancel", icon: StopIcon },
-    remove: { key: "downloads.page.remove", icon: TrashIcon },
 };
 </script>
 
@@ -252,7 +240,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             class="flex w-full flex-1 text-left transition-colors"
             :class="selecting ? 'cursor-pointer' : 'hover:bg-zinc-500/5'"
             data-test="download-card-open"
-            @click="openWizard"
+            @click="openCard"
         >
             <!-- Placed against the card, so the picture runs its whole height, past the row under the text. -->
             <div
@@ -359,7 +347,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                         </span>
                     </p>
                 </div>
-                <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
                 <p
                     v-if="view.attention"
                     class="flex items-start gap-1 text-xs"
@@ -383,40 +370,43 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
 
         <div
             class="ml-28 flex flex-wrap items-center gap-2 px-3 sm:ml-36"
-            :class="{ 'pb-2': hasFooter }"
+            :class="{ 'cursor-pointer pb-2': hasFooter }"
+            data-test="download-card-footer"
+            @click="tapFooter"
         >
+            <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
             <div
-                v-if="!selecting && view.actions.length"
+                v-if="hasActions"
                 class="contents"
                 role="group"
                 :aria-label="t('downloads.page.actions', { title })"
             >
-                <template v-for="action in view.actions" :key="action">
-                    <button
-                        v-if="action === 'remove'"
-                        type="button"
-                        class="absolute right-1 top-1 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 disabled:opacity-50 dark:text-slate-400 dark:hover:text-slate-100"
-                        :disabled="busy"
-                        :aria-label="t(ACTIONS.remove.key)"
-                        :title="t(ACTIONS.remove.key)"
-                        data-test="download-card-remove"
-                        @click="act(action)"
-                    >
-                        <TrashIcon class="h-5 w-5" aria-hidden="true" />
-                    </button>
-                    <LButton
-                        v-else
-                        size="sm"
-                        :icon="ACTIONS[action].icon"
-                        :disabled="busy"
-                        :data-test="`download-card-${action}`"
-                        @click="act(action)"
-                    >
-                        {{ t(ACTIONS[action].key) }}
-                    </LButton>
-                </template>
+                <LButton
+                    v-for="action in view.actions"
+                    :key="action"
+                    size="sm"
+                    :icon="ACTIONS[action].icon"
+                    :disabled="busy"
+                    :data-test="`download-card-${action}`"
+                    @click.stop="act(action)"
+                >
+                    {{ t(ACTIONS[action].key) }}
+                </LButton>
             </div>
         </div>
+
+        <!-- Outside the card's own tap target: a button cannot hold another. -->
+        <button
+            v-if="!selecting"
+            type="button"
+            class="absolute right-1 top-1 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 dark:text-slate-400 dark:hover:text-slate-100"
+            :aria-label="t('downloads.page.manage', { title })"
+            :title="t('downloads.page.manage', { title })"
+            data-test="download-card-manage"
+            @click="openWizard"
+        >
+            <Cog6ToothIcon class="h-5 w-5" aria-hidden="true" />
+        </button>
 
         <div
             v-if="transferring"
@@ -435,24 +425,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             v-model:open="askingMetered"
             :bytes="remainingBytes(entry, liveProgress())"
             @confirm="resume(true)"
-        />
-        <LDialog
-            v-model:open="confirmingRemove"
-            :title="t('downloads.page.remove_title')"
-            :description="
-                playing
-                    ? t('downloads.page.remove_playing_message', { title })
-                    : t('downloads.page.remove_message', { title })
-            "
-            :primary-action="remove"
-            :primary-button-text="
-                playing
-                    ? t('downloads.page.remove_playing_confirm')
-                    : t('downloads.page.remove_confirm')
-            "
-            :secondary-action="() => (confirmingRemove = false)"
-            :secondary-button-text="t('downloads.page.dialog_cancel')"
-            context="danger"
         />
     </article>
 </template>

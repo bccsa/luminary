@@ -120,15 +120,16 @@ describe("DownloadCard", () => {
         expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(true);
     });
 
-    it("removes from the card's corner, and says what the download holds on one line", async () => {
+    it("manages from the card's corner, and says what the download holds on one line", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
-        const remove = card(wrapper, "remove");
-        expect(remove.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
-        expect(remove.attributes("aria-label")).toBe("Remove");
-        expect(remove.text()).toBe("");
+        const manage = card(wrapper, "manage");
+        expect(manage.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
+        expect(manage.attributes("aria-label")).toBe("Manage the download of “Item 1”");
+        expect(manage.text()).toBe("");
+        expect(wrapper.find("[data-test='download-card-remove']").exists()).toBe(false);
         const info = card(wrapper, "info");
         for (const part of ["selection", "chapters", "size", "status"]) {
             expect(info.find(`[data-test='download-card-${part}']`).exists()).toBe(true);
@@ -138,10 +139,25 @@ describe("DownloadCard", () => {
         expect(wrapper.find("[data-test='download-badge']").exists()).toBe(true);
 
         await wrapper.setProps({ selecting: true });
-        expect(wrapper.find("[data-test='download-card-remove']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='download-card-manage']").exists()).toBe(false);
     });
 
-    it("opens the download wizard with its stored doc and current selection, instead of playing it", async () => {
+    it("opens the download wizard from the gear, with its stored doc and current selection", async () => {
+        const ctx = await setupUi();
+        await downloaded(ctx.fake, 1);
+        await db.docs.put(makeContent({ _id: "content-1", parentId: "post-1", slug: "item-1" }));
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        await settle();
+        const openSheet = vi.spyOn(ctx.service, "openSheet");
+        await card(wrapper, "manage").trigger("click");
+        expect(openSheet).toHaveBeenCalledWith(expect.objectContaining({ _id: "content-1" }), {
+            context: "downloads",
+            selection: entryOf(ctx).selection,
+        });
+        expect(ctx.deps.play).not.toHaveBeenCalled();
+    });
+
+    it("plays the download from the device on a tap anywhere else, without the wizard", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
         await db.docs.put(makeContent({ _id: "content-1", parentId: "post-1", slug: "item-1" }));
@@ -149,24 +165,52 @@ describe("DownloadCard", () => {
         await settle();
         const openSheet = vi.spyOn(ctx.service, "openSheet");
         await card(wrapper, "open").trigger("click");
-        expect(openSheet).toHaveBeenCalledWith(expect.objectContaining({ _id: "content-1" }), {
-            context: "downloads",
-            selection: entryOf(ctx).selection,
+        await settle();
+        expect(ctx.deps.play).toHaveBeenCalledWith(expect.objectContaining({ _id: "content-1" }), {
+            audio: true,
+            fromDevice: true,
         });
-        expect(mediaPlayerItem.value).toBeNull();
+        expect(openSheet).not.toHaveBeenCalled();
     });
 
-    it("opens the wizard with a stand-in when its doc is not on the device", async () => {
+    it("plays a stand-in when its doc is not on the device", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
-        const openSheet = vi.spyOn(ctx.service, "openSheet");
         await card(wrapper, "open").trigger("click");
-        const [content, options] = openSheet.mock.calls[0];
+        await settle();
+        const content = vi.mocked(ctx.deps.play).mock.calls[0][0];
         expect(content).toMatchObject({ _id: "content-1", parentId: "post-1", title: "Item 1" });
         expect(isStandIn(content)).toBe(true);
-        expect(options).toEqual({ context: "downloads", selection: entryOf(ctx).selection });
+    });
+
+    it("keeps the storage place in the bottom row, where a tap still plays", async () => {
+        const ctx = await setupUi({ card: true });
+        await downloaded(ctx.fake, 1);
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        await settle();
+        const footer = card(wrapper, "footer");
+        expect(footer.find("[data-test='download-card-volume']").exists()).toBe(true);
+        await footer.trigger("click");
+        await settle();
+        expect(ctx.deps.play).toHaveBeenCalledTimes(1);
+
+        await wrapper.setProps({ selecting: true });
+        await footer.trigger("click");
+        expect(wrapper.emitted("toggle")).toHaveLength(1);
+        expect(ctx.deps.play).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the wizard on a tap while nothing can be played yet", async () => {
+        const ctx = await setupUi();
+        await ctx.fake.start(request(1));
+        const wrapper = mountCard(ctx, entryOf(ctx));
+        await settle();
+        const openSheet = vi.spyOn(ctx.service, "openSheet");
+        await card(wrapper, "open").trigger("click");
+        expect(openSheet).toHaveBeenCalledTimes(1);
+        expect(ctx.deps.play).not.toHaveBeenCalled();
     });
 
     it("shows live progress and its size so far while downloading", async () => {
@@ -189,7 +233,7 @@ describe("DownloadCard", () => {
         expect(card(wrapper, "size").text()).toBe(
             `${formatBytes(20_000_000, "eng")} of ${formatBytes(32_000_000, "eng")}`,
         );
-        expect(actions(wrapper)).toEqual(["pause", "cancel", "remove"]);
+        expect(actions(wrapper)).toEqual(["pause", "cancel"]);
     });
 
     it("re-renders only for its own download's progress", async () => {
@@ -228,7 +272,7 @@ describe("DownloadCard", () => {
         expect(pause).toHaveBeenCalledWith("d1");
         await wrapper.setProps({ entry: entryOf(ctx) });
         expect(card(wrapper, "status").text()).toBe("Paused");
-        expect(actions(wrapper)).toEqual(["resume", "cancel", "remove"]);
+        expect(actions(wrapper)).toEqual(["resume", "cancel"]);
         await card(wrapper, "resume").trigger("click");
         await settle();
         expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: false });
@@ -267,77 +311,14 @@ describe("DownloadCard", () => {
         expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: true });
     });
 
-    it("asks before stopping a download that plays, then stops it and removes it", async () => {
+    it("marks the download the player is playing", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
-        const playback = await ctx.service.player.open(makeContent({ parentId: "post-1" }), {
-            preferOnline: false,
-        });
-        const stopped = vi.fn(() => void playback?.close());
-        ctx.service.player.onStopRequested(stopped);
         const wrapper = mountCard(ctx, entryOf(ctx), { playing: true });
         expect(card(wrapper, "playing").text()).toBe("Playing");
-        const remove = vi.spyOn(ctx.service, "remove");
-        const notify = vi.spyOn(ctx.notifications, "addNotification");
-        await card(wrapper, "remove").trigger("click");
-        expect(remove).not.toHaveBeenCalled();
-        expect(wrapper.text()).toContain(
-            "“Item 1” is playing right now. Removing it stops playback and deletes it from this device.",
-        );
-        const confirm = wrapper.get("[data-test='modal-primary-button']");
-        expect(confirm.text()).toBe("Stop and remove");
-        await confirm.trigger("click");
-        await settle();
-        expect(remove).toHaveBeenCalledWith(["d1"], { stopPlaying: true });
-        expect(stopped).toHaveBeenCalledWith("d1");
-        expect(notify).not.toHaveBeenCalled();
-        expect(ctx.service.entries.value).toEqual([]);
     });
 
-    it("says nothing when the engine no longer holds the download it removes", async () => {
-        const ctx = await setupUi();
-        await downloaded(ctx.fake, 1);
-        const notify = vi.spyOn(ctx.notifications, "addNotification");
-        const wrapper = mountCard(ctx, entryOf(ctx));
-        vi.spyOn(ctx.fake, "remove").mockResolvedValueOnce([
-            { downloadId: "d1", removed: false, code: "unknown-download", freedBytes: 0 },
-        ]);
-        await card(wrapper, "remove").trigger("click");
-        await wrapper.get("[data-test='modal-primary-button']").trigger("click");
-        await settle();
-        expect(notify).not.toHaveBeenCalled();
-        expect(ctx.service.entries.value).toEqual([]);
-    });
-
-    it("says so when a download could not be deleted", async () => {
-        const ctx = await setupUi();
-        await downloaded(ctx.fake, 1);
-        const notify = vi.spyOn(ctx.notifications, "addNotification");
-        const wrapper = mountCard(ctx, entryOf(ctx));
-        vi.spyOn(ctx.service, "remove").mockResolvedValueOnce([
-            { downloadId: "d1", removed: false, code: "io", freedBytes: 0 },
-        ]);
-        await card(wrapper, "remove").trigger("click");
-        await wrapper.get("[data-test='modal-primary-button']").trigger("click");
-        await settle();
-        expect(notify).toHaveBeenCalledWith(
-            expect.objectContaining({ title: "“Item 1” could not be deleted.", state: "error" }),
-        );
-
-        vi.spyOn(ctx.service, "remove").mockRejectedValueOnce(new Error("engine"));
-        notify.mockClear();
-        await card(wrapper, "remove").trigger("click");
-        await wrapper.get("[data-test='modal-primary-button']").trigger("click");
-        await settle();
-        expect(notify).toHaveBeenCalledWith(
-            expect.objectContaining({ title: "“Item 1” could not be deleted.", state: "error" }),
-        );
-        expect(wrapper.find("[data-test='download-card-remove']").attributes("disabled")).toBe(
-            undefined,
-        );
-    });
-
-    it("offers only removal on a partial download, which the card itself manages", async () => {
+    it("offers no button on a partial download, which the wizard manages", async () => {
         const ctx = await setupUi();
         await ctx.fake.start(request(1, { chapterIndices: [0] }));
         for (let i = 0; i < 3; i++) ctx.fake.tick();
@@ -345,7 +326,7 @@ describe("DownloadCard", () => {
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
         expect(card(wrapper, "chapters").text()).toBe("1 of 3 chapters");
-        expect(actions(wrapper)).toEqual(["remove"]);
+        expect(actions(wrapper)).toEqual([]);
     });
 
     describe("a download that needs attention", () => {
@@ -361,13 +342,13 @@ describe("DownloadCard", () => {
             const { wrapper } = await attention({ status: "paused", reason: "no-space" });
             expect(card(wrapper, "status").text()).toBe("Paused: not enough space");
             expect(card(wrapper, "attention").text()).toContain("Free up space, then resume.");
-            expect(actions(wrapper)).toEqual(["resume", "cancel", "remove"]);
+            expect(actions(wrapper)).toEqual(["resume", "cancel"]);
         });
 
         it("interrupted: says so, and resumes", async () => {
             const { wrapper } = await attention({ status: "paused", reason: "interrupted" });
             expect(card(wrapper, "attention").text()).toContain("The download was interrupted.");
-            expect(actions(wrapper)).toEqual(["resume", "cancel", "remove"]);
+            expect(actions(wrapper)).toEqual(["resume", "cancel"]);
         });
 
         it("key missing: asks for the key again through a re-check", async () => {
@@ -390,14 +371,14 @@ describe("DownloadCard", () => {
             expect(card(wrapper, "retry").text()).toBe("Try again");
         });
 
-        it("card not inserted: says to insert it, and offers only removal", async () => {
+        it("card not inserted: says to insert it, and offers no button", async () => {
             const ctx = await setupUi({ card: true });
             await ctx.fake.start(request(1, { volumeId: "card-1" }));
             ctx.fake.setMounted("card-1", false);
             await settle();
             const wrapper = mountCard(ctx, entryOf(ctx));
             expect(card(wrapper, "attention").text()).toContain("is not inserted");
-            expect(actions(wrapper)).toEqual(["remove"]);
+            expect(actions(wrapper)).toEqual([]);
         });
 
         it("failed: says why, and retries with the question on mobile data", async () => {
@@ -413,7 +394,7 @@ describe("DownloadCard", () => {
             expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: true });
         });
 
-        it("revoked: says why and what restores it, and offers only removal", async () => {
+        it("revoked: says why and what restores it, and offers no button", async () => {
             const { wrapper } = await attention({
                 status: "revoked",
                 reason: "access",
@@ -423,7 +404,7 @@ describe("DownloadCard", () => {
             expect(card(wrapper, "attention").text()).toContain(
                 "It becomes playable again if your access returns.",
             );
-            expect(actions(wrapper)).toEqual(["remove"]);
+            expect(actions(wrapper)).toEqual([]);
             expect(wrapper.find("[data-test='download-card-progress']").exists()).toBe(false);
             expect(wrapper.get("[data-test='download-badge']").attributes("data-state")).toBe(
                 "attention",
@@ -441,7 +422,7 @@ describe("DownloadCard", () => {
         });
     });
 
-    it("selects instead of opening the wizard while the list is choosing", async () => {
+    it("selects instead of playing while the list is choosing", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
         const wrapper = mountCard(ctx, entryOf(ctx), { selecting: true, selected: false });
@@ -453,5 +434,6 @@ describe("DownloadCard", () => {
         expect(wrapper.emitted("toggle")).toHaveLength(1);
         await card(wrapper, "open").trigger("click");
         expect(openSheet).not.toHaveBeenCalled();
+        expect(ctx.deps.play).not.toHaveBeenCalled();
     });
 });

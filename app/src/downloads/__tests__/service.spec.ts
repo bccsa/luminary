@@ -429,3 +429,36 @@ describe("actions", () => {
         expect(service.entries.value).toEqual([]);
     });
 });
+
+describe("playDownload", () => {
+    it("plays from the device, as sound for an audio download", async () => {
+        const { fake, service, deps } = await setup();
+        await service.whenReady;
+        await fake.start(request());
+        const chosen = vi.fn();
+        service.player.onSourceChosen(chosen);
+        await service.playDownload(makeContent());
+        expect(deps.play).toHaveBeenCalledWith(makeContent(), { audio: true, fromDevice: true });
+        expect(chosen).not.toHaveBeenCalled();
+    });
+
+    it("tells a player that streams the item to switch to the download", async () => {
+        const { fake, service } = await setup();
+        await service.whenReady;
+        await fake.start(request());
+        for (let i = 0; i < 4; i++) fake.tick();
+        await flush();
+        await service.player.open(makeContent(), { preferOnline: true });
+        const chosen = vi.fn();
+        service.player.onSourceChosen(chosen);
+        await service.playDownload(makeContent());
+        expect(chosen).toHaveBeenCalledWith(makeContent().parentId, "downloaded");
+    });
+
+    it("does nothing for an item without a download", async () => {
+        const { service, deps } = await setup();
+        await service.whenReady;
+        await service.playDownload(makeContent());
+        expect(deps.play).not.toHaveBeenCalled();
+    });
+});

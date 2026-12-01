@@ -359,6 +359,7 @@
         "downloads.page.play": "Play “{title}”",
         "downloads.page.playing": "Playing",
         "downloads.page.actions": "Actions for “{title}”",
+        "downloads.page.manage": "Manage the download of “{title}”",
         "downloads.page.kind_audio": "Audio",
         "downloads.page.kind_video": "Video",
         "downloads.page.chapters": "{done} of {total} chapters",
