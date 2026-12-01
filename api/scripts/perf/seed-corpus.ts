@@ -128,13 +128,14 @@ async function main() {
     process.stdout.write("\n");
 
     console.log("Building view indexes (first read pays this otherwise)…");
-    for (const view of [
-        "fts-trigram-index",
-        "fts-corpus-stats",
-        "sync-content-index",
-        "content-publishDate-index",
+    for (const [ddoc, view] of [
+        ["fts-content-index", "docs"],
+        ["fts-trigram-index", "fts-trigram-index"],
+        ["fts-corpus-stats", "fts-corpus-stats"],
+        ["sync-content-index", "sync-content-index"],
+        ["content-publishDate-index", "content-publishDate-index"],
     ]) {
-        await fetch(`${base}/_design/${view}/_view/${view}?limit=1`, { headers: headers() }).catch(
+        await fetch(`${base}/_design/${ddoc}/_view/${view}?limit=1`, { headers: headers() }).catch(
             () => undefined,
         );
     }
