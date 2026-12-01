@@ -101,6 +101,11 @@ Rules every write follows:
 - Writes need a login that is linked to a Luminary User.
 - Body text is HTML limited to what the CMS editor produces.
 
+Server instructions ask AI clients to quote tool error messages and their stated next steps
+directly, rather than substitute a generic failure headline or invent an error code. For
+example, an unavailable confirmation should show the server's explanation and the option
+to make the change in the CMS. The AI client controls the final wording.
+
 ## Limits and logs
 
 - `MCP_RATE_LIMIT_*` caps tool calls per user (on by default; see `.env.example`). The query and
