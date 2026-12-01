@@ -129,6 +129,30 @@ describe("state from the engine", () => {
         expect(helpers.deps.reportError).toHaveBeenCalledWith(expect.any(Error), "storage");
     });
 
+    it("turns ready on the list alone, and takes the storage report when it comes", async () => {
+        const fake = createFakeEngine();
+        await fake.start(request());
+        const helpers = makeDeps();
+        let answerStorage: () => void = () => undefined;
+        const service = createDownloadsService(
+            {
+                ...fake,
+                storage: () =>
+                    new Promise(
+                        (resolve) => (answerStorage = () => void fake.storage().then(resolve)),
+                    ),
+            },
+            helpers.deps,
+        );
+        services.push(service);
+        await service.whenReady;
+        expect(service.entries.value.map((e) => e.downloadId)).toEqual(["d1"]);
+        expect(service.storage.value).toBeNull();
+        answerStorage();
+        await flush();
+        expect(service.storage.value?.preferredVolumeId).toBe("internal");
+    });
+
     it("stays not ready, keeps every pin and asks again when the list fails", async () => {
         vi.useFakeTimers();
         const fake = createFakeEngine();

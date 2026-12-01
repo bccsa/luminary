@@ -281,24 +281,28 @@ export function createDownloadsService(
 
     /**
      * Until the list has arrived nothing is known about the downloads, so `ready` stays false and the boot checks
-     * wait: reconciling pins against an empty list would release every pin.
+     * wait: reconciling pins against an empty list would release every pin. Storage and network arrive as events do,
+     * so the list is not held for the slower storage report.
      */
     async function loadList(): Promise<void> {
+        const deliver = (buffered: BufferedEvent) =>
+            buffer ? buffer.push(buffered) : apply(buffered);
+        engine.storage().then(
+            (payload) => deliver({ event: "storage", payload }),
+            (error) => deps.reportError(error, "storage"),
+        );
+        engine.network().then(
+            (payload) => deliver({ event: "network", payload }),
+            (error) => deps.reportError(error, "network"),
+        );
         for (let wait = LIST_RETRY_MS; !disposed; wait = Math.min(wait * 2, LIST_RETRY_MAX_MS)) {
-            const [list, storage, network] = await Promise.allSettled([
-                engine.list(),
-                engine.storage(),
-                engine.network(),
-            ]);
-            if (storage.status === "fulfilled") state.storage.value = storage.value;
-            else deps.reportError(storage.reason, "storage");
-            if (network.status === "fulfilled") state.network.value = network.value;
-            else deps.reportError(network.reason, "network");
-            if (list.status === "fulfilled") {
-                state.load(list.value.entries, list.value.progress);
+            try {
+                const list = await engine.list();
+                state.load(list.entries, list.progress);
                 return;
+            } catch (error) {
+                deps.reportError(error, "list");
             }
-            deps.reportError(list.reason, "list");
             await new Promise<void>((resolve) => {
                 wakeList = resolve;
                 listTimer = setTimeout(resolve, wait);
