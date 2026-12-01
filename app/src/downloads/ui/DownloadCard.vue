@@ -24,6 +24,7 @@ import { contentFromSnapshot } from "../content";
 import { displayedStatus, plannedBytes, remainingBytes, statusKey, storedBytes } from "../entries";
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
+import DownloadBadge from "./DownloadBadge.vue";
 import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
 import DownloadVolumeTag from "./DownloadVolumeTag.vue";
 
@@ -306,6 +307,12 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 >
                     {{ title }}
                 </h3>
+                <div class="flex items-center gap-1" :class="{ 'pr-9': !selecting }">
+                    <DownloadBadge
+                        :parent-id="entry.parentId"
+                        :size="16"
+                        :revoked="entry.status === 'revoked'"
+                    />
                     <p
                         class="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
                         data-test="download-card-info"
@@ -351,6 +358,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                             {{ t("downloads.page.playing") }}
                         </span>
                     </p>
+                </div>
                 <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
                 <p
                     v-if="view.attention"

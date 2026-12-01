@@ -307,7 +307,6 @@ onMounted(async () => {
                     variant="danger"
                     size="sm"
                     :icon="TrashIcon"
-                    class="[&:disabled_svg]:!text-zinc-400"
                     :disabled="deletable.length === 0 || deleting"
                     data-test="downloads-delete-selected"
                     @click="confirming = true"
