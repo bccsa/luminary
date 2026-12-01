@@ -1155,5 +1155,20 @@ describe("QueryService", () => {
             await service.query(query, mockUser);
             expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
         });
+
+        it("keeps an operator beside the parent list by running the single query", async () => {
+            const query = makeQuery((s) => {
+                (s as any).type = DocType.Content;
+                (s as any).parentId = { $in: ["p1", "p2"], $ne: "p1" };
+            });
+            query.limit = 2;
+            query.sort = [{ publishDate: "desc" }];
+            await service.query(query, mockUser);
+
+            expect(dbService.executeFindQuery).toHaveBeenCalledTimes(1);
+            expect(dbService.executeFindQuery.mock.calls[0][0].selector.$and).toContainEqual({
+                parentId: { $in: ["p1", "p2"], $ne: "p1" },
+            });
+        });
     });
 });

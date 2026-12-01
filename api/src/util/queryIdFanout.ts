@@ -54,6 +54,9 @@ function findInList(and: MongoSelectorDto[] | undefined, field: string): ListHit
         const criteria = (clause as Record<string, unknown>)[field];
         if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) continue;
         if (Object.keys(clause).length !== 1) continue;
+        // `$in` must be the only operator: the split replaces the whole clause, so a sibling
+        // such as `$ne` would be dropped.
+        if (Object.keys(criteria).length !== 1) continue;
         const $in = (criteria as Record<string, unknown>).$in;
         if (!Array.isArray($in) || $in.length === 0) continue;
         if (!$in.every((v) => typeof v === "string")) continue;

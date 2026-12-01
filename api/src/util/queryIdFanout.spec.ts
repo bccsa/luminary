@@ -18,6 +18,13 @@ describe("findIdInList", () => {
         expect(findIdInList([{ _id: { $in: ["a"] }, type: "content" }] as any)).toBeUndefined();
     });
 
+    it("ignores a list with another operator beside `$in`, which a split would drop", () => {
+        expect(findIdInList([{ _id: { $in: ["a", "b"], $ne: "a" } }] as any)).toBeUndefined();
+        expect(
+            findParentIdInList([{ parentId: { $in: ["p1", "p2"], $nin: ["p1"] } }] as any),
+        ).toBeUndefined();
+    });
+
     it("ignores non-string ids, empty lists, and equality", () => {
         expect(findIdInList([{ _id: { $in: [] } }] as any)).toBeUndefined();
         expect(findIdInList([{ _id: { $in: [1, 2] } }] as any)).toBeUndefined();
