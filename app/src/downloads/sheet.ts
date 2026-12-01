@@ -363,6 +363,10 @@ export function createSheetController(ctx: SheetContext): SheetController {
                       },
                   }
                 : {}),
+            // In the player the item already plays.
+            ...(sheet.context === "downloads" && state.playableParentIds.value.has(parentId)
+                ? { canPlay: true }
+                : {}),
         };
     }
 
@@ -618,6 +622,10 @@ export function createSheetController(ctx: SheetContext): SheetController {
                 return;
             case "dismissed":
                 current = null;
+                return;
+            case "play":
+                current = null;
+                if (entry) deps.play(sheet.content, { audio: entry.selection.kind === "audio" });
                 return;
             case "retry":
                 // The spinner shows again at once, rather than the error until the options arrive.

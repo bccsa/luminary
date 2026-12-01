@@ -26,6 +26,7 @@ import { useNotificationStore } from "@/stores/notification";
 import { shareImageUrl } from "@/composables/useSocialShare";
 import type { DownloadsDeps } from "./deps";
 import { hasDownloadableMedia } from "./content";
+import { openMediaPlayer } from "@/media-player/mediaPlayer";
 import type { Translator } from "./texts";
 
 /** The encoder writes chapters in this one language, beside the master playlist. */
@@ -188,6 +189,9 @@ export function createAppDeps(options: { app: App; router: Router }): DownloadsD
         },
         navigate(path) {
             void router.push(path);
+        },
+        play(content, options) {
+            openMediaPlayer(content, content.language, options);
         },
         reportError(error, op) {
             reportError(error, { area: "downloads", op });

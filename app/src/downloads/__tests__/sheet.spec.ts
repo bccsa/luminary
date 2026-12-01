@@ -242,6 +242,28 @@ describe("openSheet", () => {
         expect(options).not.toHaveBeenCalled();
     });
 
+    it("offers Play from My Downloads on a download that can play, and plays it there", async () => {
+        const { fake, service, deps } = await setup();
+        await service.openSheet(makeContent(), { context: "downloads" });
+        expect(model(fake).canPlay).toBeUndefined();
+        await startAll(fake, [0]);
+        fake.tick();
+        fake.tick();
+        await flush();
+
+        await service.openSheet(makeContent(), { context: "player" });
+        expect(model(fake).canPlay).toBeUndefined();
+
+        await service.openSheet(makeContent(), { context: "downloads" });
+        expect(model(fake).canPlay).toBe(true);
+        fake.act({ action: "play" });
+        await flush();
+        expect(fake.sheet.value).toBeNull();
+        expect(deps.play).toHaveBeenCalledWith(expect.objectContaining({ parentId: "post-1" }), {
+            audio: true,
+        });
+    });
+
     it("offers only the downloads on the volume the download goes to for Free up space", async () => {
         const { fake, service } = await setup({ engine: { card: true } });
         await service.openSheet(makeContent({ parentId: "post-2", _id: "c2" }), {

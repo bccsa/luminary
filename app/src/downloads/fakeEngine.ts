@@ -706,7 +706,12 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         act(action) {
             const current = sheet.value;
             if (!current) return;
-            if (action.action === "start" || action.action === "dismissed") sheet.value = null;
+            if (
+                action.action === "start" ||
+                action.action === "play" ||
+                action.action === "dismissed"
+            )
+                sheet.value = null;
             emit("sheetAction", { ...action, sheetId: current.model.sheetId });
         },
         fail(downloadId, reason) {
