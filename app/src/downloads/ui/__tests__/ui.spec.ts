@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
+import { nextTick, ref } from "vue";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadStartRequest } from "@/build-time/contracts/downloads/contract";
 import { createFakeEngine, type FakeEngineOptions } from "../../fakeEngine";
@@ -226,12 +227,25 @@ describe("WatchFilterSwitch", () => {
     it("switches between downloaded and all", async () => {
         const wrapper = mount(WatchFilterSwitch, { props: { modelValue: true } });
         expect(wrapper.get("[role='radiogroup']").attributes("aria-label")).toBe("Videos to show");
+        expect(
+            wrapper.findAll("[role='radio']").map((chip) => chip.attributes("data-test")),
+        ).toEqual(["watch-filter-all", "watch-filter-downloaded"]);
         expect(wrapper.get("[data-test='watch-filter-downloaded']").text()).toBe("Downloaded");
         expect(
             wrapper.get("[data-test='watch-filter-downloaded']").attributes("aria-checked"),
         ).toBe("true");
         await wrapper.get("[data-test='watch-filter-all']").trigger("click");
         expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([false]);
+    });
+
+    it("counts what can play from downloads, and shows no count for none", async () => {
+        const playable = ref<ReadonlySet<string>>(new Set(["post-1", "post-2"]));
+        const global = { provide: { [DownloadsKey as symbol]: { playableParentIds: playable } } };
+        const wrapper = mount(WatchFilterSwitch, { props: { modelValue: false }, global });
+        expect(wrapper.get("[data-test='watch-filter-count']").text()).toBe("2");
+        playable.value = new Set();
+        await nextTick();
+        expect(wrapper.find("[data-test='watch-filter-count']").exists()).toBe(false);
     });
 });
 
