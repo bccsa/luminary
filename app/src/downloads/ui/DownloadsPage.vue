@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowDownTrayIcon, TrashIcon } from "@heroicons/vue/20/solid";
+import {
+    ArrowDownTrayIcon,
+    ArrowsRightLeftIcon,
+    DevicePhoneMobileIcon,
+    TrashIcon,
+} from "@heroicons/vue/20/solid";
 import BasePage from "@/components/BasePage.vue";
 import LButton from "@/components/button/LButton.vue";
 import LDialog from "@/components/common/LDialog.vue";
+import LModal from "@/components/form/LModal.vue";
 import ActivitySection from "@/pages/Activity/ActivitySection.vue";
 import { groupByActivityDate } from "@/pages/Activity/activityGroups";
 import { useShownOnceLoaded } from "@/pages/Activity/useShownOnceLoaded";
@@ -15,7 +21,13 @@ import { markPageReady } from "@/util/renderState";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadEntry, DownloadsService } from "@/build-time/contracts/downloads/contract";
 import type { DownloadsPlayerHooks } from "../player";
-import { freedBytes, sortDownloads, type DownloadSort } from "../page";
+import {
+    freedBytes,
+    moveChoices,
+    sortDownloads,
+    type DownloadSort,
+    type MoveChoice,
+} from "../page";
 import { formatBytes } from "../texts";
 import DownloadCard from "./DownloadCard.vue";
 import DownloadsSelectButton from "./DownloadsSelectButton.vue";
@@ -122,6 +134,39 @@ async function deleteSelected() {
         notify(t("downloads.page.delete_failed"), "error");
     } finally {
         deleting.value = false;
+        stopSelecting();
+    }
+}
+
+// ---- moving the selection --------------------------------------------------------------------------------
+
+const choices = computed(() =>
+    service?.capabilities.volumes
+        ? moveChoices(selectedEntries.value, service.storage.value ?? null)
+        : [],
+);
+const movable = computed(() => choices.value.some((c) => c.downloadIds.length > 0));
+const choosingPlace = ref(false);
+const moving = ref(false);
+
+const placeName = (kind: MoveChoice["kind"]) =>
+    t(kind === "card" ? "downloads.storage.sd_card" : "downloads.storage.phone");
+
+/** Each goes in turn; the engine copies one at a time and holds one being played until it stops. */
+async function moveSelected(choice: MoveChoice) {
+    choosingPlace.value = false;
+    if (!service || moving.value || !choice.fits) return;
+    moving.value = true;
+    let started = 0;
+    try {
+        for (const downloadId of choice.downloadIds) {
+            if (await service.move(downloadId, choice.volumeId)) started += 1;
+        }
+        if (started > 0) {
+            notify(t("downloads.page.moving", { count: started, place: placeName(choice.kind) }));
+        }
+    } finally {
+        moving.value = false;
         stopSelecting();
     }
 }
@@ -304,6 +349,17 @@ onMounted(async () => {
                     </p>
                 </div>
                 <LButton
+                    v-if="choices.length"
+                    variant="secondary"
+                    size="sm"
+                    :icon="ArrowsRightLeftIcon"
+                    :disabled="!movable || moving"
+                    data-test="downloads-move-selected"
+                    @click="choosingPlace = true"
+                >
+                    {{ t("downloads.page.move") }}
+                </LButton>
+                <LButton
                     variant="danger"
                     size="sm"
                     :icon="TrashIcon"
@@ -327,6 +383,72 @@ onMounted(async () => {
         >
             <StorageCard />
         </div>
+
+        <LModal
+            v-model:isVisible="choosingPlace"
+            :heading="t('downloads.page.move_title')"
+            @close="choosingPlace = false"
+        >
+            <button
+                v-for="choice in choices"
+                :key="choice.volumeId"
+                type="button"
+                class="flex w-full items-center gap-3 py-3 text-left disabled:opacity-50"
+                :disabled="!choice.fits"
+                :data-test="`downloads-move-to-${choice.volumeId}`"
+                @click="moveSelected(choice)"
+            >
+                <DevicePhoneMobileIcon
+                    v-if="choice.kind === 'internal'"
+                    class="h-5 w-5 shrink-0 text-zinc-500 dark:text-slate-400"
+                    aria-hidden="true"
+                />
+                <!-- The card glyph of the download cards' volume tag. -->
+                <svg
+                    v-else
+                    class="h-5 w-5 shrink-0 text-zinc-500 dark:text-slate-400"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                    aria-hidden="true"
+                >
+                    <path d="M6 2h6.5v12h-9V4.5L6 2Z" />
+                    <path d="M7.5 4.5v2m2.5-2v2" />
+                </svg>
+                <span class="min-w-0 flex-1">
+                    <span class="block font-medium text-zinc-900 dark:text-slate-100">
+                        {{ placeName(choice.kind) }}
+                    </span>
+                    <span class="block text-xs text-zinc-500 dark:text-slate-400">
+                        {{
+                            choice.downloadIds.length === 0
+                                ? t("downloads.page.move_already_there")
+                                : choice.fits
+                                  ? t("downloads.page.move_count", {
+                                        count: choice.downloadIds.length,
+                                        size: size(choice.bytes),
+                                    })
+                                  : t("downloads.page.move_no_room", { size: size(choice.bytes) })
+                        }}
+                    </span>
+                </span>
+                <span class="shrink-0 text-xs tabular-nums text-zinc-500 dark:text-slate-400">
+                    {{ t("downloads.storage.free_on", { size: size(choice.freeBytes) }) }}
+                </span>
+            </button>
+            <template #footer>
+                <LButton
+                    class="w-full"
+                    data-test="downloads-move-cancel"
+                    @click="choosingPlace = false"
+                >
+                    {{ t("downloads.page.dialog_cancel") }}
+                </LButton>
+            </template>
+        </LModal>
 
         <LDialog
             v-model:open="confirming"

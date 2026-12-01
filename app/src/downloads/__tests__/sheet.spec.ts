@@ -3,6 +3,7 @@ import type {
     DownloadOptions,
     DownloadSheetModel,
     DownloadsEngine,
+    DownloadsEngineEvents,
 } from "@/build-time/contracts/downloads/contract";
 import { createFakeEngine, FAKE_OPTIONS, type FakeEngineOptions } from "../fakeEngine";
 import { MORE_READY_FOLD_MS, STOP_WAIT_MS } from "../player";
@@ -584,7 +585,11 @@ describe("the manage row and space", () => {
         };
         service.internals.state.applyEntry(entry);
         await service.openSheet(makeContent(), { context: "player" });
-        expect(model(fake).download).toEqual({ status: "complete", reason: null, progress: 1 });
+        expect(model(fake).download).toMatchObject({
+            status: "complete",
+            reason: null,
+            progress: 1,
+        });
     });
 
     it("records the viewer's source choice and reports it to the player", async () => {
@@ -1408,5 +1413,106 @@ describe("wizard answers", () => {
         const after = service.entryFor("post-1");
         expect(after?.downloadId).not.toBe(before);
         expect(after?.selection.kind).toBe("video");
+    });
+});
+
+describe("moving a download", () => {
+    async function stored(fake: ReturnType<typeof createFakeEngine>, service: DownloadsRuntime) {
+        await service.openSheet(makeContent(), { context: "downloads" });
+        await startAll(fake);
+        for (let i = 0; i < 4; i++) fake.tick();
+        await service.openSheet(makeContent(), { context: "downloads" });
+        return service.entries.value[0].downloadId;
+    }
+
+    it("sends where the download is, what it holds and every volume, so the sheet can offer Move", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        await stored(fake, service);
+        const sent = model(fake);
+        expect(sent.volumes.map((v) => v.id)).toEqual(["internal", "card-1"]);
+        expect(sent.download).toMatchObject({ status: "complete", volumeId: "internal" });
+        expect(sent.download?.bytes).toBeGreaterThan(0);
+        expect(sent.download?.move).toBeUndefined();
+    });
+
+    it("moves on the sheet's Move, shows it moving, then on the new volume", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(service.entries.value[0].move).toEqual({ volumeId: "card-1", phase: "copying" });
+        expect(model(fake).download?.move).toEqual({ phase: "copying", progress: 0 });
+
+        fake.tick();
+        await flush();
+        const after = service.entries.value[0];
+        expect(after.downloadId).toBe(id);
+        expect(after.volumeId).toBe("card-1");
+        expect(after.move).toBeNull();
+        expect(model(fake).download).toMatchObject({ volumeId: "card-1", onCard: true });
+        expect(model(fake).download?.move).toBeUndefined();
+        expect(service.internals.state.moveProgress.value.size).toBe(0);
+    });
+
+    it("waits while the download is played, and says so", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        const session = await fake.openPlayback(id);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(model(fake).download?.move).toEqual({ phase: "waiting", progress: 0 });
+        fake.tick();
+        await flush();
+        expect(service.entries.value[0].volumeId).toBe("internal");
+        fake.closeSession(session.playbackId);
+        fake.tick();
+        await flush();
+        expect(service.entries.value[0].move?.phase).toBe("copying");
+    });
+
+    it("shows an error in the sheet when the engine refuses the move", async () => {
+        const { fake, service } = await setup({
+            engine: { card: true },
+            wrap: (engine) => ({
+                ...engine,
+                move: async () => {
+                    throw Object.assign(new Error("no-space"), { code: "no-space" });
+                },
+            }),
+        });
+        await stored(fake, service);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(model(fake).phase).toBe("error");
+        expect(service.entries.value[0].volumeId).toBe("internal");
+    });
+
+    it("tells the viewer when a move does not finish", async () => {
+        let endMove: ((payload: DownloadsEngineEvents["moveEnd"]) => void) | undefined;
+        const { fake, service, deps } = await setup({
+            engine: { card: true },
+            wrap: (engine) => ({
+                ...engine,
+                on: ((event, listener) => {
+                    if (event === "moveEnd") endMove = listener as typeof endMove;
+                    return engine.on(event, listener);
+                }) as DownloadsEngine["on"],
+            }),
+        });
+        const id = await stored(fake, service);
+        endMove!({ downloadId: id, moved: false, code: "volume-unavailable" });
+        await flush();
+        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.move_failed", "error");
+    });
+
+    it("tells the viewer when Move is refused outside the sheet", async () => {
+        const { fake, service, deps } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        fake.setFreeBytes(1, "card-1");
+        expect(await service.move(id, "card-1")).toBe(false);
+        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.move_no_space", "error");
     });
 });

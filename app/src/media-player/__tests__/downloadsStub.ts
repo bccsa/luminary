@@ -214,6 +214,7 @@ export function downloadsServiceStub(
         cleanUp: vi.fn(async () => 0),
         refreshStorage: vi.fn(async () => {}),
         setPreferredVolume: vi.fn(async () => {}),
+        move: vi.fn(async () => true),
         artwork: vi.fn(async () => undefined),
         player: {
             open: (content, options) => hooks.open(content, options),

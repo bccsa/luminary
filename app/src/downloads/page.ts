@@ -1,6 +1,7 @@
 import type {
     DownloadEntry,
     DownloadReason,
+    DownloadStorage,
     DownloadVolume,
 } from "@/build-time/contracts/downloads/contract";
 import { isRefreshing, isVolumeUnmounted } from "./badges";
@@ -60,6 +61,45 @@ export function freedBytes(
     return entries
         .filter((entry) => !skipped.has(entry.downloadId))
         .reduce((sum, entry) => sum + storedBytes(entry), 0);
+}
+
+/** A place the selected downloads can be moved to, with those of them that would go there. */
+export type MoveChoice = {
+    volumeId: string;
+    kind: DownloadVolume["kind"];
+    freeBytes: number;
+    downloadIds: string[];
+    /** What those downloads hold. */
+    bytes: number;
+    /** It holds them beside the reserve; false with nothing to move there. */
+    fits: boolean;
+};
+
+/**
+ * Every mounted volume, when there are two or more, with the selected downloads that would move there: those on
+ * another mounted volume, not revoked and not moving already.
+ */
+export function moveChoices(
+    entries: readonly DownloadEntry[],
+    storage: DownloadStorage | null,
+): MoveChoice[] {
+    const mounted = (storage?.volumes ?? []).filter((v) => v.mounted);
+    if (mounted.length < 2) return [];
+    const movable = entries.filter(
+        (e) => e.status !== "revoked" && !e.move && mounted.some((v) => v.id === e.volumeId),
+    );
+    return mounted.map((volume) => {
+        const going = movable.filter((e) => e.volumeId !== volume.id);
+        const bytes = going.reduce((sum, e) => sum + storedBytes(e), 0);
+        return {
+            volumeId: volume.id,
+            kind: volume.kind,
+            freeBytes: volume.freeBytes,
+            downloadIds: going.map((e) => e.downloadId),
+            bytes,
+            fits: going.length > 0 && volume.freeBytes >= bytes + (storage?.reserveBytes ?? 0),
+        };
+    });
 }
 
 /** Chapters downloaded, of all the item's chapters; undefined for an item without chapters. */

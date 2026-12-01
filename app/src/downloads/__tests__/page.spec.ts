@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DownloadVolume } from "@/build-time/contracts/downloads/contract";
-import { cardView, chapterCount, freedBytes, sortDownloads } from "../page";
+import { cardView, chapterCount, freedBytes, moveChoices, sortDownloads } from "../page";
 import { makeEntry } from "./helpers";
 
 const volume = (id: string, mounted: boolean): DownloadVolume => ({
@@ -142,5 +142,56 @@ describe("cardView", () => {
         expect(failed("integrity").attention).toBe("downloads.page.attention.integrity");
         expect(failed("http").attention).toBe("downloads.page.attention.http");
         expect(failed(null).attention).toBe("downloads.page.attention.failed");
+    });
+});
+
+describe("moveChoices", () => {
+    const storage = (cardFree: number, cardMounted = true) => ({
+        volumes: [
+            { ...volume("internal", true), freeBytes: 10_000 },
+            { ...volume("card-1", cardMounted), freeBytes: cardFree },
+        ],
+        reserveBytes: 100,
+        preferredVolumeId: "internal",
+    });
+    // makeEntry's default stores 210 bytes.
+    const onPhone = makeEntry({ downloadId: "phone" });
+    const onCard = makeEntry({ downloadId: "card", volumeId: "card-1" });
+
+    it("offers every mounted volume with the selected downloads that would move there", () => {
+        const [phone, card] = moveChoices([onPhone, onCard], storage(1_000));
+        expect(phone).toMatchObject({
+            volumeId: "internal",
+            downloadIds: ["card"],
+            bytes: 210,
+            fits: true,
+        });
+        expect(card).toMatchObject({
+            volumeId: "card-1",
+            downloadIds: ["phone"],
+            bytes: 210,
+            fits: true,
+        });
+    });
+
+    it("counts the reserve, and a place with nothing to take does not fit", () => {
+        const [phone, card] = moveChoices([onPhone], storage(300));
+        expect(phone).toMatchObject({ downloadIds: [], fits: false });
+        expect(card).toMatchObject({ downloadIds: ["phone"], fits: false });
+        expect(moveChoices([onPhone], storage(310))[1].fits).toBe(true);
+    });
+
+    it("leaves out revoked downloads and ones moving already", () => {
+        const revoked = makeEntry({ downloadId: "r", status: "revoked", reason: "access" });
+        const going = makeEntry({
+            downloadId: "m",
+            move: { volumeId: "card-1", phase: "waiting" },
+        });
+        expect(moveChoices([revoked, going], storage(1_000))[1].downloadIds).toEqual([]);
+    });
+
+    it("offers nothing with one volume mounted", () => {
+        expect(moveChoices([onPhone, onCard], storage(1_000, false))).toEqual([]);
+        expect(moveChoices([onPhone], null)).toEqual([]);
     });
 });

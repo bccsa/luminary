@@ -83,6 +83,11 @@ export function displayedStatus(
 
 /** The i18n key of the line that says where a download stands, chosen as the sheet's manage row chooses it. */
 export function statusKey(entry: DownloadEntry, progress?: DownloadProgress): string {
+    if (entry.move) {
+        return entry.move.phase === "copying"
+            ? "downloads.status.moving"
+            : "downloads.status.move_waiting";
+    }
     const { status, reason } = displayedStatus(entry, progress);
     switch (status) {
         case "waiting":

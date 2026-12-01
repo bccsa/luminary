@@ -120,6 +120,8 @@ export type DownloadEntry = {
     units: DownloadUnit[];
     chapters: DownloadChapter[];
     volumeId: string;
+    /** A move to another volume under way; `volumeId` names the old volume until it ends. Null when none. */
+    move?: DownloadMove | null;
     encrypted: boolean;
     key: DownloadKeyState;
     expiresAt: number | null;
@@ -128,6 +130,9 @@ export type DownloadEntry = {
     meteredConsent: boolean;
     content: DownloadContentSnapshot;
 };
+
+/** A move between volumes: `waiting` while it is played or another move copies, then `copying`. */
+export type DownloadMove = { volumeId: string; phase: "waiting" | "copying" };
 
 /** Live transfer figures for a download with work to do. */
 export type DownloadProgress = {
@@ -265,6 +270,12 @@ export type DownloadSheetModel = Omit<DownloadOptions, "chapters"> & {
         progress: number;
         /** Stored on an SD card, so the reopened sheet says "on the SD card" (#2690). */
         onCard?: boolean;
+        /** The volume it is on; with `bytes`, the sheet offers Move to the others in `volumes`. */
+        volumeId?: string;
+        /** What it holds: the room a move needs, besides the reserve. */
+        bytes?: number;
+        /** A move under way; `progress` is 0 to 1 while copying. */
+        move?: { phase: "waiting" | "copying"; progress: number };
     };
     /** The reopened sheet offers Play: opened from the Downloads page, on a download that can play. */
     canPlay?: boolean;
@@ -292,6 +303,8 @@ export type DownloadSheetAction =
     | { action: "resume"; meteredConsent: boolean }
     | { action: "remove" }
     | { action: "retry" }
+    /** Move to, with the volume picked; the sheet stays up. */
+    | { action: "move"; volumeId: string }
     /** Play, on a model with `canPlay`: the sheet closes and the item opens in the player. */
     | { action: "play" }
     | { action: "dismissed" };
@@ -375,7 +388,12 @@ export type DownloadSheetTexts = Partial<
         | "play"
         | "redownloadTitle"
         | "redownloadMessage"
-        | "redownloadConfirm",
+        | "redownloadConfirm"
+        | "move"
+        | "moveTitle"
+        | "currentVolume"
+        | "statusMoving"
+        | "statusMoveWaiting",
         string
     >
 >;
@@ -485,6 +503,14 @@ export type DownloadsEngineEvents = {
         downloadId: string | null;
         kind: "progress" | "completed" | "failed" | "attention";
     };
+    /** At most once a second while a move copies, and at its start and end. */
+    moveProgress: { downloadId: string; bytesDone: number; bytesTotal: number };
+    /** A move ended; not for a download removed meanwhile. */
+    moveEnd: {
+        downloadId: string;
+        moved: boolean;
+        code?: "no-space" | "volume-unavailable" | "io";
+    };
 };
 
 /**
@@ -586,6 +612,12 @@ export type DownloadsEngine = {
     /** Stops playback of it and shreds its key; `expired` and `takedown` also delete the files. */
     revoke(downloadId: string, reason: "access" | "expired" | "takedown"): Promise<void>;
     restore(downloadId: string, keyHex?: string): Promise<DownloadEntry>;
+    /**
+     * Moves a download to another volume: it stops transferring, copies once nothing plays it, and is on the new
+     * volume when `moveEnd` says so. Rejects `invalid-argument`, `volume-unavailable`, `no-space`, `revoked`, and
+     * `locked` while it moves elsewhere.
+     */
+    move(downloadId: string, volumeId: string): Promise<DownloadEntry>;
     presentSheet(model: DownloadSheetModel, texts?: DownloadSheetTexts): Promise<void>;
     updateSheet(model: DownloadSheetModel): Promise<void>;
     dismissSheet(sheetId: string): Promise<void>;
@@ -748,6 +780,8 @@ export type DownloadsService = {
     refreshStorage(): Promise<void>;
     /** Where new downloads go: `internal` or a mounted card's volume id. */
     setPreferredVolume(volumeId: string): Promise<void>;
+    /** Moves a download to another volume; resolves whether it could start, and tells the viewer when it cannot. */
+    move(downloadId: string, volumeId: string): Promise<boolean>;
     /** The stored artwork of a download, for its card; undefined when none is stored. */
     artwork(downloadId: string): Promise<string | undefined>;
     readonly player: DownloadsPlayer;

@@ -89,6 +89,11 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     redownloadTitle: "downloads.sheet.redownload_title",
     redownloadMessage: "downloads.sheet.redownload_message",
     redownloadConfirm: "downloads.sheet.redownload_confirm",
+    move: "downloads.sheet.move",
+    moveTitle: "downloads.sheet.move_title",
+    currentVolume: "downloads.sheet.current_volume",
+    statusMoving: "downloads.status.moving",
+    statusMoveWaiting: "downloads.status.move_waiting",
 };
 
 const NOTIFICATION_KEYS: Record<NotificationKey, string> = {
