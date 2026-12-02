@@ -2366,6 +2366,20 @@ const sleepMinutesLeft = computed(() =>
         ? Math.max(1, Math.ceil((sleepTimer.value.endsAt - Date.now()) / 60_000))
         : null,
 );
+/**
+ * A press outside an open menu closes it and goes on to what it landed on, so another button acts at once; a press on
+ * the menu's own button is left to that button, which closes it.
+ */
+useEventListener(
+    document,
+    "pointerdown",
+    (event: PointerEvent) => {
+        if (!openMenu.value || !(event.target instanceof Element)) return;
+        if (event.target.closest('[data-test="mediaPlayerMenu"], [aria-expanded="true"]')) return;
+        openMenu.value = null;
+    },
+    { capture: true },
+);
 function pickSleep(option: SleepTimerOption | null) {
     setSleep(option);
     openMenu.value = null;
@@ -3337,15 +3351,6 @@ function onKeydown(event: KeyboardEvent) {
                         >
                             <PlayerIcon name="fullscreenEnter" class="h-5 w-5 md:h-6 md:w-6" />
                         </button>
-
-                        <!-- A tap anywhere else closes the menu. -->
-                        <div
-                            v-if="openMenu"
-                            class="fixed inset-0 z-[9]"
-                            aria-hidden="true"
-                            data-test="mediaPlayerMenuBackdrop"
-                            @click="openMenu = null"
-                        />
                     </div>
 
                     <!-- Inset from the screen edge on purpose: a thumb at either end of the bar would sit
@@ -3653,6 +3658,7 @@ function onKeydown(event: KeyboardEvent) {
                     :minimised="!expanded"
                     :next-up="playerNextUp"
                     :up-next="playerUpNext"
+                    :autoplay-next="autoplayNext"
                     autoplay
                     @nextupselect="swapToNext"
                     @upnextselect="swapToNext"

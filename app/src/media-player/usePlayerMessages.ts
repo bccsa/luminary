@@ -147,6 +147,8 @@ export function usePlayerMessages() {
             speedShort: known("media_player.speed_label"),
             sleepShort: known("media_player.sleep_label"),
             more: known("media_player.more"),
+            moreHeading: known(NOW_PLAYING_DOWNLOAD_KEYS.moreHeading),
+            moreCount: known(NOW_PLAYING_DOWNLOAD_KEYS.moreCount, { count: "{count}" }),
             backToLine: known("media_player.back_to_line"),
             // Native full screen reads it after an up-next item that is on the device.
             downloaded: known(NOW_PLAYING_DOWNLOAD_KEYS.downloaded),

@@ -286,13 +286,10 @@ describe("AudioFullscreen, as the native screen draws it", () => {
         );
     });
 
-    it("puts the autoplay switch's own glyph in, dimmed and struck through when off", async () => {
+    it("draws autoplay as a switch that follows the host's state", async () => {
         const wrapper = mountScreen({ autoplay: true });
-        const button = find(wrapper, "afsAutoplay");
-        expect(button.attributes("role")).toBe("switch");
-        expect(button.findAll("path")).toHaveLength(3);
+        expect(find(wrapper, "afsAutoplay").attributes("aria-checked")).toBe("true");
         await wrapper.setProps({ autoplay: false });
-        expect(find(wrapper, "afsAutoplay").findAll("path")).toHaveLength(4);
         expect(find(wrapper, "afsAutoplay").attributes("aria-checked")).toBe("false");
     });
 

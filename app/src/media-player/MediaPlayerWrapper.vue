@@ -118,6 +118,8 @@ type Props = {
     upNext?: PlayerUpNextItem[];
     /** The videos offered near the end of full-screen; the player raises `nextupselect` with the one chosen. */
     nextUp?: PlayerUpNextItem[];
+    /** Whether the next item plays on its own, for the browser player's full-screen Autoplay button. */
+    autoplayNext?: boolean;
 };
 
 const props = defineProps<Props>();
@@ -300,6 +302,7 @@ const playerExtras = computed(() => ({
               nowPlaying: webNowPlaying.value,
               appearance: isDarkTheme.value ? "dark" : "light",
               dataSaver: playbackDataSaverLevel.value,
+              ...(props.autoplayNext !== undefined ? { autoplayNext: props.autoplayNext } : {}),
           }),
     // Withheld until this content's own video is loaded, or the previous video's last frame shows under it.
     ...(props.inline && videoPlayer.acceptsInline && playingThisContent()
@@ -455,8 +458,20 @@ const DATA_SAVER_MAX_HEIGHT = 360;
  * the player opens. A platform that turns the picture off itself, and a download, are left alone.
  */
 let cappedWhileMinimised = false;
+// Full screen shows the picture even with the now-playing screen closed.
+const browserFullscreen = ref(false);
+const onFullscreenChange = () => {
+    browserFullscreen.value = !!document.fullscreenElement;
+};
+onMounted(() => document.addEventListener("fullscreenchange", onFullscreenChange));
+onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscreenChange));
 watch(
-    () => [props.minimised, player.value?.state?.qualities, playback.value] as const,
+    () =>
+        [
+            props.minimised && !browserFullscreen.value,
+            player.value?.state?.qualities,
+            playback.value,
+        ] as const,
     ([minimised]) => {
         const controller = player.value?.controller;
         if (!controller?.canCapInPlace || player.value?.canTurnVideoOff || playback.value) return;

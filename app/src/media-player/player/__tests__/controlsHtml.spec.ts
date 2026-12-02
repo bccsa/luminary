@@ -54,7 +54,7 @@ describe("buildControlsHtml", () => {
         const expected: Record<string, [string, string]> = {
             quality: ["media-quality-radio-group", "Quality"],
             audio: ["media-audio-track-radio-group", "Language"],
-            speed: ["media-playback-rate-radio-group", "Speed"],
+            speed: ["[data-rate]", "Speed"],
             captions: ["media-captions-radio-group", "Captions"],
         };
         for (const [kind, [group, title]] of Object.entries(expected)) {
@@ -255,6 +255,23 @@ describe("buildControlsHtml", () => {
         expect(buildControlsHtml(ALL, "p1")).not.toMatch(/av-toggle|audio.?video/i);
     });
 
+    it("offers the now-playing screen's speeds in the speed card, 1× chosen", () => {
+        const items = [...render().querySelectorAll<HTMLElement>(".lmpl-card-speed [data-rate]")];
+        expect(items.map((item) => item.dataset.rate)).toEqual([
+            "0.75",
+            "1",
+            "1.25",
+            "1.5",
+            "1.75",
+            "2",
+        ]);
+        expect(
+            items
+                .filter((item) => item.getAttribute("aria-checked") === "true")
+                .map((i) => i.dataset.rate),
+        ).toEqual(["1"]);
+    });
+
     it("points every menu trigger at a menu that exists, and no two players share an id", () => {
         const ids = (id: string) => {
             const doc = render({}, id);
@@ -266,22 +283,24 @@ describe("buildControlsHtml", () => {
         };
         const a = ids("one");
         const b = ids("two");
-        // One card per setting, and the volume's; nothing else carries an id.
-        expect(a).toHaveLength(5);
+        // One card per setting (the View card too), and the volume's; nothing else carries an id.
+        expect(a).toHaveLength(6);
         expect(a.filter((id) => b.includes(id))).toEqual([]);
         expect(new Set(a).size).toBe(a.length);
     });
 
-    it("orders the settings as the now-playing screen's tools: speed, quality, language, captions, browse", () => {
+    it("orders the settings as the now-playing screen's tools: speed, quality, language, captions, browse, autoplay", () => {
         const order = [...render().querySelectorAll(".lmpl-options > button")].map((b) =>
             [...b.classList].find((c) => c.startsWith("lmpl-opt-")),
         );
         expect(order).toEqual([
             "lmpl-opt-speed",
             "lmpl-opt-quality",
+            "lmpl-opt-view",
             "lmpl-opt-audio",
             "lmpl-opt-captions",
             "lmpl-opt-browse",
+            "lmpl-opt-autoplay",
         ]);
     });
 });
@@ -310,7 +329,7 @@ describe("menu card size", () => {
         const { readFileSync } = await import("node:fs");
         const css = readFileSync(`${process.cwd()}/src/media-player/player/styles.css`, "utf8");
         const phone = css.match(
-            /@media \(max-width: 599px\), \(max-height: 599px\) {\s*\.lmpl-root \.lmpl-card,\s*\.lmpl-root \.lmpl-volume-card {([^}]*)}/,
+            /@media \(max-width: 599px\), \(max-height: 599px\) {\s*\.lmpl-root \.lmpl-card,\s*\.lmpl-root \.lmpl-volume-card,\s*\.lmpl-root \.lmpl-browse {([^}]*)}/,
         );
         expect(phone).not.toBeNull();
         expect(phone![1]).toMatch(/--lmpl-s:\s*1;/);
