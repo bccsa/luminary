@@ -25,12 +25,15 @@ Reports land in `api/perf-reports/` as a Markdown summary plus the raw JSON behi
 | `--api-only` | off | Skip all direct CouchDB access; defaults to latency, fts and socket suites |
 | `--db=` | `$DB_DATABASE` | CouchDB database to inspect for plans and index state |
 | `--couch=` | `$DB_CONNECTION_STRING` | CouchDB root URL |
-| `--suites=` | all | `indexes,explain,latency,fts,concurrency,socket` |
+| `--suites=` | all | `indexes,explain,latency,fts,concurrency,load,socket` |
 | `--samples=` | `15` | Timed repetitions per request (latency and fts suites) |
 | `--warmup=` | `3` | Discarded repetitions before timing (latency and fts suites) |
 | `--fts-term=`, `--fts-rare-term=` | discovered | Pin the `/fts` search terms instead of picking them from sampled titles — required to compare runs across corpora |
 | `--concurrency=` | `1,5,25,50` | Load levels |
-| `--requests=` | `100` | Requests per load level |
+| `--requests=` | `100` | Requests per load level (concurrency suite) |
+| `--scenarios=` | all | Load suite scenarios: `app-open,app-first-open,sync-app,sync-cms,hybrid` |
+| `--sessions=` | `25` | Client bursts per load level (load suite) |
+| `--load-seconds=` | — | Run each load level for this long instead of `--sessions` bursts (soak runs) |
 | `--token=`, `--provider=` | — | Run as an authenticated identity instead of anonymous |
 | `--out=` | `api/perf-reports` | Report directory |
 
@@ -68,6 +71,14 @@ production network path. Add the concurrency suite explicitly when measuring off
   sample, since they depend on the query and the corpus rather than on the run.
 - **concurrency** — latency against offered load. `queue ms` (client time minus server handler
   time) growing faster than server time points at the Node event loop rather than CouchDB.
+- **load** — sync and hybridQuery traffic together, as clients send it. Each simulated client
+  fires a scenario's whole burst at once (every sync column, every hybridQuery shape, …) and
+  waits for all of it; `--concurrency` sets how many clients do that at the same time. The
+  report gives the burst time (what a user waits for on app open), per-request percentiles, and
+  the shape holding each burst up. Scenarios: `app-open` (incremental sync + hybrid + one
+  search), `app-first-open` (full-window sync + hybrid), `sync-app`, `sync-cms` (needs a
+  CmsView token; skipped when anonymous) and `hybrid`. Quick run:
+  `npm run perf:audit -- --suites=load --concurrency=1,10,50 --sessions=50`.
 - **socket** — connect and handshake timing, and the size of the access map sent to every client
   on every connect.
 
@@ -120,6 +131,32 @@ to overwrite an existing one without `--recreate`. It generates real trigram FTS
 API's own `computeFtsData`, so `/fts` behaves as it would in production. Stop the API (or point it
 at another database) while seeding — its changes feed would otherwise process every seeded
 document for nothing.
+
+### Scale corpus (app-usable)
+
+`perf:seed-scale` builds a large database the app, CMS and API all run against: it starts from
+the API's own seeding docs (groups, ACLs, languages, plus an anonymous mapping) and adds generated
+posts, tags and content with the variety real traffic meets — a few very large tags, partial
+translations, drafts, scheduled and expired content, log-normal text lengths, a recent-edit window
+for incremental sync, delete commands, redirects and users. It waits until every view is built.
+
+```sh
+npm run perf:seed-scale -- --recreate                          # 20k posts → ~47k content, luminary-perf-scale
+npm run perf:seed-scale -- --db=luminary-perf-100k --posts=100000 --recreate
+DB_DATABASE=luminary-perf-scale PERF_TRACE=true npm run start:dev
+```
+
+Flags (defaults): `--db=luminary-perf-scale`, `--posts=20000`, `--tags=300`, `--languages=3`,
+`--users=2000`, `--redirects=1000`, `--years=5` (age spread), `--recent=0.05` (share edited in the
+last week), `--private=0.2` (share only private users see), `--draft=0.05`, `--scheduled=0.02`,
+`--expired=0.03`, `--deleted=0.02` (posts replaced by delete commands), `--words=400` (median
+text length), `--writers=4`, `--batch=1000`, `--seed=1`, `--no-wait` (skip the index build wait).
+Same name guard and `--recreate` rule as below.
+
+The database is stamped as a fresh install, so the first API start against it runs the remaining
+schema upgrades. They change nothing in the generated data, but scanning it takes about three
+minutes at 20k posts; later starts are immediate. The default corpus takes about 10 minutes to
+seed, nearly all of it the index build, and is about 300 MB on disk.
 
 ### Seeder flags
 

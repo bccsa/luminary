@@ -9,6 +9,7 @@ import { runExplainSuite } from "./suites/explain";
 import { runFtsSuite } from "./suites/fts";
 import { runIndexSuite } from "./suites/indexes";
 import { runLatencySuite } from "./suites/latency";
+import { buildLoadScenarios, runLoadSuite } from "./suites/load";
 import { runSocketSuite } from "./suites/socket";
 
 async function main() {
@@ -94,6 +95,18 @@ async function main() {
                 );
             },
         );
+        process.stdout.write("\r" + " ".repeat(60) + "\r");
+    }
+
+    if (config.suites.includes("load")) {
+        const scenarios = buildLoadScenarios(catalogue, context, config.loadScenarios);
+        log(
+            `Suite: mixed load (${scenarios.map((s) => `${s.id} ×${s.entries.length}`).join(", ")}; ` +
+                `concurrency ${config.concurrency.join(", ")}; ${config.loadSessions} bursts each)`,
+        );
+        report.load = await runLoadSuite(api, scenarios, config, (scenario, concurrency) => {
+            process.stdout.write(`\r  c=${String(concurrency).padEnd(4)} ${scenario.padEnd(52)}`);
+        });
         process.stdout.write("\r" + " ".repeat(60) + "\r");
     }
 

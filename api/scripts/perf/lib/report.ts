@@ -8,6 +8,7 @@ import { ExplainRow } from "../suites/explain";
 import { IndexSuiteResult } from "../suites/indexes";
 import { FtsStageRow } from "../suites/fts";
 import { ConcurrencyRow } from "../suites/concurrency";
+import { LoadRow } from "../suites/load";
 import { SocketRow } from "../suites/socket";
 
 export type AuditReport = {
@@ -19,6 +20,7 @@ export type AuditReport = {
     indexes?: IndexSuiteResult;
     fts?: FtsStageRow[];
     concurrency?: ConcurrencyRow[];
+    load?: LoadRow[];
     socket?: SocketRow[];
 };
 
@@ -295,6 +297,42 @@ export function deriveFindings(report: AuditReport): Finding[] {
                 area: "load",
                 title: `Errors under load: \`${id}\``,
                 detail: `${last.errors}/${last.requests} requests failed at concurrency ${last.concurrency}.`,
+            });
+        }
+    }
+
+    const byScenario = groupBy(report.load ?? [], (row) => row.scenario);
+    for (const [scenario, rows] of byScenario) {
+        const sorted = [...rows].sort((a, b) => a.concurrency - b.concurrency);
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const failing = sorted.find((row) => row.errors > 0);
+        if (failing) {
+            findings.push({
+                severity: "high",
+                area: "load",
+                title: `Errors under mixed load: \`${scenario}\``,
+                detail:
+                    `${failing.errors}/${failing.requests} requests failed from concurrency ${failing.concurrency}. ` +
+                    `First: ${failing.firstError ?? "unknown"}`,
+            });
+        }
+        if (
+            first &&
+            last &&
+            first !== last &&
+            last.sessionP95 > 3 * Math.max(first.sessionP95, 1)
+        ) {
+            findings.push({
+                severity: last.sessionP95 > 2000 ? "high" : "medium",
+                area: "load",
+                title: `Client bursts slow down under load: \`${scenario}\``,
+                detail:
+                    `Burst p95 ${r(first.sessionP95)} ms at ${first.concurrency} client(s) → ${r(
+                        last.sessionP95,
+                    )} ms at ${last.concurrency}, ${r(last.sessionsPerSec)} bursts/s. Slowest shape: ` +
+                    `\`${last.slowest?.id ?? "?"}\` (p95 ${r(last.slowest?.p95 ?? 0)} ms); ` +
+                    `mean queue ${r(last.queueMs)} ms, CouchDB ${r(last.dbMs)} ms per request.`,
             });
         }
     }
@@ -650,6 +688,54 @@ function renderMarkdown(report: AuditReport): string {
             ),
         );
         out.push("");
+    }
+
+    if (report.load?.length) {
+        out.push(`## Mixed load (sync + hybridQuery)`);
+        out.push(
+            `Each simulated client sends a scenario's whole burst at once and waits for all of it; ` +
+                `\`burst\` columns are that wait, \`req\` columns the individual requests inside it.`,
+        );
+        out.push("");
+        for (const [scenario, rows] of groupBy(report.load, (row) => row.scenario)) {
+            out.push(
+                `### \`${scenario}\` — ${rows[0].label} (${rows[0].requestsPerSession} requests)`,
+            );
+            out.push(
+                table(
+                    [
+                        "clients",
+                        "bursts/s",
+                        "req/s",
+                        "burst p50",
+                        "burst p95",
+                        "req p50",
+                        "req p95",
+                        "queue ms",
+                        "server p95",
+                        "db ms",
+                        "slowest (p95)",
+                        "errors",
+                    ],
+                    rows.map((row) => [
+                        row.concurrency,
+                        row.sessionsPerSec,
+                        row.requestsPerSec,
+                        row.sessionP50,
+                        row.sessionP95,
+                        row.requestP50,
+                        row.requestP95,
+                        r(row.queueMs),
+                        row.serverP95,
+                        r(row.dbMs),
+                        row.slowest ? `\`${row.slowest.id}\` ${r(row.slowest.p95)}` : "—",
+                        row.errors,
+                    ]),
+                    [true, true, true, true, true, true, true, true, true, true, false, true],
+                ),
+            );
+            out.push("");
+        }
     }
 
     if (report.socket?.length) {

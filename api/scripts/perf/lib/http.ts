@@ -101,7 +101,10 @@ export class ApiClient {
                 transferMs: 0,
                 bytes: 0,
                 wireBytes: 0,
-                error: err?.message ?? String(err),
+                // undici reports every network failure as "fetch failed"; the cause says which.
+                error: [err?.message ?? String(err), err?.cause?.code ?? err?.cause?.message]
+                    .filter(Boolean)
+                    .join(": "),
             };
         }
     }

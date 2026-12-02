@@ -1,5 +1,6 @@
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { LOAD_SCENARIOS } from "../suites/load";
 
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
@@ -28,6 +29,11 @@ export type PerfConfig = {
     concurrency: number[];
     /** Requests issued per concurrency level. */
     concurrencyRequests: number;
+    /** Load suite: scenarios to replay, and client bursts per concurrency level. */
+    loadScenarios: string[];
+    loadSessions: number;
+    /** When set, each load level runs this long instead of a fixed number of bursts. */
+    loadSeconds?: number;
     /** Directory the JSON + Markdown reports are written to. */
     outDir: string;
     /** Suites to run. */
@@ -35,7 +41,7 @@ export type PerfConfig = {
     apiVersion: string;
 };
 
-const ALL_SUITES = ["indexes", "explain", "latency", "fts", "concurrency", "socket"];
+const ALL_SUITES = ["indexes", "explain", "latency", "fts", "concurrency", "load", "socket"];
 
 export function loadConfig(argv: string[]): PerfConfig {
     const flags = parseFlags(argv);
@@ -55,6 +61,17 @@ export function loadConfig(argv: string[]): PerfConfig {
     const unknown = requested.filter((s) => !ALL_SUITES.includes(s));
     if (unknown.length) {
         throw new Error(`Unknown suite(s): ${unknown.join(", ")}. Known: ${ALL_SUITES.join(", ")}`);
+    }
+    const loadScenarios = flags.scenarios
+        ? String(flags.scenarios)
+              .split(",")
+              .map((s) => s.trim())
+        : LOAD_SCENARIOS;
+    const unknownScenarios = loadScenarios.filter((s) => !LOAD_SCENARIOS.includes(s));
+    if (unknownScenarios.length) {
+        throw new Error(
+            `Unknown scenario(s): ${unknownScenarios.join(", ")}. Known: ${LOAD_SCENARIOS.join(", ")}`,
+        );
     }
     if (apiOnly && requested.some((suite) => suite === "indexes" || suite === "explain")) {
         throw new Error("--api-only cannot run indexes or explain without the target CouchDB.");
@@ -80,8 +97,7 @@ export function loadConfig(argv: string[]): PerfConfig {
         providerId: (flags.provider ?? process.env.PERF_AUTH_PROVIDER_ID) as string | undefined,
         ftsTerm: (flags["fts-term"] ?? process.env.PERF_FTS_TERM) as string | undefined,
         ftsRareTerm: (flags["fts-rare-term"] ?? process.env.PERF_FTS_RARE_TERM) as
-            | string
-            | undefined,
+            string | undefined,
         samples: num(flags.samples, 15),
         warmup: num(flags.warmup, 3),
         concurrency: flags.concurrency
@@ -90,6 +106,9 @@ export function loadConfig(argv: string[]): PerfConfig {
                   .map((n) => parseInt(n, 10))
             : [1, 5, 25, 50],
         concurrencyRequests: num(flags.requests, 100),
+        loadScenarios,
+        loadSessions: num(flags.sessions, 25),
+        loadSeconds: flags["load-seconds"] ? num(flags["load-seconds"], 0) || undefined : undefined,
         outDir: (flags.out ?? path.resolve(__dirname, "../../../perf-reports")).toString(),
         suites: requested,
         apiVersion: (flags.apiVersion ?? "0.0.0").toString(),
