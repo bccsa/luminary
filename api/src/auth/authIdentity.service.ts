@@ -395,6 +395,8 @@ export class AuthIdentityService implements OnModuleInit {
                 const byExternalId = await this.dbService.executeFindQuery({
                     selector: { type: DocType.User, externalUserId },
                     limit: 1,
+                    // Partial index: CouchDB never picks one unasked, and scans every user instead.
+                    use_index: "externalUserId-type-index",
                 });
                 primaryUser = (byExternalId.docs?.[0] as UserDto) ?? null;
             }
@@ -469,8 +471,14 @@ export class AuthIdentityService implements OnModuleInit {
                 );
             }
 
-            // Persist identity link and lastLogin
-            await this.dbService.upsertDoc({ ...primaryUser, lastLogin: Date.now() });
+            // Persist identity link and lastLogin. Not awaited: sign-in does not depend on it, and a
+            // link that fails to save is made again on the next sign-in.
+            this.dbService.upsertDoc({ ...primaryUser, lastLogin: Date.now() }).catch((error) =>
+                this.logger.warn("Failed to save lastLogin", {
+                    userId: primaryUser._id,
+                    reason: error instanceof Error ? error.message : String(error),
+                }),
+            );
 
             const staticGroups = Array.from(new Set(allMemberOf));
             const mergedGroups = Array.from(

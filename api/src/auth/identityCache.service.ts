@@ -31,6 +31,21 @@ function deepFreeze<T>(value: T): T {
     return value;
 }
 
+/** A cache entry as a fresh result: callers get their own groups array; the rest is frozen. */
+function fromCache(hit: CachedIdentity): IdentityResult {
+    return {
+        status: hit.status,
+        userDetails: {
+            groups: [...hit.groups],
+            userId: hit.userId,
+            email: hit.email,
+            name: hit.name,
+            jwtPayload: hit.jwtPayload,
+            accessMap: hit.accessMap,
+        },
+    };
+}
+
 /**
  * Per-token cache in front of {@link AuthIdentityService.resolveOrDefault}, shared by the REST
  * `AuthGuard` and the socket handshake. Always on. See `identityCache.README.md`.
@@ -42,6 +57,9 @@ export class IdentityCacheService implements OnModuleInit {
     private readonly cache: BoundedTtlCache<CachedIdentity>;
     // Bumped by invalidate() so a miss that was already resolving can't re-cache a stale result.
     private generation = 0;
+    // Misses being resolved, by cache key: a client opening with many parallel requests signs in
+    // once, instead of once per request (each one also writing the user's lastLogin).
+    private readonly resolving = new Map<string, Promise<IdentityResult>>();
 
     constructor(
         private readonly authIdentityService: AuthIdentityService,
@@ -126,21 +144,34 @@ export class IdentityCacheService implements OnModuleInit {
         const key = this.hashToken(JSON.stringify([providerId, token]));
 
         const hit = this.cache.get(key);
-        if (hit) {
-            return {
-                status: hit.status,
-                userDetails: {
-                    groups: [...hit.groups],
-                    userId: hit.userId,
-                    email: hit.email,
-                    name: hit.name,
-                    jwtPayload: hit.jwtPayload,
-                    accessMap: hit.accessMap,
-                },
-            };
+        if (hit) return fromCache(hit);
+
+        // Another request with this token is already resolving: wait for it rather than resolving
+        // again. Its auth failure is this request's failure too (same token).
+        const inFlight = this.resolving.get(key);
+        if (inFlight) {
+            await inFlight;
+            const shared = this.cache.get(key);
+            if (shared) return fromCache(shared);
+            // Its result was not cacheable (cache invalidated meanwhile, token about to expire).
+            return this.resolveAndCache(key, token, providerId);
         }
 
-        // Miss: run the full resolve. Auth failures throw here and are NOT cached.
+        const resolve = this.resolveAndCache(key, token, providerId);
+        this.resolving.set(key, resolve);
+        try {
+            return await resolve;
+        } finally {
+            if (this.resolving.get(key) === resolve) this.resolving.delete(key);
+        }
+    }
+
+    /** Full resolve, caching the result when allowed. Auth failures throw and are NOT cached. */
+    private async resolveAndCache(
+        key: string,
+        token: string,
+        providerId: string,
+    ): Promise<IdentityResult> {
         const generation = this.generation;
         const result = await this.authIdentityService.resolveOrDefault(token, providerId);
 

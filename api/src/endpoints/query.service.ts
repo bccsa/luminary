@@ -10,6 +10,16 @@ import { MongoComparisonCriteria, MongoSelectorDto } from "../dto/MongoSelectorD
 import { LanguageDto } from "../dto/LanguageDto";
 import { expandMangoSelector } from "../util/expandMangoQuery";
 import { isExpiredContent, stripExpiredContent } from "../util/stripExpiredContent";
+import { mark, span } from "../util/perfTrace";
+import {
+    findIdInList,
+    findParentIdInList,
+    MAX_ID_FANOUT,
+    MAX_PARENT_FANOUT,
+    parentFanoutOrder,
+    runIdListFanout,
+    runParentIdFanout,
+} from "../util/queryIdFanout";
 
 @Injectable()
 export class QueryService {
@@ -75,6 +85,7 @@ export class QueryService {
 
     async query(query: MongoQueryDto, userDetails: JwtUserDetails): Promise<DbQueryResult> {
         const now = Date.now();
+        const filterStart = performance.now();
 
         // Expand the selector to ensure it is in the correct format, allowing injection of additional conditions like permission checks.
         query.selector = expandMangoSelector(query.selector);
@@ -271,7 +282,30 @@ export class QueryService {
         // only knowable post-hoc). Set here, not in executeFindQuery, so the auth /
         // languages / search callers of that method are unaffected.
         (query as any).execution_stats = true;
-        const result = await this.db.executeFindQuery(query);
+        mark("permissionFilter", performance.now() - filterStart);
+
+        // Mango can't seek the primary index for `_id: { $in: [...] }` — it scans the
+        // whole partition. Fan a bounded id-list out to per-id lookups instead.
+        const idHit = findIdInList(query.selector.$and);
+        // Likewise a content query by a list of parents walks all content in date order;
+        // fan it out to one parentId-index seek per parent.
+        const parentHit =
+            !idHit && type === DocType.Content
+                ? findParentIdInList(query.selector.$and)
+                : undefined;
+        const parentOrder =
+            parentHit && parentHit.ids.length <= MAX_PARENT_FANOUT
+                ? parentFanoutOrder(query, isCms)
+                : undefined;
+        const execFind = (q: MongoQueryDto) => this.db.executeFindQuery(q);
+        const result = await span("couch", () =>
+            idHit && idHit.ids.length <= MAX_ID_FANOUT
+                ? runIdListFanout(query, idHit, execFind)
+                : parentOrder
+                  ? runParentIdFanout(query, parentHit, parentOrder, execFind)
+                  : this.db.executeFindQuery(query),
+        );
+        const postStart = performance.now();
 
         // Data minimization (covers both sync and HybridQuery — both POST /query): a non-CMS
         // response can only contain an expired Content doc via the app's includeExpired update-sync,
@@ -283,6 +317,7 @@ export class QueryService {
                 isExpiredContent(doc, now) ? stripExpiredContent(doc) : doc,
             );
         }
+        mark("postProcess", performance.now() - postStart);
         return result;
     }
 }

@@ -6,7 +6,10 @@ import {
     idf,
     queryWords,
     wordMatchScore,
+    wordMatchScoreOf,
+    wordMatchText,
 } from "./ftsScoring";
+import { FTS_FIELDS, normalizeText, stripHtml } from "./ftsIndexing";
 
 describe("ftsScoring", () => {
     describe("generateSearchTrigrams", () => {
@@ -94,6 +97,60 @@ describe("ftsScoring", () => {
 
         it("returns 0 when there are no query words", () => {
             expect(wordMatchScore([], { title: "garden" })).toBe(0);
+        });
+    });
+
+    describe("wordMatchText / wordMatchScoreOf", () => {
+        /** The word-set implementation the prepared text replaced, kept here as the reference. */
+        function wordSetScore(words: string[], doc: Record<string, any>): number {
+            let total = 0;
+            for (const field of FTS_FIELDS) {
+                const value = doc[field.name];
+                if (typeof value !== "string" || !value) continue;
+                const docWords = new Set(
+                    normalizeText(field.isHtml ? stripHtml(value) : value).split(" "),
+                );
+                const matches = words.filter((w) => docWords.has(w)).length;
+                if (matches > 0) total += matches * (field.boost || 1.0);
+            }
+            return total;
+        }
+
+        const docs: Record<string, any>[] = [
+            { title: "Garden Party", summary: "A garden, by the river.", text: "", author: "Ann" },
+            { title: "Café crème", text: "<p>Crème <b>brûlée</b> and café</p>", author: "José" },
+            { title: "gardening", summary: "gardens", text: "<p>the garden-party</p>" },
+            { title: "  spaced   out\ttext\n here ", summary: 42, text: null, author: "" },
+            { title: "what is love", text: "<h1>Love</h1><p>what love is, and what it is not</p>" },
+        ];
+        const queries = [
+            "garden",
+            "garden party",
+            "creme cafe",
+            "brulee",
+            "love what",
+            "what what",
+            "xyz",
+        ];
+
+        it.each(queries)("scores %p like the word-set implementation", (query) => {
+            const words = queryWords(query);
+            for (const doc of docs) {
+                expect(wordMatchScoreOf(words, wordMatchText(doc))).toBeCloseTo(
+                    wordSetScore(words, doc),
+                    9,
+                );
+            }
+        });
+
+        it("only matches whole words", () => {
+            const text = wordMatchText({ title: "gardening gardens" });
+            expect(wordMatchScoreOf(["garden"], text)).toBe(0);
+            expect(wordMatchScoreOf(["gardens"], text)).toBeCloseTo(3.0, 6);
+        });
+
+        it("gives null for empty or non-string fields", () => {
+            expect(wordMatchText({ title: "", summary: 5 })).toEqual(FTS_FIELDS.map(() => null));
         });
     });
 });
