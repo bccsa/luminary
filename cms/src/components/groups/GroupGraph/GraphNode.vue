@@ -71,9 +71,11 @@ function cancelHoldOnMove(event: PointerEvent) {
                   ? 'border-sky-300 bg-sky-300 opacity-100 dark:border-sky-700 dark:bg-sky-900'
                   : data.accessState === 'upstream'
                     ? 'border-violet-300 bg-violet-300 opacity-100 dark:border-violet-700 dark:bg-violet-900'
-                    : data.dimmed
-                      ? 'border-zinc-200 bg-white opacity-25 dark:border-slate-700 dark:bg-slate-800'
-                      : 'border-zinc-200 bg-white dark:border-slate-700 dark:bg-slate-800',
+                    : data.filterRole === 'accessor'
+                      ? 'border-emerald-300 bg-emerald-200 opacity-100 dark:border-emerald-700 dark:bg-emerald-900'
+                      : data.dimmed
+                        ? 'border-zinc-200 bg-white opacity-25 dark:border-slate-700 dark:bg-slate-800'
+                        : 'border-zinc-200 bg-white dark:border-slate-700 dark:bg-slate-800',
         ]"
         tabindex="0"
         @click.stop="$emit('select', data.groupId)"

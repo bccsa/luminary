@@ -15,7 +15,7 @@ import {
     PlusSmallIcon,
     XMarkIcon,
 } from "@heroicons/vue/24/outline";
-import type { GroupDto } from "luminary-shared";
+import type { AclPermission, DocType, GroupDto } from "luminary-shared";
 import { isDarkTheme } from "@/globalConfig";
 import { GRID_SIZE, TREE_MAX_COLUMNS, TREE_MIN_COLUMNS } from "./types";
 import {
@@ -30,6 +30,9 @@ import GraphNode from "./GraphNode.vue";
 import GraphLegend from "./GraphLegend.vue";
 import GraphSettingsMenu from "./GraphSettingsMenu.vue";
 import GraphSearch from "./GraphSearch.vue";
+import GraphAclFilter from "./GraphAclFilter.vue";
+import { isAclFilterActive } from "../aclFilter";
+import { computeEffectiveAccess } from "../effectiveAccess";
 import EmptyState from "@/components/EmptyState.vue";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
@@ -44,6 +47,9 @@ const emit = defineEmits<{
     (e: "select", groupId: string): void;
     (e: "open", groupId: string): void;
 }>();
+
+const docTypes = defineModel<DocType[]>("docTypes", { default: () => [] });
+const permissions = defineModel<AclPermission[]>("permissions", { default: () => [] });
 
 const { fitView, getViewport, setViewport, zoomIn, zoomOut } = useVueFlow();
 const graphRoot = ref<HTMLElement | null>(null);
@@ -87,8 +93,15 @@ const layoutGroups = computed(() =>
         : props.allGroups,
 );
 
+// Uses every group, not only the searched ones, so inherited access is not cut off
+const filterAccess = computed(() => {
+    const filter = { types: docTypes.value, permissions: permissions.value };
+    return isAclFilterActive(filter) ? computeEffectiveAccess(props.allGroups, filter) : null;
+});
+
 const { chartNodes, chartEdges } = useGroupGraphLayout(() => layoutGroups.value, accessGraph, {
     selectedGroupId,
+    filterAccess,
     layoutDirection,
     treeColumnCount,
     manualNodePositions,
@@ -308,6 +321,12 @@ watch(isFullscreen, () => {
                     class="pointer-events-auto -my-2 min-w-0 flex-1 overflow-x-auto py-2 scrollbar-hide"
                 >
                     <div class="flex w-max flex-nowrap items-start gap-2 sm:ml-auto">
+                        <!-- The page header holds these filters outside fullscreen -->
+                        <GraphAclFilter
+                            v-if="isFullscreen"
+                            v-model:doc-types="docTypes"
+                            v-model:permissions="permissions"
+                        />
                         <div
                             class="pointer-events-auto flex h-9 shrink-0 divide-x divide-zinc-300 overflow-hidden rounded-md shadow-sm ring-1 ring-zinc-300 dark:divide-slate-600 dark:ring-0"
                         >

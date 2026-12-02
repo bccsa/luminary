@@ -19,6 +19,8 @@ export type ChartNode = {
         selected?: boolean;
         accessState?: "upstream" | "downstream";
         inherited?: boolean;
+        /** Role under the doc type/permission filter */
+        filterRole?: "accessor" | "target";
         dimmed?: boolean;
         groupId: string;
     };
