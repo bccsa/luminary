@@ -35,15 +35,24 @@ import { mergeMessages, type PlayerMessages } from "../messages";
 import { mergeControls, type PlayerControlsOptions } from "../controls";
 import { createKeepAlive, SILENT_AUDIO_DATA_URI, type KeepAlive } from "../ui/keepAlive";
 import { buildControlsHtml } from "../ui/controlsHtml";
+import { capQualityCard } from "../ui/qualityCap";
 import { installAutoHide, type ControlsStore } from "../ui/autoHide";
 import { attachPressActivation } from "../ui/pressActivate";
 import { stepVolume } from "../ui/volume";
+import {
+    SPRITE_WARM_KEPT,
+    SpriteWarmer,
+    spriteSheetsByDistance,
+    spriteWarmLimit,
+} from "../ui/spriteWarm";
 import { liftCues, liftLine, type LiftableCue } from "../ui/cueLift";
 import { cuesToLyrics, type LyricCue } from "../ui/lyrics";
-import { chapterMask, formatChapterOf } from "../ui/chapterBar";
+import { chapterMask, formatChapterOf, numberedChapter } from "../ui/chapterBar";
+import { hasChapterSkip, nextChapterTime, previousChapterTime } from "../ui/chapterSkip";
 import {
     attachControlTooltips,
     clampTooltipLeft,
+    tooltipFits,
     showOnTop,
     type Tooltip,
 } from "../ui/controlTooltip";
@@ -56,14 +65,17 @@ import {
     previewTimes,
     rosterFineStep,
     rosterStep,
+    rosterTileWidth,
     rosterTiles,
 } from "../ui/scrubPreview";
 import { TimelineScrub } from "../ui/timelineScrub";
+import { StripSpin } from "../ui/stripSpin";
 import ScrubThumbnail from "./ScrubThumbnail.vue";
 import ScrubRoster from "./ScrubRoster.vue";
 import ScrubPicture from "./ScrubPicture.vue";
 import NextUpThumb from "./NextUpThumb.vue";
 import AudioFullscreen from "./AudioFullscreen.vue";
+import { languageBadge } from "../ui/audioFullscreen";
 import BrowsePanel from "./BrowsePanel.vue";
 import { imageAttempts, toPlayerImage, type PlayerImageInput } from "../image";
 import { isYouTubeUrl } from "@luminary-media-converter/player-web";
@@ -111,6 +123,13 @@ interface Props {
     appearance?: "light" | "dark";
     /** Audio language to select automatically; a viewer's own choice outranks it. */
     preferredLanguage?: string;
+    /**
+     * The Data Saver level playback follows; given, the quality card ends with a switch for it, and a flip raises
+     * `nowplayingaction` (`dataSaver`, `light` or `off`), as the native now-playing screen's does.
+     */
+    dataSaver?: "off" | "light" | "strict";
+    /** Saves data on scrub sprite sheets: only the playhead's own is fetched ahead, once playback is under way; the rest as the pointer reaches them. */
+    lazyThumbnails?: boolean;
     /** Options handed to the default `PlayerController`. */
     controllerOptions?: Partial<PlayerControllerOptions>;
     /** @internal Test seam — substitutes controller construction. */
@@ -130,6 +149,8 @@ const emit = defineEmits<{
     nextupselect: [id: string];
     /** The viewer closed the card, so nothing follows this video. */
     nextupdismiss: [];
+    /** The quality card's Data Saver switch was flipped: `dataSaver` with `light` or `off`. */
+    nowplayingaction: [action: "dataSaver", value: "light" | "off"];
 }>();
 
 /**
@@ -172,6 +193,8 @@ const controlsHtml = computed(() =>
             captions: msg.value.captionsLabel,
             volumeUp: msg.value.volumeUp,
             volumeDown: msg.value.volumeDown,
+            previousChapter: msg.value.previousChapter,
+            nextChapter: msg.value.nextChapter,
         },
         props.nowPlaying?.title
             ? { title: props.nowPlaying.title, subtitle: props.nowPlaying.subtitle }
@@ -214,6 +237,7 @@ async function loadSource(source: PlayerSource): Promise<void> {
     const media = mediaEl.value;
     if (!media) return;
     const generation = ++loadGeneration;
+    startTrackUnread = true;
     sourceError.value = null;
 
     if (isYouTubeUrl(source.masterUrl)) {
@@ -249,8 +273,25 @@ function applyPreferredLanguage(): void {
     const target = findPreferredTrack(snapshot.audioTracks, preferred);
     if (!target) return;
     autoAppliedTrackId = target;
-    if (target === snapshot.activeAudioTrackId) return;
+    // Nothing to do when the state names it already, unless the engine is known to play another: until somebody
+    // chooses, the state names the first track listed, and the engine plays the stream's default.
+    const playing = engineAudioTrackId();
+    if (target === snapshot.activeAudioTrackId && (playing === undefined || playing === target))
+        return;
     instance.setAudioTrack(target);
+}
+
+/** The controller's id for the track the engine has enabled, joined by position as the menu's relay joins them. */
+function engineAudioTrackId(): string | undefined {
+    const tracks = mediaEl.value?.audioTracks;
+    const known = state.value.audioTracks;
+    if (!tracks || known.length !== tracks.length) return undefined;
+    let i = 0;
+    for (const track of tracks) {
+        if (track.enabled) return known[i]?.id;
+        i++;
+    }
+    return undefined;
 }
 
 watch([() => props.source, () => props.preferredLanguage], () => {
@@ -287,11 +328,27 @@ function onEngineAudioTrackChange(): void {
     const tracks = mediaEl.value?.audioTracks;
     if (isYouTube.value || !instance || !tracks) return;
     const known = state.value.audioTracks;
-    if (known.length !== tracks.length) return;
     let i = 0;
     for (const track of tracks) {
         if (track.enabled) {
-            const id = known[i]?.id;
+            const id = known.length === tracks.length ? known[i]?.id : undefined;
+            // The track the engine started this source on, not a pick: see `audioListSettling`. Only once the list
+            // has been rebuilt for it: until then it is the outgoing source's, and a change there is a pick.
+            if (audioListSettling && audioListRebuilt) {
+                audioListSettling = false;
+                // A load's first list, with no preferred language in it for the host to select: the track the engine
+                // starts on is the one that plays, and the state names the first track listed until it is told. On a
+                // new video the picture started for that track's language, the stream's default, so telling it moves
+                // no picture. Never after a re-attach, where the controller hands the viewer's choice back.
+                const awaited = [
+                    props.preferredLanguage,
+                    ...(props.source.preferredAudioLanguages ?? []),
+                ].some((lang) => !!lang && !!findPreferredTrack(known, lang));
+                if (startTrackUnread && !awaited && id && id !== state.value.activeAudioTrackId)
+                    instance.setAudioTrack(id);
+                startTrackUnread = false;
+                return;
+            }
             if (id && id !== state.value.activeAudioTrackId) instance.setAudioTrack(id);
             return;
         }
@@ -334,8 +391,128 @@ function onEngineTextTrackChange(): void {
 // --- lifecycle ------------------------------------------------------------
 
 const mediaListeners: [string, EventListener][] = [];
+
+/**
+ * Volume and mute carry over to every item and across restarts, where there is a mouse to set them with: a touch
+ * screen's volume is the device's, and a page that remembered mute there could open silent with no way to tell why.
+ */
+const VOLUME_KEY = "playerVolume";
+const remembersVolume = () =>
+    typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches;
+function restoreVolume(media: { volume: number; muted: boolean }): void {
+    if (!remembersVolume()) return;
+    try {
+        const stored = JSON.parse(localStorage.getItem(VOLUME_KEY) ?? "null");
+        if (typeof stored?.volume === "number")
+            media.volume = Math.min(1, Math.max(0, stored.volume));
+        if (typeof stored?.muted === "boolean") media.muted = stored.muted;
+    } catch {
+        // An unreadable value is no setting.
+    }
+}
+function saveVolume(media: { volume: number; muted: boolean }): void {
+    if (!remembersVolume()) return;
+    try {
+        localStorage.setItem(
+            VOLUME_KEY,
+            JSON.stringify({ volume: media.volume, muted: media.muted }),
+        );
+    } catch {
+        // Storage refused: the setting lasts for this session only.
+    }
+}
+
+/** The height of the picture playing now; 0 before one has drawn and with sound alone. */
+const playingHeight = ref(0);
+function readPlayingHeight(): void {
+    const media = mediaEl.value as unknown as { videoHeight?: number } | null;
+    playingHeight.value = media?.videoHeight || innerVideo()?.videoHeight || 0;
+}
+
+/**
+ * The bitrate of the sound playing now, with sound alone (levels without a picture); 0 before it is known and with a
+ * picture, whose quality is its height.
+ */
+const playingBandwidth = ref(0);
+function readPlayingBandwidth(): void {
+    const engine = (
+        mediaEl.value as unknown as {
+            engine?: {
+                levels?: { bitrate?: number; height?: number }[];
+                currentLevel?: number;
+            } | null;
+        } | null
+    )?.engine;
+    const level = engine?.levels?.[engine.currentLevel ?? -1];
+    playingBandwidth.value = level && !level.height ? (level.bitrate ?? 0) : 0;
+}
+
+/**
+ * The subtitles button carries the language on show as a badge. The bar is markup the skin owns, so the badge text
+ * goes on the button as an attribute its CSS draws. Quality and sound language are left to their menus (#2565).
+ */
+const barBadges = computed(() => ({
+    captions: languageBadge(
+        state.value.subtitleTracks.find((track) => track.id === state.value.activeSubtitleTrackId)
+            ?.lang,
+    ),
+}));
+function applyBarBadges(): void {
+    const root = containerEl.value;
+    if (!root) return;
+    for (const [kind, text] of Object.entries(barBadges.value)) {
+        const button = root.querySelector<HTMLElement>(`.lmpl-opt-${kind}`);
+        if (!button) continue;
+        if (text) button.dataset.badge = text;
+        else delete button.dataset.badge;
+    }
+}
+watch(barBadges, applyBarBadges, { flush: "post" });
+onMounted(applyBarBadges);
+
+/** The heights the player offers (fewer under a Data Saver cap); the bar's quality card shows only these. */
+const offeredHeights = computed(
+    () =>
+        new Set(
+            state.value.qualities
+                .map((quality) => quality.height ?? 0)
+                .filter((height) => height > 0),
+        ),
+);
+function applyQualityCap(): void {
+    const root = containerEl.value;
+    if (root) capQualityCard(root, offeredHeights.value);
+}
+watch(offeredHeights, applyQualityCap, { flush: "post" });
+// The skin rebuilds the card's rows as the engine's levels change, so each rebuild is marked again.
+let qualityCardObserver: MutationObserver | null = null;
+onMounted(() => {
+    const root = containerEl.value;
+    if (!root || typeof MutationObserver === "undefined") return;
+    qualityCardObserver = new MutationObserver(applyQualityCap);
+    qualityCardObserver.observe(root, { childList: true, subtree: true });
+    applyQualityCap();
+});
+onBeforeUnmount(() => qualityCardObserver?.disconnect());
 let audioTrackList: EventTarget | undefined;
 let textTrackList: EventTarget | undefined;
+/**
+ * The audio list was bound for a new source and has not yet shown the track it starts on. Every attach (an angle
+ * switch, the audio toggle, a recovery) rebuilds the list with the stream's default enabled, and that `change`
+ * arrives before the controller hands the viewer's choice back. Relayed, the default would overwrite the choice,
+ * and move the picture to the default's language. From nothing to something after a load is not a pick, as on native.
+ * Raised on `loadstart`, lowered by the first `change` on the rebuilt list or, at the latest, on `loadeddata`.
+ */
+let audioListSettling = false;
+/**
+ * A track has been added to the audio list since `loadstart`. Until one is, the list still holds the outgoing
+ * source's tracks, and a pick made on it in those few milliseconds would otherwise lower `audioListSettling`: the
+ * rebuilt list's default would then be relayed as a pick.
+ */
+let audioListRebuilt = false;
+const onAudioTrackAdded = (): void => void (audioListRebuilt = true);
+/** A new `source` has not yet shown the track its engine starts on. A re-attach does not raise it again. */
+let startTrackUnread = false;
 
 /**
  * Listens to the element's audio and text track lists, for a choice made in the player's own menus.
@@ -344,6 +521,7 @@ let textTrackList: EventTarget | undefined;
  * controller, and the player's state would go on saying English.
  */
 function bindTrackLists(): void {
+    audioTrackList?.removeEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.removeEventListener("change", onEngineAudioTrackChange);
     textTrackList?.removeEventListener("change", onEngineTextTrackChange);
     textTrackList?.removeEventListener("change", placeCues);
@@ -351,6 +529,10 @@ function bindTrackLists(): void {
     const media = mediaEl.value;
     audioTrackList = media?.audioTracks as unknown as EventTarget | undefined;
     textTrackList = media?.textTracks as unknown as EventTarget | undefined;
+    // On `loadstart`, which comes before the engine rebuilds the list for the source.
+    audioListSettling = true;
+    audioListRebuilt = false;
+    audioTrackList?.addEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.addEventListener("change", onEngineAudioTrackChange);
     textTrackList?.addEventListener("change", onEngineTextTrackChange);
     textTrackList?.addEventListener("change", placeCues);
@@ -374,7 +556,12 @@ watch(
         showOnTop(el);
         const frame = container.getBoundingClientRect();
         el.style.left = `${frame.left + clampTooltipLeft(tip.centre, el.offsetWidth, container.clientWidth)}px`;
-        el.style.bottom = `${document.documentElement.clientHeight - frame.bottom + tip.bottom}px`;
+        const below = tooltipFits(tip, el.offsetHeight, container.clientHeight) === "below";
+        el.classList.toggle("lmpl-tooltip-below", below);
+        el.style.top = below ? `${frame.top + tip.top}px` : "auto";
+        el.style.bottom = below
+            ? "auto"
+            : `${document.documentElement.clientHeight - frame.bottom + tip.bottom}px`;
     },
     { flush: "post" },
 );
@@ -395,12 +582,15 @@ onMounted(() => {
         media.addEventListener(type, handler);
         mediaListeners.push([type, handler]);
     };
+    restoreVolume(media);
+    on("volumechange", () => saveVolume(media));
     on("play", () => {
         keepAlive?.sync(true);
         // Played some other way (a key, the lock screen): the scrub has nothing left to hold still.
-        if (timelineScrub.isOpen) timelineScrub.reset();
+        if (timelineScrub.isOpen && !scrubResuming) timelineScrub.reset();
     });
     on("playing", () => {
+        scrubResuming = false;
         keepAlive?.sync(true);
         mediaWaiting.value = false;
     });
@@ -413,21 +603,36 @@ onMounted(() => {
         if (props.nextUp?.length && isFullscreen.value && !nextUpClosed.value) selectNextUp();
         emit("ended");
     });
-    on("timeupdate", () => emit("timeupdate", media.currentTime || 0, media.duration || 0));
+    on("timeupdate", () => {
+        // hls.js says nothing on the element when it moves between bitrates: read with the time, a few times a second.
+        readPlayingBandwidth();
+        emit("timeupdate", media.currentTime || 0, media.duration || 0);
+    });
     on("loadedmetadata", () => {
         readPictureInPicture();
+        readPlayingHeight();
         emit("loadedmetadata");
+    });
+    // A rendition switch changes the picture's size.
+    on("resize", readPlayingHeight);
+    on("emptied", () => {
+        readPlayingHeight();
+        readPlayingBandwidth();
     });
     on("loadeddata", applyPreferredLanguage);
 
     keepAlive = createKeepAlive(keepAliveEl.value);
 
     on("loadstart", bindTrackLists);
+    // The engine enables the default when it reads the manifest, long before data loads: a flag still up by now
+    // is one no `change` came for, and left up it would swallow the viewer's next pick.
+    on("loadeddata", () => (audioListSettling = false));
     bindTrackLists();
     applyFit();
     on("loadstart", applyFit);
 
-    const frame = playerEl.value;
+    // The container, not the player around it: full screen lifts the container out, and the player keeps its size in the page.
+    const frame = containerEl.value;
     if (frame && typeof ResizeObserver !== "undefined") {
         frameObserver = new ResizeObserver(([entry]) => {
             if (entry) frameWidth.value = entry.contentRect.width;
@@ -481,6 +686,7 @@ onBeforeUnmount(() => {
     removePressActivation = null;
     for (const [type, handler] of mediaListeners) mediaEl.value?.removeEventListener(type, handler);
     mediaListeners.length = 0;
+    audioTrackList?.removeEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.removeEventListener("change", onEngineAudioTrackChange);
     textTrackList?.removeEventListener("change", onEngineTextTrackChange);
     textTrackList?.removeEventListener("change", placeCues);
@@ -610,8 +816,20 @@ function onFullscreenChange(): void {
  * Raising the volume of a muted player unmutes it, which is what pressing plus means.
  */
 function onControlsClick(event: MouseEvent): void {
+    if (event.target instanceof Element && event.target.closest("[data-data-saver]")) {
+        emit("nowplayingaction", "dataSaver", props.dataSaver === "off" ? "light" : "off");
+        return;
+    }
     if (event.target instanceof Element && event.target.closest("[data-browse-toggle]")) {
         toggleBrowse();
+        return;
+    }
+    const chapterStep =
+        event.target instanceof Element
+            ? event.target.closest<HTMLButtonElement>("[data-chapter-step]")
+            : null;
+    if (chapterStep) {
+        if (!chapterStep.disabled) skipChapter(chapterStep.dataset.chapterStep === "1" ? 1 : -1);
         return;
     }
     const target =
@@ -672,10 +890,32 @@ function seek(seconds: number): void {
     mediaEl.value.currentTime = seconds;
 }
 
-/** Starts playback and reports whether the browser allowed it; a refusal is expected, not an error. */
+/** Undoes the wait {@link play} arms for a seek still under way; null when none is armed. */
+let cancelPlayOnSeeked: (() => void) | null = null;
+
+function disarmPlayOnSeeked(): void {
+    cancelPlayOnSeeked?.();
+    cancelPlayOnSeeked = null;
+}
+
+/**
+ * Starts playback and reports whether the browser allowed it; a refusal is expected, not an error.
+ * Asked for mid-seek (a scrub letting go), it is asked for again once the seek lands: a seek into media
+ * not yet buffered can leave the element paused, and a scrub must hand back the state it found.
+ */
 async function play(): Promise<boolean> {
+    const media = mediaEl.value;
+    disarmPlayOnSeeked();
+    if (media?.seeking) {
+        const onSeeked = (): void => {
+            cancelPlayOnSeeked = null;
+            if (media.paused) void media.play()?.catch(() => undefined);
+        };
+        media.addEventListener("seeked", onSeeked, { once: true });
+        cancelPlayOnSeeked = () => media.removeEventListener("seeked", onSeeked);
+    }
     try {
-        await mediaEl.value?.play();
+        await media?.play();
         return true;
     } catch {
         return false;
@@ -683,6 +923,7 @@ async function play(): Promise<boolean> {
 }
 
 function pause(): void {
+    disarmPlayOnSeeked();
     mediaEl.value?.pause();
 }
 
@@ -717,7 +958,7 @@ interface ScrubState {
     chapter: string;
     /** While the press is held, the strip of frames around the playhead that replaces the single frame. */
     roster: {
-        tiles: { key: string; left: number; cue: ThumbnailSpriteCue | null }[];
+        tiles: { key: string; left: number; width: number; cue: ThumbnailSpriteCue | null }[];
         /** Where the marker sits, in px from the roster's left. */
         markerX: number;
         tileWidth: number;
@@ -734,11 +975,11 @@ interface ScrubState {
 
 const scrub = shallowRef<ScrubState | null>(null);
 
-/** The title of the chapter a moment is in, or nothing when the video has no chapters or the moment is before the first. */
+/** The numbered chapter a moment is in, or nothing when the video has no chapters or the moment is before the first. */
 function chapterTitleAt(time: number): string {
     const chapters = state.value.chapters;
     const index = chapterIndexAt(chapters, time);
-    return index < 0 ? "" : (chapters[index]?.title ?? "");
+    return index < 0 ? "" : numberedChapter(index, chapters[index]?.title ?? "");
 }
 
 /** The timeline cut at the chapter starts; one plain bar when there are fewer than two chapters. */
@@ -816,13 +1057,13 @@ function pauseForScrub(): void {
     const media = mediaEl.value;
     if (!media || media.paused || resumeAfterScrub) return;
     resumeAfterScrub = true;
-    media.pause();
+    pause();
 }
 
 function resumeFromScrub(): void {
     if (!resumeAfterScrub) return;
     resumeAfterScrub = false;
-    void mediaEl.value?.play();
+    void play();
 }
 
 /** The press ended, or was taken from us: nothing is being scrubbed any more. */
@@ -854,22 +1095,24 @@ function endScrub(event?: PointerEvent): void {
  * would seek on release, and decided here. A mouse keeps the slider's click-to-seek.
  */
 const timelineScrub = new TimelineScrub((effect) => {
-    const media = mediaEl.value;
     switch (effect.kind) {
         case "open":
             if (effect.mode === "strip") openPinAtPlayhead();
             else barScrub.value = true;
             break;
         case "close":
+            scrubResuming = false;
             putAwayPin();
             barScrub.value = false;
             barDragAt.value = null;
             break;
         case "pause":
-            media?.pause();
+            scrubResuming = false;
+            pause();
             break;
         case "play":
-            void media?.play();
+            scrubResuming = true;
+            void play();
             break;
         case "seek":
             pinAnchor.value = effect.time;
@@ -878,7 +1121,12 @@ const timelineScrub = new TimelineScrub((effect) => {
             break;
     }
 });
-onBeforeUnmount(() => timelineScrub.reset());
+onBeforeUnmount(() => {
+    timelineScrub.reset();
+    disarmPlayOnSeeked();
+});
+/** The scrub asked for play itself, after a drag: the strip stays up for its idle time, not put away as by a key. */
+let scrubResuming = false;
 
 /** Opened without frames: the bar thickens and carries a handle. */
 const barScrub = ref(false);
@@ -930,6 +1178,7 @@ function followTouch(event: PointerEvent): boolean {
         if (isTouch(event) && onBar) {
             const duration = mediaEl.value?.duration ?? NaN;
             if (!Number.isFinite(duration) || duration <= 0) return true;
+            dropPinSpin();
             // The slider never sees it, so it cannot seek on release.
             event.stopPropagation();
             event.preventDefault();
@@ -961,15 +1210,15 @@ function followTouch(event: PointerEvent): boolean {
         Math.hypot(event.clientX - touchPress.x, event.clientY - touchPress.y) > TOUCH_DRAG_SLOP_PX
     ) {
         touchPress.dragging = true;
-        timelineScrub.dragBegan(framesReady(), isPlaying());
+        // A drag is the thick bar with the dragged frame over the picture, never the strip: an open strip goes.
+        if (timelineScrub.mode === "strip") timelineScrub.reset();
+        timelineScrub.dragBegan(false, isPlaying());
         scrubbing = true;
     }
     if (!touchPress.dragging) return true;
-    if (timelineScrub.mode === "bar") {
-        barDragAt.value = pointerRatio(event.clientX, slider.getBoundingClientRect());
-        return true;
-    }
-    return false;
+    barDragAt.value = pointerRatio(event.clientX, slider.getBoundingClientRect());
+    // With frames, the scrub preview runs on to show the one under the finger.
+    return !state.value.thumbnailsReady;
 }
 
 /** The finger lifted, or was taken away: a drag lands, a tap only opens. True when it was a finger on the timeline. */
@@ -986,9 +1235,6 @@ function endTouch(event: PointerEvent): boolean {
     scrubbing = false;
     heldGap = null;
     const ratio = slider ? pointerRatio(event.clientX, slider.getBoundingClientRect()) : null;
-    // The strip stays where the finger lifted, centred on where the video is going.
-    const roster = scrub.value?.roster;
-    if (roster && pin.value) pin.value = { ...pin.value, markerX: roster.markerX };
     hideScrub();
     barDragAt.value = null;
     if (event.type === "pointerup" && ratio !== null && Number.isFinite(duration) && duration > 0) {
@@ -996,6 +1242,7 @@ function endTouch(event: PointerEvent): boolean {
     } else {
         timelineScrub.dragCancelled();
     }
+    timelineScrub.reset();
     return true;
 }
 
@@ -1049,6 +1296,7 @@ function updateScrub(event: PointerEvent): void {
     const onBar = isOnBar(event.clientX, event.clientY, bar);
     // A press anywhere but the roster and the timeline (the fast way, which the roster is there to refine) closes a pinned roster.
     if (event.type === "pointerdown" && pin.value && !onBar) closePin();
+    if (event.type === "pointerdown" && onBar) dropPinSpin();
     if (event.type === "pointerdown" && onBar) {
         scrubbing = true;
         pauseForScrub();
@@ -1072,7 +1320,8 @@ function updateScrub(event: PointerEvent): void {
     if (!held) heldGap = null;
     else heldGap ??= frame.bottom - restBarBottom;
     const roster =
-        held && mergedControls.value.scrubRoster
+        // A finger's drag (the thick bar) shows its one frame over the picture, not the strip.
+        held && mergedControls.value.scrubRoster && !barScrub.value
             ? buildRoster(
                   instance,
                   time,
@@ -1144,7 +1393,7 @@ function buildRoster(
     step: number,
     gap: number,
 ): {
-    tiles: { key: string; left: number; cue: ThumbnailSpriteCue | null }[];
+    tiles: { key: string; left: number; width: number; cue: ThumbnailSpriteCue | null }[];
     markerX: number;
     tileWidth: number;
     height: number;
@@ -1154,12 +1403,13 @@ function buildRoster(
     if (!sample || !sample.w || !sample.h) return null;
     // The roster rises from the bottom edge over the controls, and its frames fill all of that.
     const height = rosterHeight.value + gap;
-    const tileWidth = Math.max(24, Math.round((height * sample.w) / sample.h));
+    const tileWidth = rosterTileWidth(height, sample.w, sample.h, window.devicePixelRatio);
     const markerX = Math.min(width, Math.max(0, pointerX));
     const tiles = rosterTiles(time, markerX, width, tileWidth, step, duration).map((tile) => ({
         // A different step makes the same index a different slot, so the step is part of the identity.
         key: `${step}:${tile.index}`,
         left: tile.left,
+        width: tile.width,
         cue: instance.thumbnailAt(tile.time),
     }));
     return { tiles, markerX, tileWidth, height, step };
@@ -1190,6 +1440,9 @@ interface PinDrag {
     moved: boolean;
 }
 const pinDrag = shallowRef<PinDrag | null>(null);
+/** A flick carries the strip on after the finger lifts; the video goes where it stops. */
+const pinSpin = new StripSpin();
+onBeforeUnmount(() => pinSpin.stop());
 
 /** The playhead, read every frame while a roster is pinned: `timeupdate` is a few times a second, which steps the strip. */
 const pinNow = ref(0);
@@ -1228,8 +1481,14 @@ function closePin(): void {
     putAwayPin();
 }
 
+/** A press on the timeline takes the video over: a spin left running would seek after it. */
+function dropPinSpin(): void {
+    if (pinSpin.stop()) pinDrag.value = null;
+}
+
 /** The strip goes, and playback is left as it is. */
 function putAwayPin(): void {
+    pinSpin.stop();
     pin.value = null;
     pinDrag.value = null;
     pinAnchor.value = null;
@@ -1267,13 +1526,17 @@ function onPinDown(event: PointerEvent): void {
     const view = pinnedView.value;
     if (!view) return;
     (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
-    if (isTouch(event)) timelineScrub.dragBegan(true, isPlaying());
-    else pauseForScrub();
+    // A press that catches a spin carries on its drag: the video is already held, and it is not a tap.
+    const caught = pinSpin.press(event.clientX);
+    if (!caught) {
+        if (isTouch(event)) timelineScrub.dragBegan(true, isPlaying());
+        else pauseForScrub();
+    }
     pinDrag.value = {
         startX: event.clientX,
         lastX: event.clientX,
         time: view.time,
-        moved: false,
+        moved: caught,
     };
 }
 
@@ -1283,6 +1546,7 @@ function onPinMove(event: PointerEvent): void {
     if (!drag || !(duration > 0)) return;
     const view = pinnedView.value;
     if (!view) return;
+    pinSpin.move(event.clientX);
     // The strip follows the finger one-to-one, at a scale that never changes during the drag.
     const time = drag.time - (event.clientX - drag.lastX) / (view.tileWidth / view.step);
     pinDrag.value = {
@@ -1296,10 +1560,15 @@ function onPinMove(event: PointerEvent): void {
 function onPinUp(event: PointerEvent): void {
     const drag = pinDrag.value;
     const view = pinnedView.value;
-    pinDrag.value = null;
     const touch = isTouch(event);
-    if (!drag || !view || event.type !== "pointerup")
+    // A phone's browser may cancel a drag it takes over: where the strip had got to is still where the viewer went.
+    const lifted = event.type === "pointerup" || (event.type === "pointercancel" && !!drag?.moved);
+    if (!drag || !view || !lifted) {
+        pinDrag.value = null;
         return touch ? timelineScrub.dragCancelled() : resumeFromScrub();
+    }
+    if (drag.moved && spinPin(drag.time, view.tileWidth / view.step, touch)) return;
+    pinDrag.value = null;
     let target = drag.time;
     if (!drag.moved) {
         // A tap: the frame under the finger, read off the strip's own scale.
@@ -1310,6 +1579,29 @@ function onPinUp(event: PointerEvent): void {
             (event.clientX - (frame?.left ?? 0) - view.markerX) / (view.tileWidth / view.step);
         target = Math.min(Math.max(0, target), Math.max(0, duration - 0.001));
     }
+    commitPin(target, touch);
+}
+
+/** A flicked strip runs on from `from` and the video goes where it stops; false when it was not flicked. */
+function spinPin(from: number, pxPerSecond: number, touch: boolean): boolean {
+    const last = Math.max(0, state.value.duration - 0.001);
+    return pinSpin.release(
+        (offset) => {
+            const drag = pinDrag.value;
+            if (!drag) return false;
+            const time = Math.min(Math.max(0, from - offset / pxPerSecond), last);
+            pinDrag.value = { ...drag, time };
+            return time > 0 && time < last;
+        },
+        () => {
+            const drag = pinDrag.value;
+            pinDrag.value = null;
+            if (drag) commitPin(drag.time, touch);
+        },
+    );
+}
+
+function commitPin(target: number, touch: boolean): void {
     if (touch) return timelineScrub.dragEnded(target);
     pinAnchor.value = target;
     armAnchorTimeout();
@@ -1318,17 +1610,66 @@ function onPinUp(event: PointerEvent): void {
 }
 
 /**
- * Fetches the first sprite sheet the moment there is one, so the first hover is not a blank frame
- * waiting on an image. Later sheets load as the pointer reaches them.
+ * Fetches the sprite sheets ahead of a scrub, nearest the playhead first, once playback is under way
+ * (`spriteWarmLimit`). A sheet fetched only when the pointer reaches it queues behind the segment downloads,
+ * and the scrub shows blank frames. Saving data, or with only sound playing, only the playhead's sheet is.
  */
+const spriteWarm = shallowRef<SpriteWarmer>();
+const warmStarted = ref(false);
 watch(
-    () => state.value.thumbnailsReady,
-    (ready) => {
-        if (!ready) return;
-        const first = controller.value?.thumbnailAt(0);
-        if (first) new Image().src = first.spriteUrl;
+    () => props.source.masterUrl,
+    () => (warmStarted.value = false),
+);
+watch(
+    () => state.value.playing,
+    (playing) => {
+        if (playing) warmStarted.value = true;
     },
 );
+watch(
+    () => (state.value.thumbnailsReady && state.value.duration > 0 ? props.source.masterUrl : null),
+    (ready) => {
+        spriteWarm.value?.stop();
+        spriteWarm.value = ready ? new SpriteWarmer() : undefined;
+    },
+);
+/** A moment a host's own strip or preview shows, set through `focusThumbnails`. */
+const hostFocus = ref<number | null>(null);
+/**
+ * The moment frames are on screen for, away from the playhead: a strip or a scrub preview. Its sheets are wanted
+ * now, so the warm turns to them and fetches them whatever playback is doing.
+ */
+const thumbnailFocus = computed(
+    () => hostFocus.value ?? scrub.value?.time ?? pinnedView.value?.time ?? null,
+);
+const warmCentre = computed(() => thumbnailFocus.value ?? state.value.currentTime);
+const centreSheet = computed(() =>
+    state.value.thumbnailsReady
+        ? controller.value?.thumbnailAt(warmCentre.value)?.spriteUrl
+        : undefined,
+);
+watch([spriteWarm, centreSheet], ([warm]) => {
+    const instance = controller.value;
+    if (!warm || !instance) return;
+    warm.setSheets(
+        spriteSheetsByDistance(
+            (t) => instance.thumbnailAt(t),
+            state.value.duration,
+            warmCentre.value,
+        ),
+    );
+});
+const spriteLimit = computed(() => {
+    const limit = spriteWarmLimit({ ...state.value, started: warmStarted.value });
+    const capped = props.lazyThumbnails || isAudioOnly.value ? Math.min(limit, 1) : limit;
+    return thumbnailFocus.value === null ? capped : Math.max(capped, SPRITE_WARM_KEPT);
+});
+/** A host showing frames of its own (its strip) names the moment, so their sheets come first; null when it is gone. */
+function focusThumbnails(time: number | null): void {
+    hostFocus.value = time;
+}
+watch([spriteWarm, spriteLimit], ([warm, limit]) => warm?.setLimit(limit));
+onBeforeUnmount(() => spriteWarm.value?.stop());
 
 watch(
     () => props.source,
@@ -1371,6 +1712,53 @@ function toggleBrowse(): void {
     if (browseOpen.value) closeBrowse();
     else void openBrowse();
 }
+
+/**
+ * Shown with a chapter boundary to skip to, as the 10 s skips: not on live, and not until the length is known.
+ */
+const chapterSkipShown = computed(
+    () => hasChapterSkip(chapters.value) && !state.value.live && state.value.duration > 0,
+);
+/** In the last chapter "next" has nowhere to go. */
+const nextChapterDisabled = computed(
+    () => nextChapterTime(chapters.value, state.value.currentTime) === null,
+);
+
+/** Read from the element, which has the seek at once: presses in a row step chapter by chapter. */
+function skipChapter(step: -1 | 1): void {
+    const now = mediaEl.value?.currentTime ?? state.value.currentTime;
+    const target =
+        step === 1
+            ? nextChapterTime(chapters.value, now)
+            : previousChapterTime(chapters.value, now);
+    if (target !== null) seek(target);
+}
+
+/** The controls are markup the component does not render, so "next" is disabled by hand. */
+watch(
+    [nextChapterDisabled, controlsHtml, chapterSkipShown, containerEl],
+    ([disabled]) => {
+        const next = containerEl.value?.querySelector<HTMLButtonElement>('[data-chapter-step="1"]');
+        if (next) next.disabled = disabled;
+    },
+    { flush: "post", immediate: true },
+);
+
+/** The quality card's Data Saver switch is markup too: its state and words are written by hand. */
+watch(
+    [() => props.dataSaver, msg, controlsHtml, containerEl],
+    () => {
+        const toggle = containerEl.value?.querySelector<HTMLElement>("[data-data-saver]");
+        if (!toggle) return;
+        toggle.hidden = props.dataSaver === undefined;
+        toggle.setAttribute("aria-checked", String(!!props.dataSaver && props.dataSaver !== "off"));
+        const label = toggle.querySelector('[data-part="label"]');
+        if (label) label.textContent = msg.value.dataSaver;
+        const sub = toggle.querySelector('[data-part="default"]');
+        if (sub) sub.textContent = msg.value.dataSaverDefault;
+    },
+    { flush: "post", immediate: true },
+);
 
 function pickChapter(chapter: Chapter): void {
     seek(chapter.startTime);
@@ -1503,6 +1891,11 @@ function startPictureInPicture(): void {
 function readControlsShown(): void {
     controlsShown.value = containerEl.value?.hasAttribute(CONTROLS_VISIBLE_ATTR) ?? false;
 }
+
+// A cursor resting on the timeline sends no more pointer events, so the hover preview would outlive the controls it belongs to.
+watch(controlsShown, (shown) => {
+    if (!shown && !scrub.value?.held) hideScrub();
+});
 
 /** Dismissed or already chosen: either way the card has done its job for this video. */
 const nextUpClosed = ref(false);
@@ -1799,11 +2192,18 @@ defineExpose({
     showCastPicker,
     canPictureInPicture,
     startPictureInPicture,
+    focusThumbnails,
     get muted() {
         return mediaEl.value?.muted ?? false;
     },
     get volume() {
         return mediaEl.value?.volume ?? 1;
+    },
+    get playingHeight() {
+        return playingHeight.value || undefined;
+    },
+    get playingBandwidth() {
+        return playingBandwidth.value || undefined;
     },
     setMuted,
     setVolume,
@@ -1821,11 +2221,13 @@ defineExpose({
             'lmpl-windowed-bare': !mergedControls.windowedControls,
             'lmpl-is-fullscreen': isFullscreen,
             'lmpl-has-quality-choice': state.qualities.length > 1,
+            'lmpl-has-data-saver': dataSaver !== undefined,
             'lmpl-has-audio-choice': state.audioTracks.length > 1,
             'lmpl-has-subtitles': state.subtitleTracks.length > 0,
             'lmpl-captions-on': !!state.activeSubtitleTrackId,
             'lmpl-has-thumbs': state.thumbnailsReady,
             'lmpl-has-browse': hasBrowse,
+            'lmpl-has-chapter-skip': chapterSkipShown,
             'lmpl-has-heading': !!nowPlaying?.title,
             'lmpl-audio-fs': audioFullscreen,
             'lmpl-scrubbing': rosterShown,
@@ -1841,11 +2243,7 @@ defineExpose({
             '--lmpl-scrub-at': barScrub ? String(scrubAt) : undefined,
         }"
     >
-        <video-player
-            ref="playerEl"
-            class="lmpl-video-player"
-            :lang="lang"
-        >
+        <video-player ref="playerEl" class="lmpl-video-player" :lang="lang">
             <media-container
                 ref="containerEl"
                 class="media-skin media-container lmpl-container"
@@ -1914,10 +2312,7 @@ defineExpose({
                     pointer="touch"
                 ></media-gesture>
 
-                <media-controls
-                    class="lmpl-controls"
-                    v-html="controlsHtml"
-                ></media-controls>
+                <media-controls class="lmpl-controls" v-html="controlsHtml"></media-controls>
 
                 <!-- Inside the container, so it goes fullscreen with the picture, in the play button's place. -->
                 <div
@@ -1965,12 +2360,19 @@ defineExpose({
                     :messages="msg"
                     @exit="exitFullscreen"
                     @toggle-play="state.playing ? pause() : play()"
+                    @play="play()"
+                    @pause="pause()"
                     @seek="seek"
                     @open-browse="openBrowse"
                     @seek-chapter="(chapter: Chapter) => seek(chapter.startTime)"
                     @rate="setRate"
                     @audio-track="setAudioTrack"
                     @sleep="setSleep"
+                    :data-saver="dataSaver"
+                    @data-saver="
+                        (level: string) =>
+                            emit('nowplayingaction', 'dataSaver', level === 'off' ? 'off' : 'light')
+                    "
                 >
                     <template #cast>
                         <media-cast-button
@@ -2001,14 +2403,10 @@ defineExpose({
                 </AudioFullscreen>
 
                 <!-- While held, the frame being scrubbed over the picture: a fast-forward, VHS style. -->
-                <ScrubPicture
-                    v-if="pictureCue"
-                    :cue="pictureCue"
-                    aria-hidden="true"
-                />
+                <ScrubPicture v-if="pictureCue" :cue="pictureCue" aria-hidden="true" />
 
                 <div
-                    v-if="scrub && !scrub.roster"
+                    v-if="scrub && !scrub.roster && !barScrub"
                     class="lmpl-scrub-preview"
                     :style="{ left: `${scrub.left}px`, bottom: `${scrub.bottom}px` }"
                 >
@@ -2042,11 +2440,9 @@ defineExpose({
                     >
                         <span class="lmpl-thumb-time"
                             >{{ pinnedView.label
-                            }}<span
-                                v-if="pinnedView.chapter"
-                                class="lmpl-thumb-chapter"
-                                >{{ pinnedView.chapter }}</span
-                            ></span
+                            }}<span v-if="pinnedView.chapter" class="lmpl-thumb-chapter">{{
+                                pinnedView.chapter
+                            }}</span></span
                         >
                     </div>
                 </template>
@@ -2067,11 +2463,9 @@ defineExpose({
                     >
                         <span class="lmpl-thumb-time"
                             >{{ scrub.label
-                            }}<span
-                                v-if="scrub.chapter"
-                                class="lmpl-thumb-chapter"
-                                >{{ scrub.chapter }}</span
-                            ></span
+                            }}<span v-if="scrub.chapter" class="lmpl-thumb-chapter">{{
+                                scrub.chapter
+                            }}</span></span
                         >
                     </div>
                 </template>
@@ -2096,6 +2490,7 @@ defineExpose({
                     :messages="msg"
                     :id-prefix="instanceId"
                     :thumbnail-at="state.thumbnailsReady ? chapterThumbnailAt : undefined"
+                    :duration="state.duration"
                     @close="closeBrowse"
                     @pick-chapter="pickChapter"
                     @pick-upnext="pickUpNext"
@@ -2144,15 +2539,8 @@ defineExpose({
                             </svg>
                         </button>
                     </div>
-                    <ul
-                        class="lmpl-nextup-strip"
-                        @wheel="onNextUpWheel"
-                    >
-                        <li
-                            v-for="item in nextUpItems"
-                            :key="item.id"
-                            class="lmpl-nextup-item"
-                        >
+                    <ul class="lmpl-nextup-strip" @wheel="onNextUpWheel">
+                        <li v-for="item in nextUpItems" :key="item.id" class="lmpl-nextup-item">
                             <button
                                 type="button"
                                 class="lmpl-nextup-card"
@@ -2161,11 +2549,9 @@ defineExpose({
                                 <span class="lmpl-nextup-thumb">
                                     <NextUpThumb :item="item" />
                                 </span>
-                                <span
-                                    v-if="item.section"
-                                    class="lmpl-nextup-section"
-                                    >{{ item.section }}</span
-                                >
+                                <span v-if="item.section" class="lmpl-nextup-section">{{
+                                    item.section
+                                }}</span>
                                 <span class="lmpl-nextup-title">{{ item.title }}</span>
                             </button>
                         </li>
@@ -2185,17 +2571,11 @@ defineExpose({
         ></audio>
 
         <div class="lmpl-slot">
-            <slot
-                :state="state"
-                :controller="controller"
-            ></slot>
+            <slot :state="state" :controller="controller"></slot>
         </div>
 
         <template v-if="state.lifecycle === 'waiting-for-master'">
-            <slot
-                name="coming-soon"
-                :state="state"
-            >
+            <slot name="coming-soon" :state="state">
                 <div class="lmpl-panel lmpl-coming-soon">
                     <p class="lmpl-panel-text">{{ msg.comingSoon }}</p>
                 </div>
@@ -2203,19 +2583,10 @@ defineExpose({
         </template>
 
         <template v-else-if="state.lifecycle === 'error' || sourceError">
-            <slot
-                name="error"
-                :state="state"
-                :error="displayedError"
-                :retry="retry"
-            >
+            <slot name="error" :state="state" :error="displayedError" :retry="retry">
                 <div class="lmpl-panel lmpl-error">
                     <p class="lmpl-panel-text">{{ errorText }}</p>
-                    <button
-                        type="button"
-                        class="lmpl-btn lmpl-retry"
-                        @click="retry"
-                    >
+                    <button type="button" class="lmpl-btn lmpl-retry" @click="retry">
                         {{ msg.retry }}
                     </button>
                 </div>

@@ -20,6 +20,7 @@ import {
 } from "vue";
 import {
     AUDIO_ONLY_ANGLE_ID,
+    findPreferredTrack,
     isYouTubeUrl,
     type PlayerSource,
 } from "@luminary-media-converter/player-web";
@@ -28,23 +29,26 @@ import { type ContentDto, fetchHlsKey, reportError } from "luminary-shared";
 import LImage from "@/components/images/LImage.vue";
 import { usePlayerMessages } from "@/media-player/usePlayerMessages";
 import YouTubeWrapper from "./YouTubeWrapper.vue";
+import { warmFetch, warmPlaylists } from "./playlistWarm";
 import { isYouTubeLink } from "@/util/youtube";
-import {
-    appLanguagesPreferredAsRef,
-    isDarkTheme,
-    isDataSaverEnabled,
-    queryParams,
-    userDataSaverEnabled,
-} from "@/globalConfig";
+import { appLanguagesPreferredAsRef, isDarkTheme, queryParams } from "@/globalConfig";
+import { playbackDataSaverLevel, playbackDataSaverOn } from "./mediaPlayer";
 import {
     connectionSpeed,
     hasMeasuredConnectionSpeed,
 } from "@/composables/useNetworkSpeedEstimator";
-import { getMediaProgress, removeMediaProgress, setMediaProgress } from "@/contentProgress";
-import { recordAffinity } from "@/recommendation/affinityStore";
+import {
+    getMediaProgress,
+    isMediaFinished,
+    MIN_MEDIA_PROGRESS_SECONDS,
+    mediaProgressKey,
+    setMediaProgress,
+} from "@/contentProgress";
 import { affinityConfig } from "@/recommendation/defaultAffinityStore";
-import { markSeen } from "@/recommendation/seenStore";
+import { recordMediaCompletion } from "./mediaCompletion";
 import { fallbackArtworkDataUrl } from "@/util/fallbackArtwork";
+import { deviceOnline, offlineArtworkDataUrl } from "./cachedArtwork";
+import { audioLanguageFor, audioLanguagePreference } from "./audioLanguage";
 import { resolveMediaSource, mediaSourceFor } from "@/util/mediaSource";
 import { useBucketInfo } from "@/composables/useBucketInfo";
 import { createMediaWatchTracker } from "@/recommendation/mediaWatchTracker";
@@ -52,6 +56,8 @@ import { shareImageUrl } from "@/composables/useSocialShare";
 import { VideoPlayerKey } from "@/build-time/contracts/video-player/token";
 import type {
     VideoNowPlaying,
+    VideoNowPlayingAction,
+    VideoMiniPlayerAction,
     VideoPlayerHandle,
 } from "@/build-time/contracts/video-player/contract";
 
@@ -82,7 +88,14 @@ type Props = {
 };
 
 const props = defineProps<Props>();
-const emit = defineEmits<{ upnextselect: [id: string]; nextupselect: [id: string] }>();
+const emit = defineEmits<{
+    upnextselect: [id: string];
+    nextupselect: [id: string];
+    /** What the platform's own now-playing screen asks of the page. */
+    nowplayingaction: [action: VideoNowPlayingAction, value?: string];
+    /** What the viewer did on the platform's own minimised player. */
+    miniplayeraction: [action: VideoMiniPlayerAction];
+}>();
 
 /**
  * The player's own strings, in the language of the app: the web and the native player take the
@@ -90,6 +103,11 @@ const emit = defineEmits<{ upnextselect: [id: string]; nextupselect: [id: string
  * to fill in with its own interval.
  */
 const playerMessages = usePlayerMessages();
+
+function passNowPlayingAction(action: VideoNowPlayingAction, value?: string) {
+    if (value === undefined) emit("nowplayingaction", action);
+    else emit("nowplayingaction", action, value);
+}
 
 // The browser's player when no service is provided: a component mounted on its own.
 const videoPlayer = inject(VideoPlayerKey, {
@@ -120,12 +138,34 @@ const fallbackArtworkUrl = ref<string | undefined>(undefined);
  * What the lock screen shows, for a player that shows one: the title, and the
  * post's image, the one a share of it would carry.
  */
-const nowPlaying = computed<VideoNowPlaying>(() => ({
-    title: props.content.title,
-    ...(props.content.author ? { subtitle: props.content.author } : {}),
-    artworkUrl: shareImageUrl(props.content, imageBucketBaseUrl.value),
-    ...(fallbackArtworkUrl.value ? { fallbackArtworkUrl: fallbackArtworkUrl.value } : {}),
-}));
+const nowPlaying = computed<VideoNowPlaying>(() => {
+    // Offline, native cannot fetch from the bucket: the picture goes as data, from what the browser holds.
+    const artworkUrl = deviceOnline.value
+        ? shareImageUrl(props.content, imageBucketBaseUrl.value)
+        : offlineArtwork.value;
+    return {
+        title: props.content.title,
+        ...(props.content.author ? { subtitle: props.content.author } : {}),
+        ...(artworkUrl ? { artworkUrl } : {}),
+        ...(fallbackArtworkUrl.value ? { fallbackArtworkUrl: fallbackArtworkUrl.value } : {}),
+        ...(mediaId.value
+            ? { progressKey: mediaProgressKey(mediaId.value, props.content._id) }
+            : {}),
+    };
+});
+/** The post's picture as data while the device is offline; see {@link offlineArtworkDataUrl}. */
+const offlineArtwork = ref<string | undefined>(undefined);
+watch(
+    [deviceOnline, () => props.content?._id, imageBucketBaseUrl],
+    async ([online]) => {
+        offlineArtwork.value = undefined;
+        const content = props.content;
+        if (online || !content) return;
+        const made = await offlineArtworkDataUrl(content, imageBucketBaseUrl.value);
+        if (props.content?._id === content._id && !deviceOnline.value) offlineArtwork.value = made;
+    },
+    { immediate: true },
+);
 /**
  * What the browser player's full-screen audio screen names: the title, who it is by, and the cover.
  * The native player draws its own, from `nowPlaying` above.
@@ -138,18 +178,29 @@ const webNowPlaying = computed(() => ({
         : {}),
 }));
 /**
- * What the player's controller is given, read once when the player is built: Data Saver turns the
- * background warming of the next chunk off, since a warm is an extra request nobody asked for.
- * Taken when this component is created: a player swapped to the next video keeps it.
+ * What the player's controller is given when the player is built: Data Saver turns the background warming of the
+ * next chunk off, since a warm is an extra request nobody asked for. The controller reads `prefetch` on each load,
+ * so a change mid-play takes effect from the next load (the next video, or a reload lifting the cap).
  */
+const prefetch = { enabled: !playbackDataSaverOn.value };
+watch(playbackDataSaverOn, (on) => (prefetch.enabled = !on));
 const controllerOptions = {
-    prefetch: { enabled: !(userDataSaverEnabled.value || isDataSaverEnabled()) },
+    prefetch,
+    // The playlists warmed beside the key (see `warmPlaylists`) are answered from memory.
+    fetchImpl: warmFetch,
 };
 const playerExtras = computed(() => ({
     controllerOptions,
+    // Saving data, the scrub frames are fetched as they are reached rather than ahead; the player itself
+    // holds back while only sound plays.
+    lazyThumbnails: playbackDataSaverOn.value,
     ...(videoPlayer.acceptsNowPlaying
         ? { nowPlaying: nowPlaying.value }
-        : { nowPlaying: webNowPlaying.value, appearance: isDarkTheme.value ? "dark" : "light" }),
+        : {
+              nowPlaying: webNowPlaying.value,
+              appearance: isDarkTheme.value ? "dark" : "light",
+              dataSaver: playbackDataSaverLevel.value,
+          }),
     // Withheld until this content's own video is loaded, or the previous video's last frame shows under it.
     ...(props.inline && videoPlayer.acceptsInline && playingThisContent()
         ? {
@@ -189,13 +240,31 @@ const keyHex = ref<string | undefined>(undefined);
 /**
  * The language to select among the stream's audio tracks.
  *
- * The prop wins when the caller sets one; otherwise the viewer's first preferred
- * app language. The player matches leniently — two- and three-letter codes, both
- * ISO-639-2 sets — because browsers disagree about how they spell a track's
- * language.
+ * The language the viewer last switched the audio to wins where this stream has it; else the prop when the caller
+ * sets one, else the viewer's first preferred app language. The player matches leniently — two- and three-letter
+ * codes, both ISO-639-2 sets — because browsers disagree about how they spell a track's language.
  */
-const preferredLanguage = computed(
-    () => props.language || appLanguagesPreferredAsRef.value[0]?.languageCode || undefined,
+const preferredLanguage = computed(() =>
+    audioLanguageFor(
+        player.value?.state?.audioTracks ?? [],
+        props.language || appLanguagesPreferredAsRef.value[0]?.languageCode || undefined,
+    ),
+);
+/**
+ * A track picked among those on offer that is not the preferred one is the viewer's switch (in the page's menus or
+ * the platform's): its language is remembered for the items after. A new list's active track is the stream's default.
+ */
+watch(
+    [
+        () => player.value?.state?.activeAudioTrackId ?? null,
+        () => player.value?.state?.audioTracks,
+    ] as const,
+    ([id, tracks], [, before]) => {
+        if (!id || !tracks?.length || tracks !== before) return;
+        if (id === findPreferredTrack(tracks, preferredLanguage.value ?? "")) return;
+        const lang = tracks.find((track) => track.id === id)?.lang;
+        if (lang) audioLanguagePreference.value = lang;
+    },
 );
 
 /**
@@ -228,14 +297,50 @@ const youtubeUrl = computed(() =>
 
 /** The angle the load starts on, fixed per content so a later change of mind does not reload. */
 const startAngleId = ref<string | undefined>(undefined);
+/**
+ * The languages `preferredLanguage` will choose the audio by, for the player to start on the picture made for it
+ * (burnt-in titles, lip sync) rather than switch to it once the audio is selected. Whether the stream has the
+ * remembered language is not known before it loads, so both of that rule's candidates go, in its order, and the
+ * player takes the first the stream has; nothing beyond them, or the load could start on a picture whose audio is
+ * never selected. Fixed per content like `startAngleId`: the remembered language moves with every audio pick, and
+ * every new source reloads the stream. The cap's reload in place keeps it, as the player ignores it on a reload of the
+ * same video and goes on following the language it was following, on the angle `startAngleId` names.
+ */
+const preferredAudioLanguages = shallowRef<string[]>([]);
+function audioLanguagesToStartWith(): string[] {
+    const candidates = [
+        audioLanguagePreference.value,
+        props.language || appLanguagesPreferredAsRef.value[0]?.languageCode,
+    ];
+    return [...new Set(candidates.filter((lang): lang is string => !!lang))];
+}
 
 /**
  * What Data Saver allows a picture: nothing above this height is offered to the player, so it can
  * be neither chosen by ABR nor picked by hand. Low enough to be cheap, high enough to be watchable.
  */
 const DATA_SAVER_MAX_HEIGHT = 360;
-/** The cap this content loads with: fixed per content, because a cap only takes effect on a load. */
+const MIN_RESUME_SECONDS = MIN_MEDIA_PROGRESS_SECONDS;
+/** Resuming lands slightly before where the viewer left, to re-establish context. */
+const RESUME_REWIND_SECONDS = 30;
+/** Where a part-watched video picks up, read when it opens; undefined from the start or once finished. */
+function resumePoint(): number | undefined {
+    const id = mediaId.value;
+    if (!id || !props.content) return undefined;
+    const progress = getMediaProgress(id, props.content._id);
+    return progress > MIN_RESUME_SECONDS && !isMediaFinished(id, props.content._id)
+        ? progress - RESUME_REWIND_SECONDS
+        : undefined;
+}
+/**
+ * The saved position the first load starts from. Loaded there, not sought to after the start: a seek during the
+ * start drew the first frame at 0 and could leave the player paused there.
+ */
+const resumeAt = ref<number | undefined>(undefined);
+/** The cap this content loads with: a cap only takes effect on a load, so a change of it reloads the content. */
 const maxHeight = ref<number | undefined>(undefined);
+/** The cap changed mid-play: the reload carries on where it was, playing if it was, on the angle it was on. */
+const preservePosition = ref(false);
 /**
  * The measured connection in bits per second, for the player's ABR to start from; absent until a
  * real reading exists. Fixed per content as well: a probe finishing mid-play must not reload it.
@@ -280,6 +385,69 @@ function thumbnailSidecar(masterUrl: string): { url: string } | undefined {
  * loaded, fails, and is loaded again.
  */
 const keyResolved = ref(false);
+/**
+ * Keys already handed over this session, by media: a video opened again (from More, or back from another) loads
+ * without waiting on the server for a key it already has. Only a key that arrived is kept, so a failure asks again.
+ */
+const keys = new Map<string, string>();
+async function keyFor(parentId: string): Promise<string | undefined> {
+    const known = keys.get(parentId);
+    if (known) return known;
+    const key = await fetchHlsKey(parentId);
+    if (key) keys.set(parentId, key);
+    return key;
+}
+/** What the player's ABR starts from when nothing better is known: one megabit, a phone's slow-but-working start. */
+const FALLBACK_BANDWIDTH_BPS = 1_000_000;
+/**
+ * The connection speed the player starts from, always given: the app's own measure, else the browser's (`downlink`,
+ * in Mbit/s), else {@link FALLBACK_BANDWIDTH_BPS}. A native engine with no hint would use a table of its own, and
+ * where it starts has to match what the page expects it to.
+ */
+function startingBandwidth(): number {
+    if (hasMeasuredConnectionSpeed.value) return Math.round(connectionSpeed.value * 1_000_000);
+    const downlink = (navigator as Navigator & { connection?: { downlink?: number } }).connection
+        ?.downlink;
+    return downlink && downlink > 0 ? Math.round(downlink * 1_000_000) : FALLBACK_BANDWIDTH_BPS;
+}
+/** How long a load waits for the stand-in artwork before going without it. */
+const ARTWORK_WAIT_MS = 150;
+const delay = (ms: number) =>
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms));
+
+/**
+ * Data Saver is a 360p cap. Where the engine holds it in place (hls.js on the web, ExoPlayer), it moves at once with
+ * the setting: on, ABR stays beneath it and the qualities above it leave the list; off, it goes, Auto is set and ABR
+ * climbs. A quality picked by hand stands while it is on.
+ */
+watch(
+    [playbackDataSaverOn, () => player.value?.controller ?? null] as const,
+    ([on, controller]) => {
+        controller?.setMaxHeight?.(on ? DATA_SAVER_MAX_HEIGHT : null);
+    },
+);
+
+/**
+ * Where the engine cannot hold the cap in place (AVPlayer): Data Saver turned on or off mid-play sets or lifts it by
+ * loading the same content again in place, on the angle the player is heading for. That is not always the one playing:
+ * during an automatic switch the playing angle is the one on its way out, while the player already follows the new
+ * audio language, and a reload onto it would keep that audio and lose the switch. Audio only stays Audio only (its
+ * `videoAngleId` is only where "Video" returns to). False when the cap already matches.
+ */
+function syncDataSaverCap(): boolean {
+    if (player.value?.controller?.canCapInPlace || !props.content) return false;
+    const cap = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
+    if (maxHeight.value === cap) return false;
+    const state = player.value?.state;
+    const headingFor =
+        state?.activeAngleId === AUDIO_ONLY_ANGLE_ID
+            ? state.activeAngleId
+            : (state?.videoAngleId ?? state?.activeAngleId);
+    startAngleId.value = headingFor ?? startAngleId.value;
+    preservePosition.value = true;
+    maxHeight.value = cap;
+    return true;
+}
 
 const source = computed<PlayerSource | null>(() => {
     const url = mediaSource.value;
@@ -288,7 +456,14 @@ const source = computed<PlayerSource | null>(() => {
         masterUrl: url,
         keyHex: keyHex.value,
         startAngleId: startAngleId.value,
+        ...(preferredAudioLanguages.value.length
+            ? { preferredAudioLanguages: preferredAudioLanguages.value }
+            : {}),
         maxHeight: maxHeight.value,
+        // Held in place where the engine can, so the setting moves it with no reload.
+        maxHeightInPlace: true,
+        ...(preservePosition.value ? { preservePosition: true } : {}),
+        ...(resumeAt.value !== undefined ? { startPosition: resumeAt.value } : {}),
         bandwidthEstimate: bandwidthEstimate.value,
         sidecars: { chapters: chapterSidecars(url), thumbnails: thumbnailSidecar(url) },
     };
@@ -302,16 +477,19 @@ watch(
         fallbackArtworkUrl.value = undefined;
         const contentId = props.content?._id;
         const artwork = fallbackArtworkDataUrl(props.content?.parentId);
+        // The playlists are fetched while the key is, rather than after it.
+        const masterUrl = mediaSource.value;
+        if (masterUrl && !isYouTubeUrl(masterUrl)) warmPlaylists(masterUrl);
         startAngleId.value = props.startAudio ? AUDIO_ONLY_ANGLE_ID : undefined;
-        maxHeight.value =
-            userDataSaverEnabled.value || isDataSaverEnabled() ? DATA_SAVER_MAX_HEIGHT : undefined;
-        bandwidthEstimate.value = hasMeasuredConnectionSpeed.value
-            ? Math.round(connectionSpeed.value * 1_000_000)
-            : undefined;
+        preferredAudioLanguages.value = audioLanguagesToStartWith();
+        maxHeight.value = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
+        preservePosition.value = false;
+        resumeAt.value = resumePoint();
+        bandwidthEstimate.value = startingBandwidth();
         try {
             const parentId = props.content?.parentId;
             if (parentId && props.content?.parentMedia?.hlsKey_id) {
-                keyHex.value = await fetchHlsKey(parentId);
+                keyHex.value = await keyFor(parentId);
             }
         } catch (error) {
             // A key that cannot be had is the same as no key, as above: the player is
@@ -324,13 +502,56 @@ watch(
         } finally {
             // A question that cannot be answered is still answered: leaving this false
             // holds `source` at null, and the viewer gets a poster and no player at all.
-            const made = await artwork;
+            // The stand-in artwork goes with the load when it is quick; a slow one (up to its own give-up time) must
+            // not hold the video back, so it follows as an update of what plays.
+            const made = await Promise.race([artwork, delay(ARTWORK_WAIT_MS)]);
             // Another post may have taken the player while this one was being made.
-            if (props.content?._id === contentId) fallbackArtworkUrl.value = made;
+            if (props.content?._id === contentId) {
+                if (made) fallbackArtworkUrl.value = made;
+                else
+                    void artwork.then((late) => {
+                        if (late && props.content?._id === contentId)
+                            fallbackArtworkUrl.value = late;
+                    });
+            }
             keyResolved.value = true;
         }
     },
     { immediate: true },
+);
+
+/**
+ * The key could not be had when the video opened (offline, or the server was away), so every load would fail for
+ * want of it. It is asked for again when the network comes back, and when the player fails without it (its "Try
+ * again"); a key that arrives makes a new source, which the player loads.
+ */
+const keyMissing = () =>
+    keyResolved.value &&
+    !keyHex.value &&
+    !!props.content?.parentId &&
+    !!props.content?.parentMedia?.hlsKey_id;
+let keyRefetch: Promise<void> | null = null;
+function refetchKey(): void {
+    if (!keyMissing() || keyRefetch) return;
+    const contentId = props.content?._id;
+    const parentId = props.content!.parentId;
+    keyRefetch = keyFor(parentId)
+        .then((key) => {
+            if (key && props.content?._id === contentId) keyHex.value = key;
+        })
+        .catch(() => {
+            // Still out of reach: the next way back (online, or another try) asks again.
+        })
+        .finally(() => (keyRefetch = null));
+}
+const onOnline = () => refetchKey();
+onMounted(() => window.addEventListener("online", onOnline));
+onBeforeUnmount(() => window.removeEventListener("online", onOnline));
+watch(
+    () => player.value?.state?.lifecycle,
+    (lifecycle) => {
+        if (lifecycle === "error") refetchKey();
+    },
 );
 
 /**
@@ -386,16 +607,8 @@ const watchTracker = createMediaWatchTracker();
 
 /** Both call sites claim the completion from the tracker before scoring it. */
 function applyCompletion() {
-    // Finishing a video is a strong engagement signal — weighted above a plain open.
-    recordAffinity(props.content.parentTags, affinityConfig.value.eventWeight.completion);
-
-    // mediaProgress is a 10-slot ring buffer used only to resume playback, not a
-    // history — record completion in the durable seen store instead.
-    markSeen(props.content._id);
+    recordMediaCompletion(props.content);
 }
-
-/** Below this, a position is not worth resuming and is not recorded. */
-const MIN_RESUME_SECONDS = 60;
 
 /** Each save rewrites localStorage and re-renders every progress tile, so `timeupdate`'s rate is too often. */
 const PROGRESS_SAVE_INTERVAL_SECONDS = 10;
@@ -451,9 +664,6 @@ watch(
     { immediate: true },
 );
 
-/** Resuming lands slightly before where the viewer left, to re-establish context. */
-const RESUME_REWIND_SECONDS = 30;
-
 /**
  * Where the video starts (the saved position, playing on its own) is for the first load only. The
  * player loads again for another angle, audio or video, or after a recovery, and those keep the
@@ -479,8 +689,11 @@ function onLoadedMetadata() {
     if (startHandled) return;
     startHandled = true;
 
-    const progress = getMediaProgress(id, props.content._id);
-    if (progress > MIN_RESUME_SECONDS) player.value?.seek(progress - RESUME_REWIND_SECONDS);
+    // The player loads from the saved position (`startPosition`); YouTube's frame is told where to go.
+    if (youtubeUrl.value) {
+        const resume = resumePoint();
+        if (resume !== undefined) player.value?.seek(resume);
+    }
 
     // A video hosted by YouTube plays in its own frame, started by the viewer, in the page: it neither
     // needs a play nor goes full-screen, which is for a player that shows video only there.
@@ -495,7 +708,7 @@ function onLoadedMetadata() {
     }
 }
 
-defineExpose({ player, inlineActive });
+defineExpose({ player, inlineActive, syncDataSaverCap });
 
 function onTimeUpdate(currentTime: number, duration: number) {
     // The video being swapped out is still playing while the next one's key is fetched.
@@ -552,14 +765,16 @@ watch(
     () => (nextUpDismissed.value = false),
 );
 
-/** Books the playthrough as finished: the progress goes, and the completion is scored once. */
+/** Books the playthrough as finished: the progress is kept as complete, and the completion is scored once. */
 function finishPlaythrough(): boolean {
     const id = mediaId.value;
     if (!id || completed) return false;
     completed = true;
 
+    // Media under MIN_RESUME_SECONDS never reaches the store, and stays out of it.
+    const point = pendingProgress ?? savedProgress;
     forgetProgress();
-    removeMediaProgress(id, props.content._id);
+    if (point) setMediaProgress(id, props.content._id, point.duration, point.duration);
 
     // Nothing to score if the watched fraction already claimed it.
     if (watchTracker.claimCompletion()) applyCompletion();
@@ -592,10 +807,7 @@ function onEnded() {
 <template>
     <!-- Square, as the player around it: the poster shows at its corners until the video draws. -->
     <div class="relative bg-transparent">
-        <div
-            v-if="inlineActive"
-            class="aspect-video w-full"
-        />
+        <div v-if="inlineActive" class="aspect-video w-full" />
         <LImage
             v-else
             :image="content.parentImageData"
@@ -606,10 +818,7 @@ function onEnded() {
             :parent-image-bucket-id="content.parentImageBucketId"
         />
 
-        <div
-            ref="playerWrapper"
-            class="video-player absolute bottom-0 left-0 right-0 top-0"
-        >
+        <div ref="playerWrapper" class="video-player absolute bottom-0 left-0 right-0 top-0">
             <YouTubeWrapper
                 v-if="youtubeUrl"
                 ref="player"
@@ -634,6 +843,8 @@ function onEnded() {
                 @upnextselect="emit('upnextselect', $event)"
                 @nextupselect="onNextUpSelect"
                 @nextupdismiss="nextUpDismissed = true"
+                @nowplayingaction="passNowPlayingAction"
+                @miniplayeraction="emit('miniplayeraction', $event)"
             />
         </div>
     </div>
