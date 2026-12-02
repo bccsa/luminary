@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import {
     findIdInList,
     findParentIdInList,
@@ -72,7 +74,7 @@ describe("runIdListFanout", () => {
         expect(res.docs).toEqual([{ _id: "b", updatedTimeUtc: 20 }]);
     });
 
-    it("strips a stale use_index from each sub-query", async () => {
+    it("pins the [type, _id] index on each sub-query, replacing the original's", async () => {
         const q = query({ use_index: "some-index" });
         const hit = findIdInList(q.selector.$and)!;
         const execFind = jest.fn((sub: any) => Promise.resolve({ docs: [], _echo: sub }));
@@ -80,8 +82,16 @@ describe("runIdListFanout", () => {
         await runIdListFanout(q as any, hit, execFind);
 
         for (const call of execFind.mock.calls) {
-            expect((call[0] as any).use_index).toBeUndefined();
+            expect((call[0] as any).use_index).toBe("type-id-index");
         }
+    });
+
+    it("pins an index the design docs define on `type` then `_id`", () => {
+        const ddoc = JSON.parse(
+            fs.readFileSync(path.join(__dirname, "../db/designDocs/type-id-index.json"), "utf8"),
+        );
+        expect(ddoc._id).toBe("_design/type-id-index");
+        expect(ddoc.views["type-id-index"].options.def.fields).toEqual(["type", "_id"]);
     });
 });
 

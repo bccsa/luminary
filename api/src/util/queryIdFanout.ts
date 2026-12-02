@@ -33,6 +33,12 @@ export const MAX_PARENT_FANOUT = 150;
 /** Serves a `parentId` equality in `publishDate` order — one seek per parent. */
 const PARENT_ID_INDEX = "content-parentId-publishDate-index";
 
+/**
+ * Serves a `type` + `_id` equality — one seek per id. Left to choose, CouchDB serves that
+ * selector from `type-index`, which walks every document of the type for each id.
+ */
+const TYPE_ID_INDEX = "type-id-index";
+
 type ListHit = { clause: MongoSelectorDto; ids: string[] };
 
 /**
@@ -99,10 +105,8 @@ export async function runIdListFanout(
     execFind: (q: MongoQueryDto) => Promise<DbQueryResult>,
 ): Promise<DbQueryResult> {
     const results = await mapWithConcurrency(hit.ids, ID_FANOUT_CONCURRENCY, (id) => {
-        // Drop any `use_index` from the original — a per-id `_id` equality is served by
-        // the primary / `type-id` index and a stale pin would just be rejected.
-        const sub = { ...query, selector: undefined, use_index: undefined } as any;
-        delete sub.use_index;
+        // Replaces the original's `use_index`, which serves the whole list, not one id.
+        const sub = { ...query, selector: undefined, use_index: TYPE_ID_INDEX } as any;
         sub.selector = {
             $and: (query.selector.$and ?? []).map((c) =>
                 c === hit.clause ? { _id: { $eq: id } } : c,
