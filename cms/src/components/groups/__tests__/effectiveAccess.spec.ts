@@ -146,4 +146,34 @@ describe("computeEffectiveAccess", () => {
         expect(sorted(fromQ.targetIds)).toEqual(["x"]);
         expect(fromQ.directEdgeIds.has("e-p__g")).toBe(false);
     });
+
+    it("only asks each doc type for the selected permissions it offers", () => {
+        const groups = [
+            group("sa"),
+            group("g", [
+                entry("sa", DocType.AuthProvider, [View, Edit, AclPermission.Delete]),
+                entry("sa", DocType.Tag, [View]),
+            ]),
+        ];
+        // Publish does not exist for Auth Provider, so View + Edit + Delete is enough there
+        const authProvider = computeEffectiveAccess(groups, {
+            types: [DocType.AuthProvider],
+            permissions: [View, Edit, AclPermission.Delete, AclPermission.Publish],
+        });
+        expect(sorted(authProvider.targetIds)).toEqual(["g"]);
+
+        // Tag offers Publish, which sa lacks
+        const tag = computeEffectiveAccess(groups, {
+            types: [DocType.Tag],
+            permissions: [View, AclPermission.Publish],
+        });
+        expect(tag.targetIds.size).toBe(0);
+
+        // Group offers none of the selected permissions
+        const none = computeEffectiveAccess(
+            [group("sa"), group("g", [entry("sa", DocType.Group, [View])])],
+            { types: [], permissions: [AclPermission.Publish] },
+        );
+        expect(none.targetIds.size).toBe(0);
+    });
 });

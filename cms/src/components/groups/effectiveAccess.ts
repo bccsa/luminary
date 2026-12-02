@@ -1,5 +1,13 @@
 import type { AclPermission, DocType, GroupDto } from "luminary-shared";
 import { isAclFilterActive, type AclFilter } from "./aclFilter";
+import { availablePermissionsPerDocType } from "./permissions";
+
+/** The selected permissions that can be granted on a doc type at all. */
+const applicablePermissions = (type: DocType, permissions: AclPermission[]) => {
+    const available: AclPermission[] =
+        availablePermissionsPerDocType[type as keyof typeof availablePermissionsPerDocType] ?? [];
+    return permissions.filter((p) => available.includes(p));
+};
 
 /** Groups and graph edges matching an ACL filter, following the API's permission inheritance. */
 export type EffectiveAccess = {
@@ -55,8 +63,8 @@ const edgeId = (source: string, target: string) => `e-${source}__${target}`;
 /**
  * Who holds the filtered access on which groups. As in the API's permission system, an entry for
  * accessor P on group G grants the same access on every group G reaches, whatever doc type G's
- * own onward entries carry. All selected permissions must be held for one doc type, unioned over
- * every route.
+ * own onward entries carry. A doc type must hold every selected permission it offers, unioned
+ * over every route; a doc type offering none of them does not match.
  */
 export function computeEffectiveAccess(groups: GroupDto[], filter: AclFilter): EffectiveAccess {
     if (!isAclFilterActive(filter)) return emptyAccess();
@@ -115,8 +123,8 @@ export function computeEffectiveAccess(groups: GroupDto[], filter: AclFilter): E
         const grant = byType.get(type)!;
         permissions.forEach((p) => grant.permissions.add(p));
         // Only routes that contribute a selected permission are drawn
-        if (!filter.permissions.length || permissions.some((p) => filter.permissions.includes(p)))
-            grant.via.add(via);
+        const required = applicablePermissions(type, filter.permissions);
+        if (!required.length || permissions.some((p) => required.includes(p))) grant.via.add(via);
     };
 
     for (const group of groups) {
@@ -135,8 +143,12 @@ export function computeEffectiveAccess(groups: GroupDto[], filter: AclFilter): E
     grants.forEach((byTarget, accessor) =>
         byTarget.forEach((byType, target) => {
             const vias = new Set<string>();
-            byType.forEach((grant) => {
-                if (filter.permissions.every((p) => grant.permissions.has(p)))
+            byType.forEach((grant, type) => {
+                // A doc type is only asked for the selected permissions it offers, so selecting
+                // e.g. Publish does not rule out Auth Provider access
+                const required = applicablePermissions(type, filter.permissions);
+                if (filter.permissions.length && !required.length) return;
+                if (required.every((p) => grant.permissions.has(p)))
                     grant.via.forEach((via) => vias.add(via));
             });
             if (!vias.size) return;
