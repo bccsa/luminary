@@ -36,6 +36,17 @@ const perms = (...p: AclPermission[]) => Object.fromEntries(p.map((x) => [x, tru
 const { McpView, CmsView, Edit, Translate, Publish, Assign } = AclPermission;
 
 const USERS: Record<string, any> = {
+    "reader-token": {
+        groups: ["g1"],
+        userId: "user-reader",
+        jwtPayload: { sub: "auth0|reader" },
+        accessMap: {
+            g1: {
+                [DocType.Post]: perms(McpView),
+                [DocType.Language]: perms(McpView),
+            },
+        },
+    },
     "editor-token": {
         groups: ["g1"],
         userId: "user-editor",
@@ -69,6 +80,13 @@ const LANG_ENG = {
     default: 1,
     memberOf: ["g1"],
     translations: {},
+};
+const LANG_FRA = {
+    ...LANG_ENG,
+    _id: "lang-fra",
+    languageCode: "fra",
+    name: "French",
+    default: 0,
 };
 const POST = {
     _id: "post-1",
@@ -178,6 +196,7 @@ describe("McpController (HTTP + MCP tools)", () => {
             [
                 PROVIDER,
                 LANG_ENG,
+                LANG_FRA,
                 POST,
                 PRIVATE_POST,
                 DRAFT,
@@ -228,8 +247,28 @@ describe("McpController (HTTP + MCP tools)", () => {
                 const before = field("updatedTimeUtc")?.$lte;
                 if (before !== undefined)
                     found = found.filter((d) => (d.updatedTimeUtc ?? 0) <= before);
+                if (query.use_index === "mcp-article-match-index") {
+                    found = found.filter((doc) => typeof doc.updatedTimeUtc === "number");
+                    const branches = conditions.find((condition) => condition.$or)?.$or;
+                    if (branches) {
+                        found = found.filter(
+                            (doc) =>
+                                doc.updatedTimeUtc < branches[0].updatedTimeUtc.$lt ||
+                                (doc.updatedTimeUtc === branches[1].updatedTimeUtc &&
+                                    doc._id < branches[1]._id.$lt),
+                        );
+                    }
+                }
                 if (query.sort)
-                    found.sort((a, b) => (b.updatedTimeUtc ?? 0) - (a.updatedTimeUtc ?? 0));
+                    found.sort((a, b) => {
+                        for (const order of query.sort) {
+                            const [key, direction] = Object.entries(order)[0];
+                            if (a[key] === b[key]) continue;
+                            const comparison = a[key] < b[key] ? -1 : 1;
+                            return direction === "desc" ? -comparison : comparison;
+                        }
+                        return 0;
+                    });
                 return {
                     docs: found
                         .slice(0, query.limit ?? found.length)
@@ -453,6 +492,8 @@ describe("McpController (HTTP + MCP tools)", () => {
                 [
                     "fetch",
                     "fetch_text",
+                    "audit_article",
+                    "find_article_matches",
                     "list_content",
                     "list_documents",
                     "save_language",
@@ -652,6 +693,361 @@ describe("McpController (HTTP + MCP tools)", () => {
             const client = await connect("editor-token");
             const res = await call(client, "fetch", { id: DRAFT._id, extra: 1 });
             expect(res.isError).toBe(true);
+            await client.close();
+        });
+    });
+
+    describe("read-only editorial workflow", () => {
+        function seedSource() {
+            const parent = { ...POST, _id: "article-french", tags: ["topic-1"] };
+            const source = {
+                ...DRAFT,
+                _id: "translation-french",
+                parentId: parent._id,
+                language: "lang-fra",
+                title: "Un article français",
+                text: '<h2>Introduction</h2><p>Texte français.</p><a href="https://example.test/reference">Source</a>',
+                updatedTimeUtc: 1000,
+            };
+            docs.set(parent._id, parent);
+            docs.set(source._id, source);
+            return { parent, source };
+        }
+
+        function seedCandidate(suffix: string, extraParent: Record<string, unknown> = {}) {
+            const parent = { ...POST, _id: `article-${suffix}`, ...extraParent };
+            const content = {
+                ...DRAFT,
+                _id: `reference-${suffix}`,
+                parentId: parent._id,
+                title: `English article ${suffix}`,
+                text: '<h2>Introduction</h2><p>English text.</p><a href="https://example.test/reference">Source</a>',
+                updatedTimeUtc: 1000,
+            };
+            docs.set(parent._id, parent);
+            docs.set(content._id, content);
+            return { parent, content };
+        }
+
+        afterEach(() => {
+            expect(changeRequest).not.toHaveBeenCalled();
+        });
+
+        it("reports a separate French article without an English reference and preserves the store", async () => {
+            const { parent, source } = seedSource();
+            const before = structuredClone([...docs.entries()]);
+            const client = await connect("editor-token");
+            const res = await call(client, "audit_article", { id: source._id });
+            expect(res.isError).not.toBe(true);
+            expect(res.structuredContent).toMatchObject({
+                articleId: parent._id,
+                referenceTranslationId: null,
+                referenceLanguage: { code: "eng" },
+                requiresSemanticReview: true,
+            });
+            expect(res.structuredContent.findings.map((finding: any) => finding.code)).toContain(
+                "missing_reference_translation",
+            );
+            expect(res.structuredContent.translations[0]).toMatchObject({
+                id: source._id,
+                language: "fra",
+                title: source.title,
+            });
+            expect([...docs.entries()]).toEqual(before);
+            expect(JSON.stringify(res)).not.toContain("dra:1");
+            expect(JSON.stringify(res)).not.toContain("keep-me");
+            await client.close();
+        });
+
+        it("compares headings and formatting and reports duplicate languages without choosing an ambiguous baseline", async () => {
+            const { parent, source } = seedSource();
+            const reference = {
+                ...DRAFT,
+                _id: "source-reference",
+                parentId: parent._id,
+                text: "<h1>Heading</h1><p>English content.</p>",
+            };
+            docs.set(reference._id, reference);
+            const client = await connect("editor-token");
+            const res = await call(client, "audit_article", {
+                id: parent._id,
+                expectedLanguages: ["eng", "fra"],
+            });
+            expect(res.structuredContent.referenceTranslationId).toBe(reference._id);
+            expect(res.structuredContent.findings).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        code: "heading_structure_differs",
+                        translationId: source._id,
+                    }),
+                    expect.objectContaining({
+                        code: "formatting_differs",
+                        translationId: source._id,
+                    }),
+                ]),
+            );
+            docs.set("duplicate-reference", { ...reference, _id: "duplicate-reference" });
+            const duplicate = await call(client, "audit_article", { id: parent._id });
+            expect(duplicate.structuredContent.referenceTranslationId).toBeNull();
+            expect(
+                duplicate.structuredContent.findings.map((finding: any) => finding.code),
+            ).toEqual(
+                expect.arrayContaining(["duplicate_language", "ambiguous_reference_translation"]),
+            );
+            await client.close();
+        });
+
+        it("supports an explicit reference language and rejects unknown expected languages", async () => {
+            const { parent } = seedSource();
+            const client = await connect("editor-token");
+            const res = await call(client, "audit_article", {
+                id: parent._id,
+                referenceLanguage: "fra",
+                expectedLanguages: ["fra"],
+            });
+            expect(res.structuredContent.referenceTranslationId).toBe("translation-french");
+            expect(res.structuredContent.findings).toEqual([]);
+            const invalid = await call(client, "audit_article", {
+                id: parent._id,
+                expectedLanguages: ["not-a-language"],
+            });
+            expect(invalid.isError).toBe(true);
+            await client.close();
+        });
+
+        it("does not expose an inaccessible source or its parent through an audit", async () => {
+            const client = await connect("editor-token");
+            const res = await call(client, "audit_article", { id: PRIVATE_POST._id });
+            expect(res.isError).toBe(true);
+            expect(JSON.stringify(res)).not.toContain(PRIVATE_POST._id);
+            expect(db.getContentByParentId).not.toHaveBeenCalled();
+            await client.close();
+        });
+
+        it("ranks suggestions by visible evidence, flags existing French, and leaves English and French unchanged", async () => {
+            const { source } = seedSource();
+            const specific = seedCandidate("specific", { tags: ["topic-1"] });
+            const generic = seedCandidate("generic", { imageData: undefined });
+            docs.set("existing-french", {
+                ...source,
+                _id: "existing-french",
+                parentId: specific.parent._id,
+            });
+            const before = structuredClone([...docs.entries()]);
+            const client = await connect("editor-token");
+            const res = await call(client, "find_article_matches", {
+                translationId: source._id,
+                candidateIds: [generic.parent._id, specific.content._id, PRIVATE_POST._id],
+            });
+            expect(res.isError).not.toBe(true);
+            expect(res.structuredContent.coverage).toMatchObject({
+                mode: "explicit_candidates",
+                exhaustive: false,
+            });
+            expect(res.structuredContent.candidates).toHaveLength(2);
+            expect(res.structuredContent.candidates[0]).toMatchObject({
+                articleId: specific.parent._id,
+                sourceLanguageAlreadyPresent: true,
+                requiresSemanticReview: true,
+            });
+            expect(
+                res.structuredContent.candidates[0].evidence.map((item: any) => item.code),
+            ).toContain("shared_tags");
+            expect(JSON.stringify(res)).not.toContain(PRIVATE_POST._id);
+            expect([...docs.entries()]).toEqual(before);
+            await client.close();
+        });
+
+        it("pages through tied timestamps using the compound index without repeating or skipping candidates", async () => {
+            const { source } = seedSource();
+            for (const suffix of ["a", "b", "c"]) seedCandidate(suffix);
+            const client = await connect("editor-token");
+            const first = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 2,
+            });
+            expect(first.isError).not.toBe(true);
+            expect(first.structuredContent.candidates).toHaveLength(2);
+            expect(first.structuredContent.nextCursor).toEqual(expect.any(String));
+            const second = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 2,
+                cursor: first.structuredContent.nextCursor,
+            });
+            expect(second.isError).not.toBe(true);
+            const ids = [
+                ...first.structuredContent.candidates,
+                ...second.structuredContent.candidates,
+            ]
+                .map((item: any) => item.translation.id)
+                .sort();
+            expect(ids).toEqual(["reference-a", "reference-b", "reference-c"]);
+            expect(second.structuredContent.nextCursor).toBeUndefined();
+            expect(db.executeFindQuery).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    use_index: "mcp-article-match-index",
+                    limit: 3,
+                    sort: [
+                        { language: "desc" },
+                        { parentPostType: "desc" },
+                        { updatedTimeUtc: "desc" },
+                        { _id: "desc" },
+                    ],
+                }),
+            );
+            await client.close();
+        });
+
+        it("omits candidates whose parent is inaccessible even if a stale child still has readable groups", async () => {
+            const { source } = seedSource();
+            const hidden = seedCandidate("hidden", { memberOf: ["g-private"] });
+            const client = await connect("editor-token");
+            const res = await call(client, "find_article_matches", { translationId: source._id });
+            expect(res.structuredContent.candidates).toEqual([]);
+            expect(JSON.stringify(res)).not.toContain(hidden.content.title);
+            expect(JSON.stringify(res)).not.toContain(hidden.parent._id);
+            await client.close();
+        });
+
+        it("binds paging cursors to the source version and reference language and rejects malformed cursors", async () => {
+            const { source } = seedSource();
+            for (const suffix of ["a", "b"]) seedCandidate(suffix);
+            const client = await connect("editor-token");
+            const first = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 1,
+            });
+            const cursor = first.structuredContent.nextCursor;
+            const changedReference = await call(client, "find_article_matches", {
+                translationId: source._id,
+                cursor,
+                referenceLanguage: "fra",
+            });
+            expect(changedReference.isError).toBe(true);
+            docs.get(source._id).text = "<p>Edited after first page</p>";
+            const stale = await call(client, "find_article_matches", {
+                translationId: source._id,
+                cursor,
+            });
+            expect(stale.isError).toBe(true);
+            expect(JSON.stringify(stale)).toContain("Start the match search again");
+            const malformed = await call(client, "find_article_matches", {
+                translationId: source._id,
+                cursor: "not-a-cursor",
+            });
+            expect(malformed.isError).toBe(true);
+            await client.close();
+        });
+
+        it("runs both tools with McpView alone and advertises them as read-only", async () => {
+            const { source } = seedSource();
+            seedCandidate("read-only");
+            const client = await connect("reader-token");
+            const { tools } = await client.listTools();
+            for (const name of ["audit_article", "find_article_matches"])
+                expect(tools.find((tool) => tool.name === name)?.annotations).toMatchObject({
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                });
+            const audit = await call(client, "audit_article", { id: source._id });
+            const matches = await call(client, "find_article_matches", {
+                translationId: source._id,
+            });
+            expect(audit.isError).not.toBe(true);
+            expect(matches.isError).not.toBe(true);
+            expect(matches.structuredContent.candidates).toHaveLength(1);
+            await client.close();
+        });
+
+        it("returns a continuation after a page containing only the source's own reference", async () => {
+            const { source, parent } = seedSource();
+            docs.set("own-reference", {
+                ...DRAFT,
+                _id: "own-reference",
+                parentId: parent._id,
+                updatedTimeUtc: 2000,
+            });
+            seedCandidate("next-page");
+            const client = await connect("editor-token");
+            const first = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 1,
+            });
+            expect(first.structuredContent.candidates).toEqual([]);
+            expect(first.structuredContent.nextCursor).toEqual(expect.any(String));
+            expect(first.structuredContent.source.hasReferenceTranslation).toBe(true);
+            const second = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 1,
+                cursor: first.structuredContent.nextCursor,
+            });
+            expect(second.structuredContent.candidates[0].articleId).toBe("article-next-page");
+            await client.close();
+        });
+
+        it("reports explicit candidate truncation and can inspect a specific duplicate reference by id", async () => {
+            const { source } = seedSource();
+            const { content, parent } = seedCandidate("duplicate");
+            docs.set("other-reference", { ...content, _id: "other-reference" });
+            const client = await connect("editor-token");
+            const first = await call(client, "find_article_matches", {
+                translationId: source._id,
+                candidateIds: [parent._id],
+                limit: 1,
+            });
+            expect(first.structuredContent.coverage.explicitCandidatesTruncated).toBe(true);
+            expect(first.structuredContent.candidates[0].referenceLanguageDuplicated).toBe(true);
+            const selected = await call(client, "find_article_matches", {
+                translationId: source._id,
+                candidateIds: ["other-reference"],
+                limit: 1,
+            });
+            expect(selected.structuredContent.coverage.explicitCandidatesTruncated).toBe(false);
+            expect(
+                selected.structuredContent.candidates.map(
+                    (candidate: any) => candidate.translation.id,
+                ),
+            ).toEqual(["other-reference"]);
+            await client.close();
+        });
+
+        it("invalidates a match cursor when source media changes even if the editable-text version does not", async () => {
+            const { source } = seedSource();
+            for (const suffix of ["a", "b"]) seedCandidate(suffix);
+            const client = await connect("editor-token");
+            const first = await call(client, "find_article_matches", {
+                translationId: source._id,
+                limit: 1,
+            });
+            const version = docVersion(source);
+            docs.get(source._id).audio = "different-audio";
+            expect(docVersion(docs.get(source._id))).toBe(version);
+            const res = await call(client, "find_article_matches", {
+                translationId: source._id,
+                cursor: first.structuredContent.nextCursor,
+            });
+            expect(res.isError).toBe(true);
+            expect(JSON.stringify(res)).toContain("Start the match search again");
+            await client.close();
+        });
+
+        it("rejects oversized analyses and invalid argument combinations explicitly", async () => {
+            const { source } = seedSource();
+            const client = await connect("editor-token");
+            const conflict = await call(client, "find_article_matches", {
+                translationId: source._id,
+                cursor: "cursor",
+                candidateIds: ["post-1"],
+            });
+            expect(conflict.isError).toBe(true);
+            const wrongType = await call(client, "find_article_matches", {
+                translationId: "post-1",
+            });
+            expect(wrongType.isError).toBe(true);
+            docs.get(source._id).text = "x".repeat(4_000_001);
+            const oversized = await call(client, "audit_article", { id: source._id });
+            expect(oversized.isError).toBe(true);
+            expect(JSON.stringify(oversized)).toContain("analysis exceeds");
             await client.close();
         });
     });

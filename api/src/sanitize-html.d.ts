@@ -7,6 +7,11 @@ declare module "sanitize-html" {
             allowedSchemes?: string[];
             allowProtocolRelative?: boolean;
             nonTextTags?: string[];
+            exclusiveFilter?: (frame: {
+                tag: string;
+                text: string;
+                attribs: Record<string, string>;
+            }) => boolean;
             transformTags?: Record<
                 string,
                 (

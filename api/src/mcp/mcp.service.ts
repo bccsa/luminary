@@ -22,6 +22,7 @@ import { QueryRateLimiterService } from "../ratelimit/queryRateLimiter.service";
 import { LiveChangeState, McpSession, McpToolDeps } from "./mcpContext";
 import { registerReadTools } from "./tools/readTools";
 import { registerWriteTools } from "./tools/writeTools";
+import { registerEditorialTools } from "./tools/editorialTools";
 
 /** Server instructions. Clients may only show the first ~512 characters, so the essentials lead. */
 const INSTRUCTIONS =
@@ -30,7 +31,8 @@ const INSTRUCTIONS =
     "Do not replace it with a generic 'blocked' or 'failed' headline or invent error codes. Report only verified outcomes. " +
     "Create a post or tag before its translations. Updates need the version from the latest fetch. " +
     "Changes to published content, redirects and languages need user confirmation. " +
-    "Article text is HTML (p, br, h1-h6, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, a).";
+    "Article text is HTML (p, br, h1-h6, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, a). " +
+    "Use audit_article and find_article_matches for read-only editorial checks. Candidate scores are heuristics, never proof of matching meaning; review full text before recommending regrouping.";
 
 /** Session of the request a server instance serves, passed through the SDK as `authInfo.extra`. */
 function sessionOf(ctx: { authInfo?: { extra?: Record<string, unknown> } } | undefined) {
@@ -101,6 +103,7 @@ export class McpService {
         );
         const env = { session, deps: this.deps };
         registerReadTools(server, env);
+        registerEditorialTools(server, env);
         registerWriteTools(server, env);
         return server;
     }

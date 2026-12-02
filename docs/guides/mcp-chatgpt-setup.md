@@ -549,6 +549,44 @@ Publishing and edits to live content require confirmation when the client suppor
 `whoami` reports this as `canConfirmLiveChanges`. Clients without that support can still
 read documents and save drafts, but live changes must be made in the CMS.
 
+## Check article structure and possible matches
+
+The first editorial-workflow phase is read-only. After deploying its API version, refresh
+the connector's discovered tools through the available ChatGPT management controls. If a
+refresh control is unavailable, create a fresh custom connector with the same MCP URL and
+the OAuth settings from step 12. Confirm `audit_article` and `find_article_matches` are listed.
+
+Use a new chat and explicitly select the intended connector. Start with an article whose
+English and French translations you can already read:
+
+> Find "MCP Edited Draft" and use `audit_article` to check its English and French translations.
+> Report differences in headings, sections, formatting, text length and localised media.
+> Read every text page before assessing whether the titles and meaning align. Explain which
+> differences may be intentional. Do not change any documents.
+
+For a translation stored as a separate article, use its translation ID:
+
+> Inspect translation `<translation-id>` and find possible matching English articles. Search
+> using suitable English keywords, then use `find_article_matches` with the candidate IDs.
+> Read the complete text of likely candidates and show the evidence and uncertainties.
+> Flag any existing French translation or duplicate English translation. Do not move,
+> merge, delete or edit any documents.
+
+An article missing an English translation is a candidate for investigation; it may be
+intentional. These tools report only content visible through your MCP permissions. Shared
+tags, links, images or layout help find candidates but do not prove they are translations
+of the same article. Title wording needs semantic review, since correct translated titles
+normally differ.
+
+Candidate discovery reads a bounded page. Ask the AI to continue using `nextCursor` when
+present, even if one page has no candidates. Ranking applies within that page, and results
+do not claim an exhaustive or confirmed match. Oversized analyses return an error; the AI
+can reduce the candidate set or inspect full text with `fetch` and `fetch_text`.
+
+**Checkpoint:** you can review article findings and suggested matches, and no content has
+been changed. CMS proposals, approval controls, moving translations and deleting duplicate
+articles belong to later phases. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+
 ## Restarting development later
 
 For an existing configuration, start CouchDB, the API, the CMS, and the same ngrok tunnel.
