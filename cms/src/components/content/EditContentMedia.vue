@@ -43,9 +43,6 @@ type Props = {
      * Set while the document is unsaved or has unsaved changes; resolves to whether it
      * saved. An encode outlives an editor who leaves without saving, leaving media nothing
      * points to, and starting clean lets the encode's URL be saved on its own.
-     * Set while the document is unsaved or has unsaved changes; resolves to whether it
-     * saved. An encode outlives an editor who leaves without saving, leaving media nothing
-     * points to, and starting clean lets the encode's URL be saved on its own.
      */
     saveBeforeEncode?: () => Promise<boolean | undefined>;
     /**
