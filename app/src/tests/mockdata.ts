@@ -516,6 +516,7 @@ export const mockLanguageDtoEng: LanguageDto = {
         "downloads.page.attention.revoked_access":
             "You no longer have access to this item, so it cannot be played. It becomes playable again if your access returns.",
         "downloads.page.attention.revoked": "This download is no longer available to you.",
+        "downloads.page.attention.show": "Details",
         "downloads.storage.title": "Storage",
         "downloads.storage.phone": "Phone",
         "downloads.storage.sd_card": "SD card",

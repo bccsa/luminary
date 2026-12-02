@@ -337,6 +337,19 @@ describe("DownloadCard", () => {
             return { ctx, wrapper };
         }
 
+        it("floats the explanation in a bubble opened by the Details button", async () => {
+            const { wrapper } = await attention({ status: "paused", reason: "no-space" });
+            const toggle = card(wrapper, "attention-toggle");
+            const trigger = wrapper.get("[aria-haspopup]");
+            const bubble = () => card(wrapper, "attention").element.parentElement!;
+            expect(toggle.text()).toContain("Details");
+            expect(trigger.attributes("aria-expanded")).toBe("false");
+            expect(bubble().style.display).toBe("none");
+            await toggle.trigger("click");
+            expect(trigger.attributes("aria-expanded")).toBe("true");
+            expect(bubble().style.display).not.toBe("none");
+        });
+
         it("no space: says to free space, and resumes", async () => {
             const { wrapper } = await attention({ status: "paused", reason: "no-space" });
             expect(card(wrapper, "status").text()).toBe("Paused: not enough space");

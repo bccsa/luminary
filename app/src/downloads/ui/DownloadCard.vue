@@ -6,7 +6,9 @@ import {
     ArrowPathIcon,
     CheckIcon,
     Cog6ToothIcon,
+    ChevronDownIcon,
     ExclamationTriangleIcon,
+    InformationCircleIcon,
     KeyIcon,
     PauseIcon,
     PlayIcon,
@@ -14,7 +16,6 @@ import {
     StopIcon,
 } from "@heroicons/vue/20/solid";
 import { PlayIcon as OverlayPlayIcon } from "@heroicons/vue/24/solid";
-import LButton from "@/components/button/LButton.vue";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadEntry } from "@/build-time/contracts/downloads/contract";
 import { contentFromSnapshot } from "../content";
@@ -28,6 +29,7 @@ import {
 } from "../entries";
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
+import DropdownMenu from "@/components/common/DropdownMenu.vue";
 import DownloadBadge from "./DownloadBadge.vue";
 import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
 import DownloadVolumeTag from "./DownloadVolumeTag.vue";
@@ -202,7 +204,12 @@ function act(action: CardAction) {
 
 const hasActions = computed(() => !props.selecting && view.value.actions.length > 0);
 /** Whether anything sits in the row at the bottom of the card. */
-const hasFooter = computed(() => Boolean(volumeKind.value) || hasActions.value);
+const hasFooter = computed(
+    () => Boolean(volumeKind.value) || hasActions.value || Boolean(view.value.attention),
+);
+
+/** The explanation floats over the list, so a long message does not stretch the card. */
+const attentionOpen = ref(false);
 
 /** The row is outside the card's tap target, so a tap beside its buttons is passed on. */
 function tapFooter() {
@@ -218,16 +225,35 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     pause: { key: "downloads.page.pause", icon: PauseIcon },
     cancel: { key: "downloads.page.cancel", icon: StopIcon },
 };
+
+const NEUTRAL =
+    "bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25";
+const PRIMARY =
+    "bg-yellow-500 text-yellow-950 hover:bg-yellow-400 dark:bg-yellow-500 dark:hover:bg-yellow-400";
+const DESTRUCTIVE =
+    "bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25";
+
+/** Going on is the main choice and stopping is final; holding is neutral. */
+const ACTION_STYLE: Record<CardAction, string> = {
+    fetchKey: PRIMARY,
+    useMobileData: PRIMARY,
+    resume: PRIMARY,
+    retry: PRIMARY,
+    pause: NEUTRAL,
+    cancel: DESTRUCTIVE,
+};
 </script>
 
 <template>
     <article
         class="relative flex min-h-24 flex-col overflow-hidden rounded-lg bg-white shadow transition-shadow hover:shadow-lg dark:bg-slate-800"
-        :class="
+        :class="[
             selecting && selected
                 ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
-                : 'ring-1 ring-zinc-950/10 dark:ring-white/10'
-        "
+                : 'ring-1 ring-zinc-950/10 dark:ring-white/10',
+            // On the card, not the tap target, so the tint also covers the footer row.
+            { 'hover:bg-zinc-500/5': !selecting },
+        ]"
         :aria-label="title"
         :data-download-id="entry.downloadId"
         :data-status="entry.status"
@@ -237,7 +263,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             :is="selecting ? 'label' : 'button'"
             v-bind="selecting ? {} : { type: 'button' }"
             class="flex w-full flex-1 text-left transition-colors"
-            :class="selecting ? 'cursor-pointer' : 'hover:bg-zinc-500/5'"
+            :class="{ 'cursor-pointer': selecting }"
             data-test="download-card-open"
             @click="openCard"
         >
@@ -346,24 +372,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                         </span>
                     </p>
                 </div>
-                <p
-                    v-if="view.attention"
-                    class="flex items-start gap-1 text-xs"
-                    :class="
-                        view.neutral
-                            ? 'text-zinc-600 dark:text-slate-400'
-                            : 'text-red-700 dark:text-red-400'
-                    "
-                    role="status"
-                    data-test="download-card-attention"
-                >
-                    <ExclamationTriangleIcon
-                        v-if="!view.neutral"
-                        class="mt-px h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                    />
-                    {{ t(view.attention) }}
-                </p>
             </div>
         </component>
 
@@ -374,23 +382,70 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             @click="tapFooter"
         >
             <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
+            <DropdownMenu
+                v-if="view.attention && !selecting"
+                v-model:open="attentionOpen"
+                placement="bottom-start"
+                panel-class="max-w-56 !bg-zinc-100 !ring-zinc-950/15 dark:!bg-slate-600 dark:!ring-white/10"
+                class="rounded-full [&>[role=button]:focus-visible]:outline [&>[role=button]:focus-visible]:outline-2 [&>[role=button]:focus-visible]:outline-offset-2 [&>[role=button]:focus-visible]:outline-yellow-500"
+                @click.stop
+            >
+                <template #trigger>
+                    <span
+                        class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors"
+                        :class="
+                            view.neutral
+                                ? 'bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25'
+                                : 'bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25'
+                        "
+                        data-test="download-card-attention-toggle"
+                    >
+                        <InformationCircleIcon
+                            v-if="view.neutral"
+                            class="h-3.5 w-3.5"
+                            aria-hidden="true"
+                        />
+                        <ExclamationTriangleIcon v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                        {{ t("downloads.page.attention.show") }}
+                        <ChevronDownIcon
+                            class="h-3.5 w-3.5 transition-transform"
+                            :class="{ 'rotate-180': attentionOpen }"
+                            aria-hidden="true"
+                        />
+                    </span>
+                </template>
+                <p
+                    class="px-3 text-xs"
+                    :class="
+                        view.neutral
+                            ? 'text-zinc-700 dark:text-zinc-50'
+                            : 'text-red-700 dark:text-red-200'
+                    "
+                    role="status"
+                    data-test="download-card-attention"
+                >
+                    {{ t(view.attention) }}
+                </p>
+            </DropdownMenu>
             <div
                 v-if="hasActions"
                 class="contents"
                 role="group"
                 :aria-label="t('downloads.page.actions', { title })"
             >
-                <LButton
+                <button
                     v-for="action in view.actions"
                     :key="action"
-                    size="sm"
-                    :icon="ACTIONS[action].icon"
+                    type="button"
+                    class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-yellow-400"
+                    :class="ACTION_STYLE[action]"
                     :disabled="busy"
                     :data-test="`download-card-${action}`"
                     @click.stop="act(action)"
                 >
+                    <component :is="ACTIONS[action].icon" class="h-3.5 w-3.5" aria-hidden="true" />
                     {{ t(ACTIONS[action].key) }}
-                </LButton>
+                </button>
             </div>
         </div>
 

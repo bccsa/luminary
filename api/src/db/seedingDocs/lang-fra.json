@@ -395,6 +395,7 @@
         "downloads.page.attention.failed": "Le téléchargement a échoué. Réessayez.",
         "downloads.page.attention.revoked_access": "Vous n'avez plus accès à cet élément, il ne peut donc pas être lu. Il redeviendra lisible si votre accès est rétabli.",
         "downloads.page.attention.revoked": "Ce téléchargement ne vous est plus disponible.",
+        "downloads.page.attention.show": "Détails",
         "downloads.storage.title": "Stockage",
         "downloads.storage.phone": "Téléphone",
         "downloads.storage.sd_card": "Carte SD",
