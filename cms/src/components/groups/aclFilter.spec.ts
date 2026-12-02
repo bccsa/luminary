@@ -1,50 +1,83 @@
 import { describe, expect, it } from "vitest";
-import { AclPermission, DocType, type GroupDto } from "luminary-shared";
-import { aclEntryMatches, filterGroupAcl, isAclFilterActive } from "./aclFilter";
-
-const group = {
-    _id: "g1",
-    type: DocType.Group,
-    name: "G1",
-    acl: [
-        { groupId: "a", type: DocType.Post, permission: [AclPermission.View, AclPermission.Edit] },
-        { groupId: "b", type: DocType.Post, permission: [AclPermission.View] },
-        { groupId: "c", type: DocType.Tag, permission: [AclPermission.Edit] },
-        { groupId: "d", type: DocType.Post, permission: [] },
-    ],
-} as unknown as GroupDto;
-
-const ids = (f: { types: DocType[]; permissions: AclPermission[] }) =>
-    filterGroupAcl([group], f)[0].acl.map((e) => e.groupId);
+import { AclPermission, DocType } from "luminary-shared";
+import {
+    aclFilterLabel,
+    describeAclFilter,
+    isAclFilterActive,
+    permissionFilterOptions,
+    permissionOptionsFor,
+    prunePermissions,
+} from "./aclFilter";
 
 describe("aclFilter", () => {
-    it("is inactive when empty and returns groups unchanged", () => {
-        const f = { types: [], permissions: [] };
-        expect(isAclFilterActive(f)).toBe(false);
-        expect(filterGroupAcl([group], f)[0]).toBe(group);
+    it("is inactive only when no doc type or permission is selected", () => {
+        expect(isAclFilterActive({ types: [], permissions: [] })).toBe(false);
+        expect(isAclFilterActive({ types: [DocType.Tag], permissions: [] })).toBe(true);
+        expect(isAclFilterActive({ types: [], permissions: [AclPermission.View] })).toBe(true);
     });
 
-    it("matches doc type and permission together", () => {
-        expect(ids({ types: [DocType.Post], permissions: [AclPermission.Edit] })).toEqual(["a"]);
+    it("labels camel-cased values", () => {
+        expect(aclFilterLabel("authProvider")).toBe("Auth Provider");
     });
 
-    it("matches doc type only", () => {
-        expect(ids({ types: [DocType.Post], permissions: [] })).toEqual(["a", "b"]);
+    it("lists each permission once", () => {
+        const ids = permissionFilterOptions.map((o) => o.id);
+        expect(new Set(ids).size).toBe(ids.length);
     });
 
-    it("matches permission only", () => {
-        expect(ids({ types: [], permissions: [AclPermission.Edit] })).toEqual(["a", "c"]);
+    it("only offers permissions the chosen doc types have", () => {
+        const ids = permissionOptionsFor([DocType.AuthProvider]).map((o) => o.id);
+        expect(ids).toContain(AclPermission.Assign);
+        expect(ids).not.toContain(AclPermission.Publish);
+        expect(permissionOptionsFor([])).toEqual(permissionFilterOptions);
     });
 
-    it("requires all selected permissions", () => {
-        expect(ids({ types: [], permissions: [AclPermission.View, AclPermission.Edit] })).toEqual([
-            "a",
-        ]);
+    it("drops chosen permissions the doc types don't offer", () => {
+        expect(
+            prunePermissions([DocType.AuthProvider], [AclPermission.View, AclPermission.Publish]),
+        ).toEqual([AclPermission.View]);
+        expect(
+            prunePermissions([DocType.AuthProvider, DocType.Tag], [AclPermission.Publish]),
+        ).toEqual([AclPermission.Publish]);
     });
 
-    it("never matches empty-permission entries", () => {
-        expect(aclEntryMatches(group.acl[3], { types: [DocType.Post], permissions: [] })).toBe(
-            false,
+    it("describes the result in words", () => {
+        const f = {
+            types: [DocType.AuthProvider],
+            permissions: [AclPermission.View, AclPermission.Edit],
+        };
+        expect(describeAclFilter(f, { accessors: 1, targets: 3 })).toBe(
+            "1 group has View + Edit access to Auth Provider documents in 3 groups. Select a group for details.",
+        );
+        expect(describeAclFilter(f, { accessors: 0, targets: 0 })).toBe(
+            "No group has View + Edit access to Auth Provider documents.",
+        );
+        expect(
+            describeAclFilter(
+                { types: [], permissions: [] },
+                { accessors: 2, targets: 2 },
+                {
+                    name: "Editors",
+                    accessors: 2,
+                    targets: 0,
+                },
+            ),
+        ).toBe("Editors: 2 groups have this access to it.");
+        expect(
+            describeAclFilter(
+                {
+                    types: [DocType.Tag, DocType.Post, DocType.Group],
+                    permissions: [
+                        AclPermission.View,
+                        AclPermission.Edit,
+                        AclPermission.Delete,
+                        AclPermission.Share,
+                    ],
+                },
+                { accessors: 2, targets: 5 },
+            ),
+        ).toBe(
+            "2 groups have 4 selected permissions on 3 doc types in 5 groups. Select a group for details.",
         );
     });
 });

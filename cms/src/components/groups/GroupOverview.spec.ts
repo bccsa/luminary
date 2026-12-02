@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from "vitest";
 import { mount } from "@vue/test-utils";
 import GroupOverview from "./GroupOverview.vue";
+import GroupDisplayCard from "./GroupDisplayCard.vue";
 import { createTestingPinia } from "@pinia/testing";
 import { setActivePinia } from "pinia";
 import express from "express";
@@ -105,6 +106,65 @@ describe("GroupOverview", () => {
             expect(wrapper.text()).toContain("No groups found");
             expect(wrapper.text()).not.toContain("Super Admins");
         });
+        sessionStorage.clear();
+    });
+
+    it("lists groups reached only through inherited access", async () => {
+        const g = (_id: string, name: string, acl: unknown[]) => ({
+            _id,
+            type: "group",
+            name,
+            acl,
+            updatedTimeUtc: 1,
+        });
+        await db.docs.clear();
+        await db.bulkPut([
+            g("grp-p", "Accessor P", []),
+            g("grp-g", "Via G", [{ groupId: "grp-p", type: "tag", permission: ["view"] }]),
+            // Post-only onward entry: p still inherits Tag view on h
+            g("grp-h", "Inherited H", [{ groupId: "grp-g", type: "post", permission: ["view"] }]),
+        ] as any);
+        sessionStorage.setItem(
+            "queryOptions_group_overview",
+            JSON.stringify({ filterDocTypes: ["tag"], filterPermissions: ["view"] }),
+        );
+        const wrapper = mount(GroupOverview);
+
+        await waitForExpect(() => {
+            const cards = wrapper
+                .findAllComponents(GroupDisplayCard)
+                .map((c) => (c.props("group") as { name: string }).name);
+            expect(cards.sort()).toEqual(["Inherited H", "Via G"]);
+        });
+        sessionStorage.clear();
+    });
+
+    it("keeps non-matching groups in the graph and leaves the filter to the page header", async () => {
+        sessionStorage.setItem(
+            "queryOptions_group_overview",
+            JSON.stringify({ filterDocTypes: ["redirect"], filterPermissions: ["translate"] }),
+        );
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                observe() {}
+                unobserve() {}
+                disconnect() {}
+            },
+        );
+        const wrapper = mount(GroupOverview);
+        await waitForExpect(() => expect(wrapper.text()).toContain("No groups found"));
+
+        await wrapper.find('button[aria-label="Show visualisation"]').trigger("click");
+
+        await waitForExpect(() => {
+            expect(wrapper.find('[data-test="graph-acl-filter"]').exists()).toBe(false);
+            expect(wrapper.find('[data-test="filter-doc-types"]').exists()).toBe(true);
+            expect(wrapper.find('[data-test="graph-empty-state"]').exists()).toBe(false);
+            expect(wrapper.text()).toContain("Super Admins");
+        });
+        wrapper.unmount();
+        vi.unstubAllGlobals();
         sessionStorage.clear();
     });
 
