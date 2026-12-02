@@ -3563,9 +3563,10 @@
     background: rgb(255 255 255 / 0.1);
 }
 
-/* Upright, the rows sit at the foot as on Android, the autoplay card just above the screen's edge. */
+/* Upright, the rows sit at the foot as on Android, the autoplay card just above the screen's edge. With sound alone the
+   room this leaves goes to the cover, which otherwise comes out smaller than the video's picture. */
 @container lmpl-afs (max-aspect-ratio: 6/5) {
-    .lmpl-afs-video .lmpl-afs-info {
+    .lmpl-afs-info {
         margin-bottom: 6px;
     }
 }
