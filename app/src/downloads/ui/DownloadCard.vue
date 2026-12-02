@@ -8,7 +8,6 @@ import {
     Cog6ToothIcon,
     ExclamationTriangleIcon,
     KeyIcon,
-    MusicalNoteIcon,
     PauseIcon,
     PlayIcon,
     SignalIcon,
@@ -253,9 +252,9 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     class="h-full w-full object-cover"
                     data-test="download-card-artwork"
                 />
-                <!-- Tells a video's picture from a sound's; the blurred copy keeps it readable on any frame. -->
+                <!-- The blurred copy keeps the mark readable on any frame. -->
                 <span
-                    v-if="artwork && entry.selection.kind === 'video'"
+                    v-if="artwork"
                     class="pointer-events-none absolute inset-0 flex items-center justify-center"
                     aria-hidden="true"
                     data-test="download-card-play"
@@ -264,8 +263,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     <OverlayPlayIcon class="relative h-9 w-9 text-white" />
                 </span>
                 <div v-if="!artwork" class="flex h-full w-full items-center justify-center">
-                    <component
-                        :is="entry.selection.kind === 'audio' ? MusicalNoteIcon : PlayIcon"
+                    <PlayIcon
                         class="h-8 w-8 text-zinc-400 dark:text-slate-500"
                         aria-hidden="true"
                     />
@@ -273,7 +271,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 <input
                     v-if="selecting"
                     type="checkbox"
-                    class="absolute left-2 top-2 h-6 w-6 cursor-pointer appearance-none rounded-full border-2 border-white bg-white/80 shadow ring-1 ring-zinc-950/20 checked:border-yellow-500 checked:bg-yellow-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 dark:border-slate-300 dark:bg-slate-800/70 dark:checked:border-yellow-400 dark:checked:bg-yellow-400 dark:focus-visible:outline-yellow-400"
+                    class="absolute left-2 top-2 h-6 w-6 cursor-pointer appearance-none rounded-md border-2 border-zinc-400 bg-white/80 shadow checked:border-yellow-500 checked:bg-yellow-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 dark:border-slate-400 dark:bg-slate-800/70 dark:checked:border-yellow-500 dark:checked:bg-yellow-500 dark:focus-visible:outline-yellow-400"
                     :checked="selected"
                     :aria-label="t('downloads.page.select_item', { title })"
                     data-test="download-card-select"
@@ -282,7 +280,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 <!-- A box without the native look has no tick of its own. -->
                 <CheckIcon
                     v-if="selecting && selected"
-                    class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-white"
+                    class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-yellow-950"
                     aria-hidden="true"
                     data-test="download-card-check"
                 />
@@ -295,16 +293,17 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 >
                     {{ title }}
                 </h3>
-                <div class="flex items-center gap-1" :class="{ 'pr-9': !selecting }">
-                    <DownloadBadge
-                        :parent-id="entry.parentId"
-                        :size="16"
-                        :revoked="entry.status === 'revoked'"
-                    />
+                <div :class="{ 'pr-9': !selecting }">
+                    <!-- The badge leads the wrapping line, so a second line starts under it. -->
                     <p
-                        class="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
+                        class="flex min-w-0 flex-wrap items-start gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
                         data-test="download-card-info"
                     >
+                        <DownloadBadge
+                            :parent-id="entry.parentId"
+                            :size="16"
+                            :revoked="entry.status === 'revoked'"
+                        />
                         <span
                             :class="
                                 statusSpoken

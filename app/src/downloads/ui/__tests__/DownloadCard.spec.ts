@@ -101,12 +101,13 @@ describe("DownloadCard", () => {
         expect(wrapper.find("[data-test='download-card-selection']").exists()).toBe(false);
     });
 
-    it("lays a play mark over a video's picture, and none over a sound's", async () => {
+    it("lays a play mark over every picture, a sound's as well as a video's", async () => {
         const ctx = await setupUi();
         await downloaded(ctx.fake, 1);
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
-        expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='download-card-artwork']").exists()).toBe(true);
+        expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(true);
 
         const selection = {
             kind: "video" as const,
@@ -116,7 +117,6 @@ describe("DownloadCard", () => {
         };
         await wrapper.setProps({ entry: force(ctx, { selection }) });
         await settle();
-        expect(wrapper.find("[data-test='download-card-artwork']").exists()).toBe(true);
         expect(wrapper.find("[data-test='download-card-play']").exists()).toBe(true);
     });
 
