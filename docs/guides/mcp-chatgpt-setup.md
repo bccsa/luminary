@@ -219,8 +219,9 @@ service the new access tokens are intended for.
     | Signing algorithm | `RS256`                    |
 
 3. Create the API. Use a JWT access-token profile, such as **Auth0**, if that option is shown.
-4. In this API's **Settings**, enable **Allow Offline Access** so a client requesting
-   `offline_access` can obtain refresh tokens. These allow renewal after an access token expires.
+4. In this API's **Settings**, enable **Allow Offline Access**. Confirm you are editing the
+   MCP API whose Identifier is the full MCP URL. A client requesting `offline_access` needs
+   this setting to obtain refresh tokens, which renew access after an access token expires.
 5. Find **Default Permissions for Third-Party Applications** and set:
 
     | Setting               | Value for this development setup |
@@ -228,7 +229,13 @@ service the new access tokens are intended for.
     | User-Delegated Access | `All`                            |
     | Client Access         | `Unauthorized`                   |
 
-6. Save the settings.
+6. Save the settings, then reopen the MCP API to confirm **Allow Offline Access** remains enabled.
+
+An access token is a temporary pass for calling Luminary. A refresh token lets ChatGPT obtain
+another pass without asking the user to sign in again. Auth0 can advertise refresh-token
+support in its tenant metadata while Offline Access is disabled for this particular API.
+Discovery metadata and a successful first sign-in therefore do not establish that refresh
+tokens are being issued.
 
 User-delegated access means ChatGPT acts for a signed-in user. `All` here covers the Auth0
 API's current and future permissions; Luminary still checks its own document permissions.
@@ -237,7 +244,8 @@ API's current and future permissions; Luminary still checks its own document per
 See Auth0's [third-party API access settings](https://auth0.com/docs/get-started/applications/application-access-to-apis-client-grants)
 and [refresh-token requirements](https://auth0.com/docs/secure/tokens/refresh-tokens/get-refresh-tokens).
 
-**Checkpoint:** the new API Identifier is the full MCP URL, distinct from the CMS API audience.
+**Checkpoint:** the API Identifier is the full MCP URL, distinct from the CMS API audience,
+and **Allow Offline Access** is enabled and saved on that MCP API.
 
 ## 6 Enable resource selection and automatic client registration
 
@@ -466,13 +474,29 @@ complete it; either browser can be used when its connection flow works.
     | Connection URL | Your full MCP URL                    |
     | Authentication | `OAuth`                              |
 
-4. Use automatic client registration. Leave optional OAuth client ID and secret fields
-   empty for this CIMD setup.
-5. Review the connection warning and select **Create as a plugin**.
-6. Complete sign-in when prompted. If the plugin is created before sign-in, open its
+4. In **Advanced OAuth settings**, use **Client Identifier Metadata Document (CIMD)** for
+   client registration. Client ID and secret fields may be hidden in this mode because
+   ChatGPT supplies its client metadata automatically; leave them empty if shown.
+5. If an editable scopes field is shown, include the following scopes, keeping any other
+   scopes required by your deployment:
+
+    ```text
+    openid profile email offline_access
+    ```
+
+    `openid`, `profile`, and `email` request sign-in identity information. `offline_access`
+    requests a refresh token. The MCP API's **Allow Offline Access** setting must also be
+    enabled; requesting the scope alone does not enable that API setting.
+
+6. Review the connection warning and select **Create as a plugin**.
+7. Complete sign-in when prompted. If the plugin is created before sign-in, open its
    settings and select **Connect**.
-7. On the Auth0 page, use the **same Google or other account used for the CMS** and complete
-   consent when prompted.
+8. On the Auth0 page, use the **same Google or other account used for the CMS** and complete
+   consent when prompted. Keep the same ChatGPT account and workspace throughout creation
+   and authorization.
+
+Use **Luminary Development** for the local connector and **Luminary Production** for the
+production connector. The display name does not change the MCP URL or Auth0 settings.
 
 Some interfaces expose creation under **Settings → Apps → Create** and use **Scan Tools**
 before **Create**. Follow the equivalent controls shown for your account. See
@@ -540,6 +564,50 @@ same MCP settings to that registration and sign in again through ChatGPT.
 
 After changing an Action or its configuration, deploy the change and reconnect the ChatGPT
 account to obtain a fresh token. Tokens issued earlier retain their original claims.
+
+## Restore a disconnected ChatGPT connection
+
+If a previously working connector disconnects, or ChatGPT cannot complete a fresh connection,
+verify refresh-token configuration before recreating the connector:
+
+1. **Check Auth0's discovery metadata.** Open the tenant's `.well-known/openid-configuration`
+   or `.well-known/oauth-authorization-server` document. Confirm `scopes_supported` includes
+   `offline_access` and `grant_types_supported` includes `refresh_token`. This is the Auth0
+   document, separate from Luminary's public protected-resource discovery document.
+2. **Check the target API setting.** Under **Applications → APIs**, select the API whose
+   Identifier is the exact full MCP URL. Enable **Settings → Allow Offline Access**, save,
+   and reopen it to verify the saved value. Tenant-level metadata can advertise support
+   while this API setting is off.
+3. **Check the registered ChatGPT client.** After CIMD registration has created the application,
+   open **Applications → Applications → ChatGPT → Settings → Show Advanced Settings → Grant Types**.
+   Verify **Authorization Code** and **Refresh Token** are enabled. Use the ChatGPT application
+   associated with this connection, rather than the CMS application. Save any changes. See
+   [Auth0's grant-type instructions](https://auth0.com/docs/get-started/applications/update-grant-types).
+4. **Create a fresh ChatGPT connector after correcting the settings.** Follow
+   [step 12](#12-create-and-connect-the-chatgpt-plugin), including `offline_access` when scopes
+   are editable. Keep the previous connector until the new connection is verified, then
+   remove unused test connectors through ChatGPT's management controls. Complete sign-in
+   using the CMS account and the same ChatGPT account and workspace that created the connector.
+5. **Verify the new connection.** Start a new chat, select the new connector, and call `whoami`.
+   Check the identity and permissions before continuing with search or draft edits.
+
+These checks follow [OpenAI's refresh-token guidance](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt#if-using-oauth-for-authentication).
+The API setting, client grant, requested scope, and advertised metadata must agree.
+
+A successful initial connection does not by itself verify renewal. After the access token
+expires, check that the connector can continue without another sign-in. An Auth0
+**Success Exchange** event describing a successful exchange of a refresh token for an access
+token (`sertft`) confirms a renewal. A successful authorization-code exchange (`seacft`)
+confirms only the initial exchange. See [Auth0's log event reference](https://auth0.com/docs/tenant-logs).
+Share only event types and error descriptions when troubleshooting; keep token values private.
+
+**Observed during local setup:** both an existing connector and a fresh connector failed with
+`OAUTH_OWNER_PROFILE_ID_MISSING` while **Allow Offline Access** was disabled on the MCP API.
+The tenant metadata already advertised refresh support, and the ChatGPT client's grants were
+enabled. Enabling Offline Access and creating a fresh connector restored the connection.
+The exact internal meaning of the callback error is not publicly documented. If it persists
+after these checks, retain the error code, diagnostic ID, failure time, and ChatGPT workspace
+details for [OpenAI Support](https://help.openai.com/en/articles/6614161-how-can-i-contact-support).
 
 ## Production setup
 
@@ -683,16 +751,22 @@ production values throughout:
    whose signing algorithm is `RS256`.
 2. Enable resource parameter compatibility, the chosen client registration method, and
    access to the production CMS sign-in connection.
-3. Configure user-delegated access and refresh-token support for the intended AI clients.
+3. Configure user-delegated access for the intended AI clients.
    The local example's `All` setting covers current and future Auth0 API permissions;
    use explicit client grants if production policy requires restricting individual clients.
-4. Add the production MCP URL to the account claims Action. For the example Action, set
+4. Enable and save **Allow Offline Access** on the API whose Identifier is the full production
+   MCP URL. Verify the registered AI client's **Authorization Code** and **Refresh Token**
+   grants, the requested `offline_access` scope, and the production tenant's discovery metadata.
+   Use the [refresh-token checklist](#restore-a-disconnected-chatgpt-connection) for the checks;
+   advertised tenant support alone does not confirm issuance for this API.
+5. Add the production MCP URL to the account claims Action. For the example Action, set
    `mcpDomain` to that full URL without quotation marks.
-5. Replace the example development audience in the Action with the production CMS audience.
+6. Replace the example development audience in the Action with the production CMS audience.
    Preserve the production provider's existing claim namespace and user mappings.
-6. Deploy the Action and ensure it is attached to the production Post Login trigger.
+7. Deploy the Action and ensure it is attached to the production Post Login trigger.
 
-**Checkpoint:** the Action supports both the production CMS audience and the distinct production MCP audience.
+**Checkpoint:** the Action supports both production audiences, and the MCP API and AI client
+are configured for refresh-token issuance.
 
 ### P5 Enable the production provider and grant editor access
 
@@ -764,19 +838,21 @@ verified, and editors have the information needed to connect and request support
 
 ## Troubleshooting
 
-| Symptom                                                        | Check and next step                                                                                                                                                                                                        |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `whoami` returns an empty user profile or an unlinked warning  | Check the claim mappings, the Action's deployed code, the exact `mcpDomain` value, and its attachment to Post Login. Confirm you used the CMS account, then obtain a fresh token by reconnecting.                          |
-| The Action secret contains quotation marks                     | Remove the quotation marks, save and deploy, then reconnect. The URL must match the audience as a plain string.                                                                                                            |
-| Google sign-in is missing                                      | Promote the Google connection to domain level in the correct tenant. Promoting only the database connection does not enable Google.                                                                                        |
-| Discovery returns `404`                                        | Check the provider ID, saved MCP toggle and URL, and both allowed paths in the ngrok policy.                                                                                                                               |
-| ngrok reports an offline endpoint or cannot reach the upstream | Confirm the tunnel and local API are running. Check ngrok's terminal for network or DNS errors.                                                                                                                            |
-| Sign-in succeeds but the MCP endpoint rejects the token        | Compare the Auth0 MCP API Identifier, CMS MCP URL, and token audience reported in the Auth0 exchange log. Check resource compatibility and any client allowlist.                                                           |
-| `403` or no MCP access                                         | Verify saved `McpView` permissions on the target Post or Tag and on Language. Save the outer group editor after changing permissions.                                                                                      |
-| Chrome cannot connect but Firefox can                          | Use Firefox to continue. In Chrome, test with a clean profile or temporarily disable content blockers, then reload. A `runner.html` CSP error alone does not identify the connection failure.                              |
-| ChatGPT says it could not confirm the connection               | In browser developer tools, open Network, filter by `connectors`, retry Connect once, and inspect the failed request's status and Response error. Share only the error, not request credentials.                           |
-| Auth0 shows Failed Silent Auth for Luminary                    | Check the Application column. A failure for the CMS application is separate from a ChatGPT attempt; look at ChatGPT's own Login and Exchange events.                                                                       |
-| The draft exists through MCP but is missing in the CMS         | Confirm both post and translation were saved, the CMS uses the same API, English is selected, filters are reset, and the checkout includes undated-draft loading. Reload the CMS and allow its content download to finish. |
+| Symptom                                                        | Check and next step                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `whoami` returns an empty user profile or an unlinked warning  | Check the claim mappings, the Action's deployed code, the exact `mcpDomain` value, and its attachment to Post Login. Confirm you used the CMS account, then obtain a fresh token by reconnecting.                                                                                                                                     |
+| The Action secret contains quotation marks                     | Remove the quotation marks, save and deploy, then reconnect. The URL must match the audience as a plain string.                                                                                                                                                                                                                       |
+| Google sign-in is missing                                      | Promote the Google connection to domain level in the correct tenant. Promoting only the database connection does not enable Google.                                                                                                                                                                                                   |
+| Discovery returns `404`                                        | Check the provider ID, saved MCP toggle and URL, and both allowed paths in the ngrok policy.                                                                                                                                                                                                                                          |
+| ngrok reports an offline endpoint or cannot reach the upstream | Confirm the tunnel and local API are running. Check ngrok's terminal for network or DNS errors.                                                                                                                                                                                                                                       |
+| Sign-in succeeds but the MCP endpoint rejects the token        | Compare the Auth0 MCP API Identifier, CMS MCP URL, and token audience reported in the Auth0 exchange log. Check resource compatibility and any client allowlist.                                                                                                                                                                      |
+| `403` or no MCP access                                         | Verify saved `McpView` permissions on the target Post or Tag and on Language. Save the outer group editor after changing permissions.                                                                                                                                                                                                 |
+| Chrome cannot connect but Firefox can                          | Use Firefox to continue. In Chrome, test with a clean profile or temporarily disable content blockers, then reload. A `runner.html` CSP error alone does not identify the connection failure.                                                                                                                                         |
+| A working ChatGPT connection expires or cannot reconnect       | Follow the [refresh-token checklist](#restore-a-disconnected-chatgpt-connection): check the MCP API's saved Offline Access setting, client grants, requested scopes, and Auth0 discovery metadata; then create a fresh connector after corrections.                                                                                   |
+| OAuth callback returns `OAUTH_OWNER_PROFILE_ID_MISSING`        | This occurred locally with Offline Access disabled; enabling it and creating a fresh connector restored access. Follow the [recovery checks](#restore-a-disconnected-chatgpt-connection). If it persists, retain the callback error and diagnostic ID for support.                                                                    |
+| ChatGPT says it could not confirm the connection               | In browser developer tools, use Network to locate the connection request; a `backend-api` URL filter can help. Inspect its Response for `detail`, `error_code`, or `message`, including on HTTP 200 responses. A status from an image or background request does not diagnose the connection. Share only error text, not credentials. |
+| Auth0 shows Failed Silent Auth for Luminary                    | Check the Application column. A failure for the CMS application is separate from a ChatGPT attempt; look at ChatGPT's own Login and Exchange events.                                                                                                                                                                                  |
+| The draft exists through MCP but is missing in the CMS         | Confirm both post and translation were saved, the CMS uses the same API, English is selected, filters are reset, and the checkout includes undated-draft loading. Reload the CMS and allow its content download to finish.                                                                                                            |
 
 Keep access tokens, refresh tokens, authorization codes, cookies, client secrets, and the
 ngrok authtoken out of screenshots and shared logs.

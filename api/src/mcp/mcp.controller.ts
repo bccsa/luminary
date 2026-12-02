@@ -68,7 +68,9 @@ export class McpController {
     async metadata(@Param("providerId") providerId: string, @Res() reply: FastifyReply) {
         const target = await this.target(providerId);
         if (!target) return reply.code(404).send({ statusCode: 404, message: "Not Found" });
+        // Discovery contains public configuration and must be readable by browser AI clients.
         return reply
+            .header("Access-Control-Allow-Origin", "*")
             .header("Cache-Control", "public, max-age=300")
             .send(protectedResourceMetadata(target.provider, target.settings));
     }
