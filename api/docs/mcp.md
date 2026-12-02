@@ -98,6 +98,8 @@ was.
 | `fetch_text` | The next part of a paginated body |
 | `list_content` | Translations of posts or tags, newest change first, grouped by post/tag |
 | `list_documents` | Documents of one other type (languages, redirects, groups, users, …) |
+| `audit_article` | Read-only comparison of an article's translations: headings, structure, formatting, localised media, missing or duplicate languages |
+| `find_article_matches` | Read-only suggestions for reference articles that may belong with a separately stored translation; evidence and review flags, never an automatic match |
 | `save_post` / `save_tag` | Create a post/tag, or change its groups, tags and settings (not images or media) |
 | `save_translation` | Create a draft translation, or edit one (paginated bodies via `textChunks`) |
 | `set_publish_status` | Publish, schedule, unpublish, set expiry (always confirmed) |
@@ -115,6 +117,101 @@ Server instructions ask AI clients to quote tool error messages and their stated
 directly, rather than substitute a generic failure headline or invent an error code. For
 example, an unavailable confirmation should show the server's explanation and the option
 to make the change in the CMS. The AI client controls the final wording.
+
+## Read-only editorial checks
+
+The first editorial-workflow phase adds observations and candidate discovery. Both tools
+use `McpView` and the existing permission-filtered query services, include readable drafts,
+and count against the MCP rate limit. They do not save proposals, move translations, delete
+articles, or approve changes. `Translate` and `Publish` are not required for these reads.
+
+### Audit an article
+
+Call `audit_article` with a Post ID or one of its translation IDs:
+
+```json
+{
+  "id": "article-id",
+  "referenceLanguage": "eng",
+  "expectedLanguages": ["eng", "fra"]
+}
+```
+
+Languages accept configured codes or IDs. Omit `referenceLanguage` to use the configured
+English language (`en` or `eng`). When no readable English language is configured, supply an
+explicit reference. Omit `expectedLanguages` to check the readable configured languages;
+otherwise this list defines which missing translations to report.
+
+The report includes article and translation versions, parent layout settings, title/summary
+excerpts, text lengths, heading levels, block and formatting counts, and localised media
+presence. It reports empty titles/text, skipped heading levels, missing or duplicate
+languages, and differences from the reference. Duplicate reference translations are reported
+without selecting an arbitrary baseline. Empty text can be intentional for media articles,
+and different formatting can be appropriate for a language; findings are review observations.
+
+The complete stored body is analyzed, including portions beyond `fetch`'s first text page.
+Responses include at most 40 heading excerpts, a 900-character body preview, a 700-character
+summary and a 500-character title. They do not expose internal fields, image/media objects,
+or full link targets. Use `fetch` and every `fetch_text` page to review meaning and title
+alignment; matching heading counts or translated titles do not establish semantic equivalence.
+
+### Find reference article candidates
+
+For a separately stored translation, call `find_article_matches`:
+
+```json
+{
+  "translationId": "french-translation-id",
+  "referenceLanguage": "eng",
+  "limit": 5
+}
+```
+
+Without `candidateIds`, this reads one indexed page of reference-language translations with
+the same post type. Pass the returned `nextCursor` to continue, even when a page has no visible
+candidates. Paging uses `(updatedTimeUtc, _id)` in descending order, so equal timestamps do
+not skip documents. The cursor is bound to the source's relevant content/media version,
+parent and reference language; changes to those require restarting the search. This is a
+live paginated search, not a snapshot of all candidate articles.
+
+For topic-based discovery across languages, have the AI read the source, search using suitable
+English keywords, then pass the returned Post or reference-language translation IDs in `candidateIds`. The
+existing FTS search does not translate keywords between languages:
+
+```json
+{
+  "translationId": "french-translation-id",
+  "candidateIds": ["possible-english-post-id", "another-english-translation-id"]
+}
+```
+
+`candidateIds` and `cursor` cannot be combined. Candidates with unreadable parents or different
+post types are omitted. Results flag whether the source already has a reference translation,
+whether a candidate already has the source language, and whether its reference language is
+duplicated. They include versions and structural differences for later review.
+
+Ranking uses shared tags, shared image collection IDs, identical link targets, matching heading
+levels and similar text lengths. Scores prioritize inspection within the current page only;
+they are not probabilities or proof of equivalent meaning. `requiresSemanticReview` remains
+true and `coverage.exhaustive` remains false. No regrouping decision is made by the server.
+
+Each call accepts at most 10 explicit candidate IDs and a `limit` of 1–10. If explicit reference
+translations exceed that limit, `coverage.explicitCandidatesTruncated` reports the truncation;
+retry with a narrower set of Post or specific reference-translation IDs to inspect the others.
+Analysis is capped at 100 translations
+and four million combined HTML characters. Oversized analyses return an explicit error instead
+of a partial audit; reduce the candidate set/limit or inspect with `fetch`/`fetch_text`.
+
+### Deploy and verify
+
+Deploy the API with `db/designDocs/mcp-article-match-index.json`. Normal startup creates the
+index and registers it for query validation. It covers the reference language, post type,
+timestamp and document ID without changing existing sync indexes or client cursors.
+
+Refresh the AI connector's discovered tool list after deploying. If its interface provides no
+tool refresh control, create a fresh custom connector with the same URL and OAuth settings.
+Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
+for prompts to review the results. CMS approval and article regrouping remain later phases.
 
 ## Limits and logs
 
