@@ -2,10 +2,12 @@
 import type { AclPermission, DocType } from "luminary-shared";
 import { DocumentTextIcon, KeyIcon } from "@heroicons/vue/24/outline";
 import LCombobox from "@/components/forms/LCombobox.vue";
-import { docTypeFilterOptions, permissionFilterOptions } from "../aclFilter";
+import { computed } from "vue";
+import { docTypeFilterOptions, permissionOptionsFor } from "../aclFilter";
 
 const docTypes = defineModel<DocType[]>("docTypes", { required: true });
 const permissions = defineModel<AclPermission[]>("permissions", { required: true });
+const permissionOptions = computed(() => permissionOptionsFor(docTypes.value));
 </script>
 
 <template>
@@ -22,7 +24,7 @@ const permissions = defineModel<AclPermission[]>("permissions", { required: true
             data-test="graph-filter-doc-types"
         />
         <LCombobox
-            :options="permissionFilterOptions"
+            :options="permissionOptions"
             v-model:selected-options="permissions"
             :show-selected-in-dropdown="false"
             :show-selected-labels="false"

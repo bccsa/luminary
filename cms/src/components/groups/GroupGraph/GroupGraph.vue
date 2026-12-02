@@ -31,8 +31,9 @@ import GraphLegend from "./GraphLegend.vue";
 import GraphSettingsMenu from "./GraphSettingsMenu.vue";
 import GraphSearch from "./GraphSearch.vue";
 import GraphAclFilter from "./GraphAclFilter.vue";
-import { isAclFilterActive } from "../aclFilter";
+import { describeAclFilter, isAclFilterActive } from "../aclFilter";
 import { computeEffectiveAccess } from "../effectiveAccess";
+import GraphAccessPanel from "./GraphAccessPanel.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
@@ -94,9 +95,23 @@ const layoutGroups = computed(() =>
 );
 
 // Uses every group, not only the searched ones, so inherited access is not cut off
-const filterAccess = computed(() => {
-    const filter = { types: docTypes.value, permissions: permissions.value };
-    return isAclFilterActive(filter) ? computeEffectiveAccess(props.allGroups, filter) : null;
+const aclFilter = computed(() => ({ types: docTypes.value, permissions: permissions.value }));
+const filterAccess = computed(() =>
+    isAclFilterActive(aclFilter.value)
+        ? computeEffectiveAccess(props.allGroups, aclFilter.value)
+        : null,
+);
+const filterSummary = computed(() => {
+    const access = filterAccess.value;
+    if (!access) return "";
+    const counts = { accessors: access.accessorIds.size, targets: access.targetIds.size };
+    const id = selectedGroupId.value;
+    if (!id) return describeAclFilter(aclFilter.value, counts);
+    return describeAclFilter(aclFilter.value, counts, {
+        name: groupById.value.get(id)?.name ?? id,
+        accessors: access.pairs.filter((pair) => pair.target === id).length,
+        targets: access.pairs.filter((pair) => pair.accessor === id).length,
+    });
 });
 
 const { chartNodes, chartEdges } = useGroupGraphLayout(() => layoutGroups.value, accessGraph, {
@@ -459,6 +474,58 @@ watch(isFullscreen, () => {
                     @click="isFullscreen = false"
                 />
             </div>
+
+            <template v-if="filterAccess">
+                <div
+                    class="pointer-events-none absolute left-3 right-3 top-14 z-30 sm:right-auto sm:max-w-md"
+                >
+                    <p
+                        class="pointer-events-auto inline-block rounded-md bg-white/95 px-3 py-2 text-sm text-zinc-700 shadow-sm ring-1 ring-zinc-200 dark:bg-slate-800/95 dark:text-zinc-200 dark:ring-slate-700"
+                        data-test="graph-filter-summary"
+                    >
+                        {{ filterSummary }}
+                    </p>
+                </div>
+
+                <div
+                    v-if="selectedGroupId"
+                    class="pointer-events-none absolute bottom-24 right-3 top-32 z-30 flex items-start"
+                >
+                    <GraphAccessPanel
+                        :access="filterAccess"
+                        :group-id="selectedGroupId"
+                        :group-by-id="groupById"
+                        @select="selectGroup"
+                        @close="clearFocus"
+                    />
+                </div>
+
+                <dl
+                    class="pointer-events-none absolute bottom-3 right-3 z-30 grid grid-cols-[max-content_1fr] items-center gap-x-2 gap-y-1 rounded-md bg-white/95 px-3 py-2 text-xs text-zinc-600 shadow-sm ring-1 ring-zinc-200 dark:bg-slate-800/95 dark:text-zinc-300 dark:ring-slate-700"
+                    data-test="graph-filter-key"
+                >
+                    <dt>
+                        <span
+                            class="block h-3 w-4 rounded-sm border border-emerald-300 bg-emerald-200 dark:border-emerald-700 dark:bg-emerald-900"
+                        ></span>
+                    </dt>
+                    <dd>Has access</dd>
+                    <dt>
+                        <span
+                            class="block h-3 w-4 rounded-sm border border-zinc-300 bg-white dark:border-slate-600 dark:bg-slate-800"
+                        ></span>
+                    </dt>
+                    <dd>Access applies here</dd>
+                    <dt><span class="block h-0 w-4 border-t border-emerald-600"></span></dt>
+                    <dd>Direct</dd>
+                    <dt>
+                        <span
+                            class="block h-0 w-4 border-t border-dashed border-emerald-600"
+                        ></span>
+                    </dt>
+                    <dd>Inherited</dd>
+                </dl>
+            </template>
 
             <div
                 v-if="shownGroups && layoutGroups.length === 0"

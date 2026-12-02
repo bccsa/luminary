@@ -23,9 +23,11 @@ export type EffectiveAccess = {
     pairs: AccessPair[];
 };
 
-type AccessPair = {
+export type AccessPair = {
     accessor: string;
     target: string;
+    /** Groups the accessor's matching entries are on; the target itself when access is direct */
+    vias: string[];
     directEdgeIds: Set<string>;
     inheritedEdgeIds: Set<string>;
 };
@@ -156,6 +158,7 @@ export function computeEffectiveAccess(groups: GroupDto[], filter: AclFilter): E
             const pair: AccessPair = {
                 accessor,
                 target,
+                vias: [...vias],
                 directEdgeIds: new Set(),
                 inheritedEdgeIds: new Set(),
             };

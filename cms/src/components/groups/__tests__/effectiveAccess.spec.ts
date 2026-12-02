@@ -141,6 +141,7 @@ describe("computeEffectiveAccess", () => {
         expect(sorted(onH.targetIds)).toEqual(["h"]);
         expect(sorted(onH.directEdgeIds)).toEqual(["e-p__g"]);
         expect(sorted(onH.inheritedEdgeIds)).toEqual(["e-g__h"]);
+        expect(onH.pairs.map((pair) => pair.vias)).toEqual([["g"]]);
 
         const fromQ = focusEffectiveAccess(all, "q");
         expect(sorted(fromQ.targetIds)).toEqual(["x"]);

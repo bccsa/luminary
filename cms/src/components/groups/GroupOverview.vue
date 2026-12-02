@@ -20,7 +20,8 @@ import {
     aclFilterLabel as label,
     docTypeFilterOptions as docTypeOptions,
     isAclFilterActive,
-    permissionFilterOptions as permissionOptions,
+    permissionOptionsFor,
+    prunePermissions,
 } from "./aclFilter";
 import { computeEffectiveAccess } from "./effectiveAccess";
 import LCombobox from "@/components/forms/LCombobox.vue";
@@ -136,6 +137,19 @@ const aclFilter = computed(() => ({
     types: queryOptions.value.filterDocTypes,
     permissions: queryOptions.value.filterPermissions,
 }));
+
+const permissionOptions = computed(() => permissionOptionsFor(queryOptions.value.filterDocTypes));
+
+// Permissions the chosen doc types don't offer could never match, so they are dropped
+watch(
+    () => queryOptions.value.filterDocTypes,
+    (types) => {
+        const pruned = prunePermissions(types, queryOptions.value.filterPermissions);
+        if (pruned.length !== queryOptions.value.filterPermissions.length)
+            queryOptions.value.filterPermissions = pruned;
+    },
+    { deep: true },
+);
 
 const effectiveAccess = computed(() => computeEffectiveAccess(editable.value, aclFilter.value));
 
