@@ -9,6 +9,9 @@ languages. Design and rationale: [ADR 0020](../../docs/adr/0020-mcp-server-in-th
 
 - There is one MCP URL per auth provider: `https://<api>/mcp/<providerId>`. Users sign in on that
   provider's login page, with the same account they use for the CMS.
+- The public discovery document at `/.well-known/oauth-protected-resource/mcp/<providerId>`
+  allows cross-origin browser reads. This exposes public sign-in configuration; MCP calls
+  still require a valid token and the caller's permissions.
 - Access is controlled by the **`McpView`** ACL permission. Without it anywhere, a user gets
   `403`. With it, they can read what `McpView` allows, per group and doc type, and change what
   their normal write permissions (Edit, Translate, Publish, Assign) allow on documents they can
@@ -61,7 +64,14 @@ The main identity-provider requirements are:
      known in advance.
 4. Make sure the post-login Action that adds the email and group claims to access tokens also runs
    for the MCP API. Group mappings and user linking depend on them.
-5. Keep access tokens for the MCP API short-lived; the apps refresh them.
+5. Enable and save **Allow Offline Access** on the MCP API, allow **Authorization Code** and
+   **Refresh Token** grants on the registered AI client, and ensure its authorization request
+   includes `offline_access`. The issuer's discovery metadata must advertise refresh support.
+   Keep access tokens short-lived and let the client renew them; tenant-level metadata alone
+   does not confirm that this API will issue refresh tokens.
+
+After correcting refresh-token settings, create a fresh ChatGPT connector and verify it.
+See the guide's [connection recovery checklist](../../docs/guides/mcp-chatgpt-setup.md#restore-a-disconnected-chatgpt-connection).
 
 ## Connecting an AI app
 
@@ -120,6 +130,8 @@ to make the change in the CMS. The AI client controls the final wording.
 | `404` from the MCP URL or its metadata | MCP isn't enabled on the provider, or its MCP settings are invalid |
 | `503` with `Retry-After` | The API couldn't check the token (database or the provider's key server unreachable); the app keeps its sign-in and retries |
 | Sign-in succeeds but every request is `401` | The token's `aud` isn't the MCP URL (API identifier mismatch, or the `resource` parameter isn't honoured), or the client id isn't in *Allowed client IDs* |
+| ChatGPT disconnects after initial access or cannot finish reconnecting | Verify saved Offline Access on the MCP API, client refresh-token grants, requested scopes, and issuer metadata; recreate the connector after corrections. See the [recovery checklist](../../docs/guides/mcp-chatgpt-setup.md#restore-a-disconnected-chatgpt-connection). |
+| ChatGPT OAuth callback returns `OAUTH_OWNER_PROFILE_ID_MISSING` | Local recovery succeeded after enabling Offline Access on the MCP API and creating a fresh connector. The exact error meaning is undocumented; check refresh configuration, then use the callback diagnostic ID for support if it persists. |
 | `403` "no MCP access" | The user has no `McpView`; or the access-token claims the group mappings rely on are missing for the MCP API |
 | Content reads return `403` | `McpView` on Post/Tag but not on any Language |
 | "needs your confirmation, which this app can't ask for" | The app doesn't support elicitation; make the change in the CMS |

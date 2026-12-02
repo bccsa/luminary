@@ -274,6 +274,7 @@ describe("McpController (HTTP + MCP tools)", () => {
         }).compile();
 
         app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+        app.enableCors({ origin: ["http://localhost:4175"] });
         await app.init();
         await app.getHttpAdapter().getInstance().ready();
         // Let QueryService load its language cache.
@@ -338,6 +339,19 @@ describe("McpController (HTTP + MCP tools)", () => {
         (await client.callTool({ name, arguments: args })) as any;
 
     describe("HTTP contract", () => {
+        it("allows browser clients outside the CMS CORS allowlist to read public discovery metadata", async () => {
+            const res = await app.inject({
+                method: "GET",
+                url: "/.well-known/oauth-protected-resource/mcp/prov-1",
+                headers: { origin: "https://chatgpt.com" },
+            });
+            expect(res.statusCode).toBe(200);
+            expect(res.headers["access-control-allow-origin"]).toBe("*");
+            expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
+            expect(res.json().resource).toBe(RESOURCE);
+            expect(resolveForMcp).not.toHaveBeenCalled();
+        });
+
         it("serves RFC 9728 metadata for an MCP-enabled provider", async () => {
             const res = await app.inject({
                 method: "GET",
@@ -368,8 +382,14 @@ describe("McpController (HTTP + MCP tools)", () => {
         });
 
         it("challenges a request without a token", async () => {
-            const res = await app.inject({ method: "POST", url: "/mcp/prov-1", payload: {} });
+            const res = await app.inject({
+                method: "POST",
+                url: "/mcp/prov-1",
+                headers: { origin: "https://chatgpt.com" },
+                payload: {},
+            });
             expect(res.statusCode).toBe(401);
+            expect(res.headers["access-control-allow-origin"]).toBeUndefined();
             expect(res.headers["www-authenticate"]).toBe(
                 'Bearer resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/prov-1"',
             );
