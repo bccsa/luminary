@@ -1,19 +1,23 @@
 # Set up Luminary MCP with Auth0 and ChatGPT
 
-This guide connects a local Luminary installation to ChatGPT so you can search documents,
-read their contents, and create or edit drafts using your existing CMS permissions. It
-covers the API, a public development URL through ngrok, Auth0 sign-in, CMS access, and the
-ChatGPT plugin.
+This guide connects Luminary to ChatGPT so you can search documents, read their contents,
+and create or edit drafts using your existing CMS permissions. It covers local development
+through ngrok and production using the HTTPS address of your hosted API.
 
 MCP means **Model Context Protocol**: the interface ChatGPT uses to call Luminary's tools.
 The MCP server is already part of the Luminary API. Setting up the connection does not
 require creating another server application.
 
-Follow the numbered steps in order. Menu labels can vary between Auth0 and ChatGPT versions.
+Choose the section for your environment:
+
+- **Local development:** follow [steps 1 through 14](#1-start-the-local-api-and-cms).
+- **Deployment maintainers:** follow [Production setup](#production-setup) to enable MCP on the hosted API.
+
+Menu labels can vary between Auth0 and ChatGPT versions.
 
 ## Before you start
 
-You need:
+For the local setup, you need:
 
 - A working local Luminary API, CMS, and CouchDB database, with dependencies installed.
 - Administrator access to the Auth0 tenant used by that CMS.
@@ -536,6 +540,227 @@ same MCP settings to that registration and sign in again through ChatGPT.
 
 After changing an Action or its configuration, deploy the change and reconnect the ChatGPT
 account to obtain a fresh token. Tokens issued earlier retain their original claims.
+
+## Production setup
+
+These instructions are for the team managing Luminary's production deployment. They assume
+the API, CMS, database, and sign-in system are already hosted. Deploy MCP as part of the
+existing API and expose it through the production HTTPS gateway.
+
+You will need access to the release pipeline, gateway configuration, production secrets,
+and operational logs. Coordinate the authentication and permission steps with the Auth0,
+CMS, and ChatGPT workspace administrators if those systems have separate owners.
+
+The production gateway replaces ngrok's role in the local setup:
+
+```text
+Local:       ChatGPT → ngrok public URL → ngrok on your computer → local API
+Production:  ChatGPT → production HTTPS gateway → hosted Luminary API
+```
+
+Production does not depend on a developer's computer or an ngrok tunnel.
+
+### P1 Record the deployment configuration
+
+Record these values from the existing deployment before configuring MCP:
+
+| Value                               | Example                                                   |
+| ----------------------------------- | --------------------------------------------------------- |
+| Production API address              | `https://api.example.com`                                 |
+| Production CMS address              | `https://cms.example.com`                                 |
+| Production auth provider ID         | The production AuthProvider document's `_id`              |
+| Production identity provider domain | The domain already used by the production CMS             |
+| Production CMS API audience         | The existing audience configured on the CMS auth provider |
+| API gateway or hosting platform     | The service that forwards public requests to the API      |
+| Internal API upstream               | The address and port reachable from the gateway           |
+
+These are examples, not the actual addresses of your installation. The production CMS's
+`VITE_API_URL` build setting identifies the API address it uses. Confirm its public
+reachability and how the gateway routes requests to the internal API upstream.
+
+For an API hosted at the root of `https://api.example.com`, the MCP URL is:
+
+```text
+https://api.example.com/mcp/<production-provider-id>
+```
+
+When the production provider has no saved MCP configuration, the CMS suggests this URL
+from its API address and provider ID. Use the actual production ID; do not assume that it
+matches the development provider.
+
+**Checkpoint:** the deployment configuration identifies the public endpoints, internal upstream,
+production identity provider, CMS audience, and provider ID.
+
+### P2 Deploy the MCP code using the existing release process
+
+1. Deploy the API version containing the MCP server.
+2. Deploy the CMS version containing its MCP settings and permission controls.
+3. Confirm that the normal CMS sign-in and content operations still work.
+
+The API must deploy before the CMS because an older API may reject the new `McpView`
+permission. MCP stays unavailable for a provider until its configuration is enabled.
+
+Reuse the existing production `ENCRYPTION_KEY` and keep it consistent across API instances.
+It signs MCP confirmation state and is also used for other encrypted Luminary data; MCP
+setup does not require replacing it. Keep the MCP rate limiter enabled and retain access
+to the API's operational logs.
+
+**Checkpoint:** the deployed API and CMS contain the MCP feature, with production secrets configured.
+
+### P3 Route public requests to the hosted API
+
+If the production API already has a public HTTPS address, its domain and certificate can
+usually be reused. When its gateway already forwards all API paths, no new forwarding rule
+may be necessary. If it forwards only specific paths, add these two routes:
+
+```text
+/mcp/<production-provider-id>
+/.well-known/oauth-protected-resource/mcp/<production-provider-id>
+```
+
+The first route serves MCP calls. The second publishes the information ChatGPT needs to
+find the sign-in provider. Public reachability still requires Auth0 authentication for MCP
+calls, followed by Luminary's permission checks.
+
+If the API is private, provision a public HTTPS endpoint in your hosting platform or proxy.
+Configure its DNS, certificate, and forwarding for these routes. Keep the API upstream and
+database on the internal network; route requests through the gateway.
+
+#### Example for a deployment using Nginx
+
+The following is an illustrative fragment for the **existing API hostname's HTTPS server
+block**, after its domain and certificate are configured. It forwards to an API listening
+on the same host at port `3000`:
+
+```nginx
+location ^~ /mcp/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 300s;
+}
+
+location ^~ /.well-known/oauth-protected-resource/mcp/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_cache off;
+}
+```
+
+The `proxy_pass` address must match the real upstream API. If the proxy and API run in
+different containers or machines, use the API's internal service address and configured
+port instead of `127.0.0.1:3000`. These rules belong to the API's gateway; the CMS frontend's
+Nginx configuration is not necessarily that gateway.
+
+The example preserves the request path and authorization header and avoids buffering or
+caching MCP responses. Validate the complete gateway configuration before reloading it.
+For Nginx, run `nginx -t` in the deployment environment, then reload through your normal
+release process. For other gateways, apply the equivalent routing settings. See the
+[Nginx proxy module reference](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
+
+These examples assume the API has its own hostname with no path prefix. If it is mounted
+under a prefix such as `/api`, also check the discovery URL emitted in `WWW-Authenticate`
+and map that exact public URL to Luminary's discovery route.
+
+Before enabling the provider, its MCP routes can return `404`; the public response checks
+in P6 apply after configuration is saved.
+
+### P4 Configure authentication for the production MCP URL
+
+Use the identity provider already used by the production CMS. For Auth0, configure the MCP
+API within that production tenant. Auth0 recommends isolating development and production
+environments; the local development tenant is not a substitute for the existing production
+sign-in system. See [Auth0 environment guidance](https://auth0.com/docs/get-started/auth0-overview/create-tenants/set-up-multiple-environments).
+
+Follow the Auth0 instructions in [steps 5 through 8](#5-create-the-mcp-api-in-auth0), using
+production values throughout:
+
+1. Register a separate MCP API whose Identifier is the full **production** MCP URL and
+   whose signing algorithm is `RS256`.
+2. Enable resource parameter compatibility, the chosen client registration method, and
+   access to the production CMS sign-in connection.
+3. Configure user-delegated access and refresh-token support for the intended AI clients.
+   The local example's `All` setting covers current and future Auth0 API permissions;
+   use explicit client grants if production policy requires restricting individual clients.
+4. Add the production MCP URL to the account claims Action. For the example Action, set
+   `mcpDomain` to that full URL without quotation marks.
+5. Replace the example development audience in the Action with the production CMS audience.
+   Preserve the production provider's existing claim namespace and user mappings.
+6. Deploy the Action and ensure it is attached to the production Post Login trigger.
+
+**Checkpoint:** the Action supports both the production CMS audience and the distinct production MCP audience.
+
+### P5 Enable the production provider and grant editor access
+
+In the production CMS:
+
+1. Confirm intended editors have explicit membership of the appropriate groups.
+2. Ensure privileged groups such as Super Admins are not assigned through global defaults.
+3. Grant `McpView` for the intended Post or Tag groups and Language access, as described in
+   [step 9](#9-grant-mcp-access-in-the-cms). Save each outer group editor.
+4. Open the production auth provider and enable **AI connector (MCP)**.
+5. Set the **MCP URL** to the full production endpoint and **CMS URL** to the public production
+   CMS address.
+6. Set **Allowed client IDs** according to your registration approach: leave it empty for
+   the automatic registration path, or use the intended AI client IDs for an explicit allowlist.
+7. Save and copy the URL from **Settings → AI connector (MCP)**.
+
+Existing CMS Edit, Translate, and Publish permissions remain relevant to the actions
+that use them. Enabling MCP does not require granting every editor administrator membership.
+
+**Checkpoint:** the production CMS shows the intended public MCP URL and editor access is scoped correctly.
+
+### P6 Verify reachability and authentication
+
+From a computer outside the hosting server's private network, substitute the real production
+address and provider ID in these commands:
+
+```bash
+curl --include 'https://api.example.com/.well-known/oauth-protected-resource/mcp/<production-provider-id>'
+curl --include 'https://api.example.com/mcp/<production-provider-id>'
+```
+
+Expected results:
+
+| Request                      | Expected result                                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Discovery document           | HTTP `200` and JSON containing the production MCP `resource` URL and production authorization server. |
+| MCP endpoint without a token | HTTP `401` and a `WWW-Authenticate` header pointing to the correct discovery URL.                     |
+
+A `401` here is the expected sign-in requirement. If you receive a website's HTML page,
+a gateway error, or the wrong discovery address, correct the routing before connecting ChatGPT.
+
+**Checkpoint:** both public routes reach the production API and advertise the correct sign-in provider.
+
+### P7 Validate the integration and hand it over to editors
+
+1. Coordinate with the ChatGPT workspace administrator to register the production endpoint
+   using [step 12](#12-create-and-connect-the-chatgpt-plugin). Use a distinct name such as
+   **Luminary Production** and complete the workspace's installation or publishing process.
+2. Connect a designated editor test account using its normal production CMS sign-in.
+3. Run `whoami` and confirm the returned identity and permissions match that CMS account.
+4. Search and fetch an article the account is permitted to read.
+5. Create or edit an agreed test draft and verify the result in the production CMS.
+6. Repeat access checks with a restricted account to confirm unauthorized reads and writes
+   are refused. Review the API logs for errors during these checks.
+7. Provide editors with the production connector name, connection instructions, supported
+   operations, known limitations, and the support contact for access or connection issues.
+
+After handover, editors connect their own accounts using their normal production CMS login.
+They do not need deployment access, ngrok, or Auth0 dashboard access. Workspace
+publishing and availability follow [ChatGPT's custom MCP connection settings](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+
+The current client's confirmation capabilities still determine whether it can perform live
+changes. A production HTTPS address does not change `canConfirmLiveChanges`. When it is
+`false`, editors can continue permitted draft work and make live changes in the CMS.
+The proposed CMS approval queue is a separate feature, not part of this setup.
+
+**Checkpoint:** production identity, permitted operations, and access restrictions have been
+verified, and editors have the information needed to connect and request support.
 
 ## Troubleshooting
 
