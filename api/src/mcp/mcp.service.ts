@@ -35,7 +35,7 @@ const INSTRUCTIONS =
     "Changes to published content, redirects and languages need user confirmation. " +
     "Article text is HTML (p, br, h1-h6, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, a). " +
     "Use audit_article and find_article_matches for read-only editorial checks. Candidate scores are heuristics, never proof of matching meaning; review full text before recommending regrouping. " +
-    "Use propose_translation_change for edits that need editor review. Proposals stay pending and do not change articles; never report a proposal as an applied edit or approval.";
+    "Use propose_translation_change for edits that need editor review. Submission leaves the article unchanged; editors approve and apply or reject proposals in the CMS. Report the returned status accurately; MCP cannot approve proposals.";
 
 /** Session of the request a server instance serves, passed through the SDK as `authInfo.extra`. */
 function sessionOf(ctx: { authInfo?: { extra?: Record<string, unknown> } } | undefined) {

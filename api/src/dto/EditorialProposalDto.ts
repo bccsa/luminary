@@ -13,7 +13,7 @@ export type EditorialFieldChange = {
     after: string;
 };
 
-/** Server-created, immutable pending proposal, never a normal change-request DTO. */
+/** Server-created proposal; its suggested values stay immutable during review. */
 export class EditorialProposalDto extends _baseDto {
     /** Internal discriminator, excluded from ordinary reads and replication. */
     @Expose()
@@ -27,9 +27,18 @@ export class EditorialProposalDto extends _baseDto {
     /** Server submission time in milliseconds since the Unix epoch. */
     @Expose()
     createdTimeUtc: number;
-    /** Pending proposals cannot be approved or applied in this phase. */
+    /** Review lifecycle; applying may be retried after an interrupted request. */
     @Expose()
-    status: "pending";
+    status: "pending" | "applying" | "applied" | "rejected";
+    /** Luminary editor who reviewed the proposal. */
+    @Expose()
+    reviewedBy?: string;
+    /** Server review time in milliseconds since the Unix epoch. */
+    @Expose()
+    reviewedTimeUtc?: number;
+    /** Optional explanation of the review decision. */
+    @Expose()
+    reviewComment?: string;
     /** Existing Content document to which the proposed edits belong. */
     @Expose()
     targetId: string;

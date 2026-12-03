@@ -85,10 +85,16 @@ pending edit separately from article content. The singleton `EditorialProposalSe
 these records; they are excluded from ordinary reads, change requests and replication. The
 record captures the authenticated author/provider, reason, before/after values and base
 versions. Reads recheck current and original article/language scopes. Listing and inspection
-are available through MCP; approval and applying edits belong to a subsequent CMS review
-phase. Proposal submission does not bypass live-change confirmation, because it cannot change
-an article. Existing direct-write tools retain their behavior; a future automatic routing
-policy must consider semantic and structural risk as well as edit size.
+are available through MCP. Editors approve and apply or reject through dedicated CMS
+endpoints using CmsView/Translate and Publish for published content. MCP cannot call these
+decisions. Applying reuses content validation/processing, checks the source context and
+conditionally saves the checked CouchDB revision without conflict retry. It preserves dates,
+publication status and sibling dates. Proposal state progresses through pending/applying to
+applied, or pending to rejected. A server-owned receipt on the article recovers interrupted
+finalization without reapplying an edit. Proposal submission does not bypass live-change
+confirmation, because submission cannot change an article. Existing direct-write tools retain
+their behavior; a future automatic routing policy must consider semantic and structural risk
+as well as edit size. See the [review contract](../../api/docs/mcp.md#cms-proposal-review).
 
 **Rate limit and audit.** A dedicated per-identity limiter counts every tool call (default on,
 `MCP_RATE_LIMIT_*`), keyed only on the verified identity. Every write logs one structured line

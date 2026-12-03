@@ -616,13 +616,48 @@ article. Refresh the connector's tools after updating and restarting the API. Co
 You need **Translate** permission for both the article's Post group and the specific Language
 group. A proposal for published content also leaves it unchanged. The server saves proposals
 in the database; they survive an API restart and are visible to other permitted editors
-using the same provider. This phase lists them through MCP. The CMS proposal list and
-approve/reject controls come next, so they will not appear as new drafts in Posts.
+using the same provider. Use **Article proposals** in the CMS to review them. They are
+separate records and do not appear as new drafts in Posts.
 
 All explicit proposals wait for review. The existing tools for directly saving drafts and
 confirming live edits continue to work. Automatic routing based on edit size is not enabled
 in this phase. Moving translations and deleting duplicate articles remain later work.
 See the [proposal contract](../../api/docs/mcp.md#editorial-change-proposals) for limits.
+
+## Review and apply a proposal in the CMS
+
+1. Open the CMS connected to the same API and sign in with the provider used for the
+   proposal. Select **Article proposals** in the sidebar, or follow its `reviewUrl` from
+   the AI response. For local development the list is at
+   `http://localhost:4175/editorial-proposals`.
+2. Choose **Pending** in the status filter and open the proposal. Use **Load more** if it
+   is not on the loaded pages. The page may need to pass a page of inaccessible records.
+3. Read the reason and compare **Before** with **Proposed** for every field. If the body
+   changed, the page retrieves all of it before enabling approval. Use **Show formatting
+   markup** to inspect headings, links and formatting in the HTML.
+4. To accept it, select **I have reviewed all proposed changes…**, then **Approve and apply**.
+   This immediately saves the edit. A published article is updated immediately, so the
+   reviewer must also have **Publish** permission. Publication state and dates stay the same.
+5. Open the article and verify the saved result. The proposal now appears under **Applied**
+   and records who reviewed it and when. ChatGPT can read the same outcome with
+   `get_change_proposal`; it cannot approve the proposal itself.
+6. To decline another proposal, enter a review comment and select **Reject proposal**.
+   Confirm it appears under **Rejected** and the article remains unchanged.
+
+For a conflict test, create a fresh proposal, then change its article in the CMS before
+approving. Refresh the proposal: it should warn that the article changed and prevent
+approval. Request a new proposal based on the current article, or reject the old one.
+
+If approval is interrupted, reload the proposal. **Approval in progress** means the server
+has not confirmed the final outcome. Use **Finish approval** to recover it. The server
+checks whether the edit was already saved before retrying, so it preserves any subsequent
+article edits. An approval that has not yet written can be retried by the editor who
+started it. Keep the API and CMS online during review.
+
+Reviewers use their existing **CMS View**, **Translate** and, for published articles,
+**Publish** permissions. They do not need MCP access. Users may review their own proposals
+when those permissions allow it. Moving translations and deleting duplicate articles are
+not part of this review phase.
 
 ## Restarting development later
 

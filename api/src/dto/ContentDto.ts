@@ -20,6 +20,10 @@ import { MediaDto } from "./MediaDto";
  * Database structured Content object
  */
 export class ContentDto extends _contentBaseDto {
+    /** Server-owned receipt for recovering an interrupted editorial approval. */
+    @IsOptional()
+    @Expose()
+    editorialApproval?: { proposalId: string; reviewedBy: string; reviewedTimeUtc: number };
     @IsNotEmpty()
     @IsString()
     @Expose()

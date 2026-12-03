@@ -13,7 +13,7 @@ const cursorSchema = z
     })
     .strict();
 
-/** Pending proposals are saved separately; none of these tools applies an article edit. */
+/** Proposals are saved separately; approval and application are available only in the CMS. */
 export function registerProposalTools(server: McpServer, env: ToolEnv) {
     const caller = {
         user: env.session.user,
@@ -21,6 +21,14 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
         readOptions: { mcp: true },
     };
     const proposals = env.deps.editorialProposalService;
+    const withReviewLink = <T extends { id: string }>(proposal: T) => ({
+        ...proposal,
+        ...(env.session.settings.cmsUrl
+            ? {
+                  reviewUrl: `${env.session.settings.cmsUrl.replace(/\/$/, "")}/editorial-proposals/${proposal.id}`,
+              }
+            : {}),
+    });
     defineTool(
         server,
         env,
@@ -28,7 +36,7 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
         {
             title: "Submit an article edit for review",
             description:
-                "Save a pending proposal for an existing article translation, leaving the article unchanged. Fetch the current translation first and provide its version, the changed fields only, and a reason. Use this when an editor should review a substantial, structural or published-content edit. Translate permission on the article and language is required. Dates, publication state, parent/language changes and deletion are not supported. Identical retries return the original proposal. This does not approve, publish, or apply anything; editor approval controls come in a later phase.",
+                "Save a pending proposal for an existing article translation, leaving the article unchanged. Fetch the current translation first and provide its version, the changed fields only, and a reason. Use this when an editor should review a substantial, structural or published-content edit. Translate permission on the article and language is required. Dates, publication state, parent/language changes and deletion are not supported. Identical retries return the original proposal. Editors approve and apply or reject proposals in the CMS; MCP cannot approve them.",
             inputSchema: proposalInputSchema,
             annotations: {
                 readOnlyHint: false,
@@ -47,7 +55,7 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
                 targetId: result.targetId,
                 duplicate: result.duplicate,
             });
-            return toolResult(result);
+            return toolResult(withReviewLink(result));
         },
     );
     defineTool(
@@ -63,7 +71,8 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
                 .strict(),
             annotations: readOnly,
         },
-        async (args) => toolResult(await proposals.get(caller, args.id, args.textPage)),
+        async (args) =>
+            toolResult(withReviewLink(await proposals.get(caller, args.id, args.textPage))),
     );
     defineTool(
         server,
@@ -87,7 +96,7 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
                 throw new ToolError("That proposal cursor belongs to a different provider");
             const result = await proposals.list(caller, args.limit, after);
             return toolResult({
-                proposals: result.proposals,
+                proposals: result.proposals.map(withReviewLink),
                 ...(result.next
                     ? {
                           nextCursor: encodeCursor({

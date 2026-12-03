@@ -214,14 +214,15 @@ timestamp and document ID without changing existing sync indexes or client curso
 Refresh the AI connector's discovered tool list after deploying. If its interface provides no
 tool refresh control, create a fresh custom connector with the same URL and OAuth settings.
 Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
-for prompts to review the results. CMS approval and article regrouping remain later phases.
+for prompts to review the results. Editors can review proposed edits in the CMS; article
+regrouping remains a later phase.
 
 ## Editorial change proposals
 
 The second workflow phase adds persistent proposals for **existing Post translations**. A
-proposal is a request for editor review, not a saved article edit. Every proposal remains
-`pending`; approval, rejection and applying edits will be implemented with the CMS review
-workflow. Moving translations, changing publication state or dates, and deleting articles
+proposal is a request for editor review. Submission creates a `pending` record without
+changing the article. The CMS review phase adds approval/application and rejection.
+Moving translations, changing publication state or dates, and deleting articles
 are outside this proposal contract.
 
 1. Fetch the translation and read all its text pages.
@@ -231,8 +232,9 @@ are outside this proposal contract.
    the same allowlist as article saves. A complete body is limited to 900,000 characters;
    proposals for larger existing bodies must be reviewed in the CMS. Slugs use lowercase
    letters, digits and hyphens.
-3. Keep the returned proposal `id`. `applied: false` explicitly means the article has not
-   changed. An identical retry against the same source, parent scope and author returns
+3. Keep the returned proposal `id` and open `reviewUrl` when a CMS URL is configured.
+   `applied: false` means the proposal is not confirmed as applied; an `applying` status
+   requires recovery before the outcome is known. An identical submission retry against the same source, parent scope and author returns
    that proposal instead of creating a duplicate or replacing it.
 4. Use `get_change_proposal` with `id`. Non-body fields include exact before/after values;
    an originally absent field has `before: null`. If body text changed, fetch every `textPage`
@@ -257,14 +259,14 @@ Example tool arguments (replace the translation ID and version with current valu
 Submitting and reading proposals require a linked Luminary user, readable target and parent,
 and existing `Translate` permission on both the article and its language. The submitting
 provider and user ID are taken from verified authentication. Proposals for published text
-may be submitted without `Publish`: submission cannot publish or change that text. Future
-application must check the applying editor's current permissions separately.
+may be submitted without `Publish`: submission cannot publish or change that text.
+Application checks the applying editor's current permissions separately.
 
 Each record retains the original groups and language scope. Reads require both original
 and current access; a proposal is hidden after access loss, even if its ID is known. Current
 source/parent revisions, editable versions, language and media context are compared with the
 submission fingerprint to report `stale`. Staleness never modifies the stored before/after
-values. This is evidence for the future review flow, not permission to apply an old patch.
+values. An outdated pending proposal cannot be applied; prepare a new one from the current article.
 
 `changedCharacters` estimates the span between the first and last changed characters per
 field. It is conservative for separated edits and is not a semantic assessment. `impact`
@@ -279,6 +281,64 @@ socket updates exclude proposals. Existing client sync contracts therefore remai
 (ADR 0005). A proposal insert never runs the article-processing pipeline or creates public
 edit-history records containing the proposed text. Restart the API after adding the index
 asset, then refresh the connector's discovered tools.
+
+## CMS proposal review
+
+Open **Article proposals** in the CMS sidebar, or `/editorial-proposals/<proposal-id>`.
+The page lists proposals by status, compares complete before/after values and loads every
+changed body page before offering approval. Body text is rendered as escaped text; a toggle
+shows the original formatting markup. Neither the reason nor article HTML can execute code
+in the review page. Rejection requires a comment; approval requires explicit confirmation.
+
+The dedicated CMS endpoints use the normal CMS API audience and `AuthGuard`:
+
+| Request | Purpose |
+|---|---|
+| `GET /editorial-proposals?apiVersion=0.0.0&limit=20&cursor=…` | Bounded provider-scoped list; follow `nextCursor` even after an empty filtered page |
+| `GET /editorial-proposals/<id>?apiVersion=0.0.0&textPage=0` | Complete metadata, review permissions, conditional `reviewVersion`, non-body changes and one body page |
+| `POST /editorial-proposals/<id>/review` | `{apiVersion, version: reviewVersion, decision: "apply" or "reject", comment}` |
+
+The CMS detail request adds `fullText=true` on page zero and receives both complete body
+values in one response. The proposal body-size limits still apply. This avoids repeatedly
+reading the same large proposal and source documents for a full CMS comparison. MCP tools
+retain bounded 20,000-character pages and cannot request this CMS option.
+
+Provider and reviewer IDs come from verified CMS authentication; unknown decision fields
+are rejected. Responses are `no-store` and these actions use a per-identity rate-limit bucket.
+They run immediately online, outside the offline change queue. Interactive HTTP errors retain
+the server message, including outdated-version and permission failures.
+
+Review requires a linked user, `CmsView` and `Translate` on the original and current article
+and language scopes. A reviewer needs no `McpView`. Applying a change to published content
+also requires `Publish`; the normal change-request validation runs again, including the
+existing all-translations permission check for linked-date articles. Existing permissions
+also allow the proposer to review their own proposal; there is no separate approver role.
+
+Approval applies only the recorded translation fields. Publication state and dates remain
+unchanged, and sibling dates are not propagated by an editorial approval. Processing still
+sanitizes HTML, validates slugs, computes FTS/word counts and records the applying editor.
+A slug collision that would force draft status or silently rename the slug stops the
+approval. Slug reversions that remove an existing redirect require the normal article editor.
+
+The server conditionally changes `pending` to `applying` before writing, so simultaneous
+approve/reject decisions cannot both succeed. It rechecks the article/parent fingerprint
+immediately before saving and writes the target with the checked CouchDB `_rev`, with
+conflict retries disabled. A newer article revision therefore prevents this proposal from
+overwriting that edit. Related documents are not part of a multi-document transaction.
+
+CouchDB cannot commit a proposal record and an article atomically. The article write includes
+a server-owned `editorialApproval` receipt. Ordinary saves preserve it. If saving the final
+proposal status fails after the article was written, retrying approval uses that receipt to
+finish the status update without applying the patch again or overwriting later CMS edits.
+Another proposal cannot replace an unresolved receipt, and deletion of that translation
+waits for approval recovery. For an uncertain failure, retain `applying`, reload and use
+**Finish approval**; the initiating reviewer can retry an operation that has not yet written.
+The final states are `applied` and `rejected`, with reviewer, time and comment retained.
+
+Deploy all API instances with this review implementation before enabling the updated CMS.
+Existing pending proposals require no migration. MCP can submit/list/inspect proposals and
+report their current outcome; approval endpoints are not exposed as MCP tools. Automatic
+routing of direct saves by edit size and article regrouping remain separate work.
 
 ## Limits and logs
 

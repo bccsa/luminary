@@ -105,6 +105,8 @@ export type UserDto = ContentBaseDto & {
 export type AffinityMap = Record<Uuid, number>;
 
 export type ContentDto = ContentBaseDto & {
+    /** Server-owned receipt for recovering an interrupted editorial approval. */
+    editorialApproval?: { proposalId: string; reviewedBy: string; reviewedTimeUtc: number };
     parentId: Uuid;
     language: Uuid;
     status: PublishStatus;
@@ -413,7 +415,7 @@ export type EditorialFieldChange = {
     after: string;
 };
 
-/** Server-created, immutable pending proposal, never a normal change-request DTO. */
+/** Server-created proposal; its suggested values stay immutable during review. */
 export type EditorialProposalDto = BaseDocumentDto & {
     /** Internal discriminator, excluded from ordinary reads and replication. */
     type: DocType.EditorialProposal;
@@ -423,8 +425,14 @@ export type EditorialProposalDto = BaseDocumentDto & {
     createdBy: string;
     /** Server submission time in milliseconds since the Unix epoch. */
     createdTimeUtc: number;
-    /** Pending proposals cannot be approved or applied in this phase. */
-    status: "pending";
+    /** Review lifecycle; applying may be retried after an interrupted request. */
+    status: "pending" | "applying" | "applied" | "rejected";
+    /** Luminary editor who reviewed the proposal. */
+    reviewedBy?: string;
+    /** Server review time in milliseconds since the Unix epoch. */
+    reviewedTimeUtc?: number;
+    /** Optional explanation of the review decision. */
+    reviewComment?: string;
     /** Existing Content document to which the proposed edits belong. */
     targetId: string;
     /** Article parent at submission, retained for access and conflict checks. */
@@ -451,4 +459,61 @@ export type EditorialProposalDto = BaseDocumentDto & {
     changedCharacters: number;
     /** Published content needs live-change review regardless of edit size. */
     impact: "draft" | "published";
+};
+
+/** Public metadata returned by the dedicated proposal endpoints. */
+export type EditorialProposalSummary = Pick<
+    EditorialProposalDto,
+    | "status"
+    | "targetId"
+    | "parentId"
+    | "language"
+    | "createdBy"
+    | "createdTimeUtc"
+    | "reason"
+    | "baseVersion"
+    | "changedFields"
+    | "changedCharacters"
+    | "impact"
+    | "reviewedBy"
+    | "reviewedTimeUtc"
+    | "reviewComment"
+> & {
+    /** Proposal UUID, distinct from the article and translation IDs. */
+    id: string;
+    /** Current article title, displayed as plain text. */
+    title: string;
+    /** Article subtype used when linking to the editor. */
+    postType?: PostType;
+    /** Language code used when linking to the editor. */
+    languageCode?: string;
+    /** Human-readable language name. */
+    languageName?: string;
+    /** Conditional token required on review decisions. */
+    reviewVersion: string;
+    /** Whether the original article context has changed before application. */
+    stale: boolean;
+    /** Whether the proposal edit was applied successfully. */
+    applied: boolean;
+    /** Server guidance about the current workflow state. */
+    nextStep: string;
+    /** Whether the verified CMS editor may apply this proposal now. */
+    canApply?: boolean;
+    /** Whether the verified CMS editor may reject this proposal now. */
+    canReject?: boolean;
+    /** Optional follow-up guidance after a completed edit. */
+    warning?: string;
+};
+
+export type EditorialProposalDetail = EditorialProposalSummary & {
+    /** Before/after values of changed non-body fields. */
+    changes: Partial<Record<EditorialField, EditorialFieldChange>>;
+    /** One page of changed body HTML; concatenate fragments in order for the complete diff. */
+    text?: {
+        page: number;
+        totalPages: number;
+        format: "html-fragment";
+        before: string | null;
+        after: string;
+    };
 };

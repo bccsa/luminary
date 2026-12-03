@@ -4,11 +4,14 @@ import {
     ConflictException,
     NotFoundException,
     ServiceUnavailableException,
+    ForbiddenException,
 } from "@nestjs/common";
 import { EditorialCaller, EditorialProposalService } from "./editorialProposal.service";
 import { AclPermission, DocType } from "../enums";
 import { docVersion } from "../mcp/mcpDocs";
 import { validateChangeRequest } from "../changeRequests/validateChangeRequest";
+import { processChangeRequest } from "../changeRequests/processChangeRequest";
+jest.mock("../changeRequests/processChangeRequest", () => ({ processChangeRequest: jest.fn() }));
 
 describe("EditorialProposalService (no external services)", () => {
     let docs: Map<string, any>;
@@ -52,9 +55,11 @@ describe("EditorialProposalService (no external services)", () => {
                 docs: docs.has(id) ? [structuredClone(docs.get(id))] : [],
             })),
             insertDoc: jest.fn(async (doc) => {
-                if (docs.has(doc._id)) throw new Error("Conflict");
-                docs.set(doc._id, structuredClone(doc));
-                return { ok: true, id: doc._id };
+                const existing = docs.get(doc._id);
+                if (existing && doc._rev !== existing._rev) throw new ConflictException("Conflict");
+                const rev = `${existing ? Number.parseInt(existing._rev) + 1 : 1}-test`;
+                docs.set(doc._id, { ...structuredClone(doc), _rev: rev });
+                return { ok: true, id: doc._id, rev };
             }),
             executeFindQuery: jest.fn(async (q) => {
                 let found = [...docs.values()].filter(
@@ -96,10 +101,12 @@ describe("EditorialProposalService (no external services)", () => {
                     g1: {
                         [DocType.Post]: {
                             [AclPermission.McpView]: true,
+                            [AclPermission.CmsView]: true,
                             [AclPermission.Translate]: true,
                         },
                         [DocType.Language]: {
                             [AclPermission.McpView]: true,
+                            [AclPermission.CmsView]: true,
                             [AclPermission.Translate]: true,
                         },
                     },
@@ -108,6 +115,21 @@ describe("EditorialProposalService (no external services)", () => {
             readOptions: { mcp: true },
         };
         service = new EditorialProposalService(db, query);
+        jest.mocked(processChangeRequest).mockReset();
+        jest.mocked(processChangeRequest).mockImplementation(
+            async (user, change, _groups, _db, options) => {
+                await options.beforeCommit(change.doc);
+                if (docs.get(change.doc._id)._rev !== options.expectedRevision)
+                    throw new ConflictException("Concurrent article edit");
+                docs.set(change.doc._id, {
+                    ...structuredClone(change.doc),
+                    _rev: "2-source",
+                    updatedBy: user,
+                    editorialApproval: options.receipt,
+                });
+                return { result: { ok: true } as any };
+            },
+        );
     });
 
     it("stores sanitized before/after values separately and recognizes an identical retry", async () => {
@@ -310,5 +332,210 @@ describe("EditorialProposalService (no external services)", () => {
         expect(result.validated).toBe(false);
         expect(result.error).toContain("Invalid document type");
         expect(db.insertDoc).not.toHaveBeenCalled();
+    });
+
+    describe("CMS review", () => {
+        const cms = () => ({ ...caller, readOptions: {} });
+        async function pending() {
+            const created = await service.create(caller, input());
+            return service.get(cms(), created.id);
+        }
+
+        it("applies an explicitly reviewed draft through the content pipeline once", async () => {
+            const proposal = await pending();
+            const result = await service.review(
+                cms(),
+                proposal.id,
+                proposal.reviewVersion,
+                "apply",
+                "Checked the wording",
+            );
+            expect(result).toMatchObject({
+                status: "applied",
+                applied: true,
+                stale: false,
+                reviewedBy: "editor-1",
+                reviewComment: "Checked the wording",
+            });
+            expect(docs.get(sourceId)).toMatchObject({
+                title: "Proposed title",
+                status: "draft",
+                editorialApproval: { proposalId: proposal.id, reviewedBy: "editor-1" },
+            });
+            expect(processChangeRequest).toHaveBeenCalledWith(
+                "editor-1",
+                expect.anything(),
+                caller.user.groups,
+                db,
+                expect.objectContaining({
+                    expectedRevision: "1-source",
+                    beforeCommit: expect.any(Function),
+                }),
+            );
+            expect(
+                (await service.review(cms(), proposal.id, proposal.reviewVersion, "apply")).applied,
+            ).toBe(true);
+            expect(processChangeRequest).toHaveBeenCalledTimes(1);
+        });
+
+        it("loads a complete comparison in one CMS request while retaining bounded MCP pages", async () => {
+            docs.get(sourceId).text = `<p>${"a".repeat(45_000)}</p>`;
+            const after = `<p>${"b".repeat(63_000)}</p>`;
+            const created = await service.create(caller, input({ text: after }));
+            const full = await service.get(cms(), created.id, 0, true);
+            expect(full.text.totalPages).toBe(1);
+            expect(full.text.after).toBe(after);
+            expect((await service.get(caller, created.id)).text.after.length).toBe(20_000);
+            await expect(service.get(caller, created.id, 0, true)).rejects.toBeInstanceOf(
+                BadRequestException,
+            );
+        });
+
+        it("requires a rejection reason and retains the original suggestion", async () => {
+            const proposal = await pending();
+            const before = structuredClone(docs.get(sourceId));
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "reject"),
+            ).rejects.toBeInstanceOf(BadRequestException);
+            const result = await service.review(
+                cms(),
+                proposal.id,
+                proposal.reviewVersion,
+                "reject",
+                "Keep the original title",
+            );
+            expect(result).toMatchObject({
+                status: "rejected",
+                applied: false,
+                reviewComment: "Keep the original title",
+            });
+            expect(docs.get(sourceId)).toEqual(before);
+            expect((await service.get(cms(), proposal.id)).changes.title.after).toBe(
+                "Proposed title",
+            );
+            expect(processChangeRequest).not.toHaveBeenCalled();
+        });
+
+        it("refuses MCP approval, outdated sources, and missing Publish permission", async () => {
+            const proposal = await pending();
+            await expect(
+                service.review(caller, proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ForbiddenException);
+            docs.get(sourceId).title = "A newer edit";
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ConflictException);
+            docs.get(sourceId).status = "published";
+            const second = await pending();
+            expect(second.canApply).toBe(false);
+            await expect(
+                service.review(cms(), second.id, second.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ForbiddenException);
+            expect(processChangeRequest).not.toHaveBeenCalled();
+        });
+
+        it("allows a publisher to apply an edit without changing publication state", async () => {
+            docs.get(sourceId).status = "published";
+            caller.user.accessMap["g1"][DocType.Post][AclPermission.Publish] = true;
+            const proposal = await pending();
+            expect(proposal.canApply).toBe(true);
+            await service.review(cms(), proposal.id, proposal.reviewVersion, "apply");
+            expect(docs.get(sourceId).status).toBe("published");
+        });
+
+        it("permits only one of two simultaneous review decisions", async () => {
+            const proposal = await pending();
+            const results = await Promise.allSettled([
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+                service.review(
+                    cms(),
+                    proposal.id,
+                    proposal.reviewVersion,
+                    "reject",
+                    "Different decision",
+                ),
+            ]);
+            expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+            expect(["applied", "rejected"]).toContain(docs.get(proposal.id).status);
+        });
+
+        it("recovers a saved edit after finalizing the proposal failed, preserving a later CMS edit", async () => {
+            const proposal = await pending();
+            const normalInsert = db.insertDoc.getMockImplementation();
+            let fail = true;
+            db.insertDoc.mockImplementation(async (doc) => {
+                if (doc.status === "applied" && fail) {
+                    fail = false;
+                    throw new Error("DB disconnected");
+                }
+                return normalInsert(doc);
+            });
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ServiceUnavailableException);
+            expect(docs.get(proposal.id).status).toBe("applying");
+            docs.get(sourceId).title = "Later CMS change";
+            const current = await service.get(cms(), proposal.id);
+            expect(current.canApply).toBe(true);
+            const recovered = await service.review(
+                cms(),
+                proposal.id,
+                current.reviewVersion,
+                "apply",
+            );
+            expect(recovered.status).toBe("applied");
+            expect(docs.get(sourceId).title).toBe("Later CMS change");
+            expect(processChangeRequest).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps an uncertain pre-commit failure recoverable and never permits rejection mid-approval", async () => {
+            const proposal = await pending();
+            const normal = jest.mocked(processChangeRequest).getMockImplementation();
+            jest.mocked(processChangeRequest).mockRejectedValueOnce(new Error("Connection lost"));
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ServiceUnavailableException);
+            const current = await service.get(cms(), proposal.id);
+            expect(current.status).toBe("applying");
+            await expect(
+                service.review(cms(), proposal.id, current.reviewVersion, "reject", "Stop"),
+            ).rejects.toBeInstanceOf(ConflictException);
+            jest.mocked(processChangeRequest).mockImplementation(normal);
+            expect(
+                (await service.review(cms(), proposal.id, current.reviewVersion, "apply")).applied,
+            ).toBe(true);
+        });
+
+        it("does not overwrite an article edit made between review and conditional commit", async () => {
+            const proposal = await pending();
+            jest.mocked(processChangeRequest).mockImplementationOnce(
+                async (_user, change, _groups, _db, options) => {
+                    docs.get(sourceId).title = "Concurrent CMS edit";
+                    docs.get(sourceId)._rev = "2-cms";
+                    await options.beforeCommit(change.doc);
+                    throw new Error("Should not reach the write");
+                },
+            );
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ConflictException);
+            expect(docs.get(sourceId).title).toBe("Concurrent CMS edit");
+            expect(docs.get(proposal.id).status).toBe("pending");
+        });
+
+        it("refuses processing that changes a field the editor was not asked to review", async () => {
+            const proposal = await pending();
+            jest.mocked(processChangeRequest).mockImplementationOnce(
+                async (_user, change, _groups, _db, options) => {
+                    await options.beforeCommit({ ...change.doc, summary: "An unreviewed change" });
+                    throw new Error("Should not write this document");
+                },
+            );
+            await expect(
+                service.review(cms(), proposal.id, proposal.reviewVersion, "apply"),
+            ).rejects.toBeInstanceOf(ConflictException);
+            expect(docs.get(sourceId).title).toBe("Original title");
+            expect(docs.get(proposal.id).status).toBe("pending");
+        });
     });
 });

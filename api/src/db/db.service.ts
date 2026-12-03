@@ -1,4 +1,4 @@
-import { Injectable, Inject } from "@nestjs/common";
+import { Injectable, Inject, ConflictException } from "@nestjs/common";
 import * as nano from "nano";
 import { DeleteReason, DocType, PublishStatus, Uuid } from "../enums";
 import { ConfigService } from "@nestjs/config";
@@ -431,6 +431,13 @@ export class DbService extends EventEmitter {
                         throw new Error(err.message || err.reason || String(err));
                     }
                 } else {
+                    if (
+                        maxRetries === 0 &&
+                        (err.statusCode === 409 || err.reason === "Document update conflict.")
+                    )
+                        throw new ConflictException(
+                            "The document changed while saving. Reload it before trying again.",
+                        );
                     throw new Error(err.message || err.reason || String(err));
                 }
             }
@@ -441,7 +448,7 @@ export class DbService extends EventEmitter {
      * Insert or update a document with given ID.
      * @param doc - CouchDB document with an _id field
      */
-    async upsertDoc(doc: any): Promise<DbUpsertResult> {
+    async upsertDoc(doc: any, expectedRevision?: string): Promise<DbUpsertResult> {
         if (!doc._id) {
             throw new Error(
                 "Invalid document: The passed document does not have an '_id' property",
@@ -453,6 +460,17 @@ export class DbService extends EventEmitter {
         let existing: _baseDto; // if no existing document, this will be undefined
         if (res.docs && res.docs.length > 0) {
             existing = res.docs[0];
+        }
+        if (expectedRevision !== undefined && existing?._rev !== expectedRevision)
+            throw new ConflictException(
+                "The article changed during review; no proposal edit was saved.",
+            );
+        // Ordinary saves preserve the server's approval receipt, including while
+        // a reviewer retries finalizing an interrupted operation.
+        if (doc.type === DocType.Content && expectedRevision === undefined) {
+            if ((existing as ContentDto)?.editorialApproval)
+                doc.editorialApproval = (existing as ContentDto).editorialApproval;
+            else delete doc.editorialApproval;
         }
 
         // Check that the document type is not changed
@@ -466,6 +484,17 @@ export class DbService extends EventEmitter {
 
         // Generate delete command if the document is set to be deleted, and delete the document
         if (doc.deleteReq) {
+            const receipt =
+                doc.type === DocType.Content
+                    ? (existing as ContentDto)?.editorialApproval
+                    : undefined;
+            if (receipt) {
+                const approval = (await this.getDoc(receipt.proposalId)).docs?.[0] as any;
+                if (approval?.status === "applying")
+                    throw new ConflictException(
+                        "Finish the pending article approval before deleting this translation.",
+                    );
+            }
             await this.insertDeleteCmd({
                 reason: DeleteReason.Deleted,
                 doc: doc as _baseDto,
@@ -589,7 +618,10 @@ export class DbService extends EventEmitter {
 
         // Passed document is different than document in DB: update
         const changes = this.calculateDiff(docPlain, existing);
-        const insertResult = await this.insertDoc(docPlain);
+        const insertResult = await this.insertDoc(
+            docPlain,
+            expectedRevision === undefined ? 50 : 0,
+        );
         insertResult.updatedTimeUtc = docPlain.updatedTimeUtc;
         insertResult.changes = changes;
         return insertResult;

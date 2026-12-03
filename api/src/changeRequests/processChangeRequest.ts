@@ -25,6 +25,14 @@ import { createSlugChangeRedirect, findSlugReversionRedirect } from "./createSlu
 import { isTrackableSlugChange } from "./computePreviousSlugs";
 import processDefaultAffinityDto from "./documentProcessing/processDefaultAffinityDto";
 import { DefaultAffinityDto } from "../dto/DefaultAffinityDto";
+import { ConflictException, BadRequestException } from "@nestjs/common";
+
+/** Server-only controls for applying a reviewed editorial patch. Never taken from a request DTO. */
+export type ReviewedChangeOptions = {
+    expectedRevision: string;
+    receipt: NonNullable<ContentDto["editorialApproval"]>;
+    beforeCommit: (doc: ContentDto) => Promise<void>;
+};
 
 type ProcessChangeRequestResult = {
     result: DbUpsertResult;
@@ -37,11 +45,13 @@ export async function processChangeRequest(
     changeRequest: ChangeReqDto,
     groupMembership: Array<Uuid>,
     db: DbService,
+    reviewed?: ReviewedChangeOptions,
 ): Promise<ProcessChangeRequestResult> {
     // Validate change request
     const validationResult = await validateChangeRequest(changeRequest, groupMembership, db);
 
     if (!validationResult.validated) {
+        if (reviewed) throw new BadRequestException(validationResult.error);
         throw new Error(validationResult.error);
     }
 
@@ -50,9 +60,29 @@ export async function processChangeRequest(
     const prevDoc: _baseDto | undefined = prevDocQuery.docs?.length
         ? prevDocQuery.docs[0]
         : undefined;
+    if (
+        reviewed &&
+        (typeof reviewed.expectedRevision !== "string" ||
+            !reviewed.expectedRevision ||
+            doc.type !== DocType.Content ||
+            doc.deleteReq ||
+            prevDoc?._rev !== reviewed.expectedRevision)
+    )
+        throw new ConflictException("The article changed during review; nothing was applied.");
+    if (doc.type === DocType.Content) {
+        const receipt = (prevDoc as ContentDto)?.editorialApproval;
+        doc.editorialApproval = receipt;
+        if (receipt && doc.deleteReq) {
+            const approval = (await db.getDoc(receipt.proposalId)).docs?.[0] as any;
+            if (approval?.status === "applying")
+                throw new ConflictException(
+                    "Finish the pending article approval before deleting this translation.",
+                );
+        }
+    }
 
     // Check if the document has changed
-    if (isEqualDoc(doc, prevDoc)) {
+    if (!reviewed && isEqualDoc(doc, prevDoc)) {
         return {
             result: {
                 ok: true,
@@ -73,6 +103,10 @@ export async function processChangeRequest(
                   db,
               )
             : undefined;
+    if (reviewed && slugReversionRedirect)
+        throw new BadRequestException(
+            "This slug replaces an existing redirect. Make that change in the CMS article editor instead.",
+        );
 
     // Storage the stored document still points at cannot be touched before the write.
     const afterCommit: AfterCommitTask[] = [];
@@ -87,6 +121,7 @@ export async function processChangeRequest(
                 db,
                 slugReversionRedirect?._id,
                 prevDoc as ContentDto | undefined,
+                !reviewed,
             ),
         [DocType.Language]: () => processLanguageDto(doc as LanguageDto, db),
         [DocType.Group]: () => processGroupDto(doc as GroupDto),
@@ -113,7 +148,13 @@ export async function processChangeRequest(
     }
 
     // Insert / update the document in the database
-    const upsertResult = await db.upsertDoc(doc);
+    if (reviewed) {
+        await reviewed.beforeCommit(doc as ContentDto);
+        doc.editorialApproval = reviewed.receipt;
+    }
+    const upsertResult = reviewed
+        ? await db.upsertDoc(doc, reviewed.expectedRevision)
+        : await db.upsertDoc(doc);
 
     const res: ProcessChangeRequestResult = {
         result: upsertResult,

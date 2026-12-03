@@ -21,6 +21,7 @@ export default async function processContentDto(
     db: DbService,
     ignoredRedirectId?: Uuid,
     prevDoc?: ContentDto,
+    updateSiblings = true,
 ): Promise<string[]> {
     // Server-controlled field; clients must not set it. Cleared here so any forged value
     // is dropped before persistence — only the unpublish path in DbService is allowed to set it.
@@ -115,7 +116,7 @@ export default async function processContentDto(
     const propagateDates = parentDoc.linkDates && !doc.deleteReq;
 
     // Update all translations with the new list of available translations
-    for (const sibling of translations) {
+    for (const sibling of updateSiblings ? translations : []) {
         await patchFreshDoc<ContentDto>(db, sibling._id, (t) => {
             t.availableTranslations = availableTranslations;
 

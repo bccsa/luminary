@@ -4,6 +4,8 @@ import {
     Injectable,
     NotFoundException,
     ServiceUnavailableException,
+    ForbiddenException,
+    HttpException,
 } from "@nestjs/common";
 import { createHash } from "crypto";
 import { v5 as uuidv5 } from "uuid";
@@ -17,6 +19,8 @@ import { ReadOptions, readPermission } from "../endpoints/readScope";
 import { PermissionSystem } from "../permissions/permissions.service";
 import { docVersion, hashJson } from "../mcp/mcpDocs";
 import { sanitizeContentText } from "../util/sanitizeContentText";
+import { processChangeRequest } from "../changeRequests/processChangeRequest";
+import { ContentDto } from "../dto/ContentDto";
 
 /** Strict patch shared by the tool and service; identity, dates and status are server-owned. */
 export const editorialPatchSchema = z
@@ -81,7 +85,7 @@ function changedCharacters(before: string, after: string): number {
     return Math.max(before.length, after.length) - start - end;
 }
 
-/** Stores proposals separately; this service has no operation that writes article documents. */
+/** Stores proposals privately and applies CMS decisions through the normal content validators. */
 @Injectable()
 export class EditorialProposalService {
     constructor(
@@ -182,6 +186,12 @@ export class EditorialProposalService {
         proposal: EditorialProposalDto,
         target: { doc: any; parent: any; language: any },
     ) {
+        const applied = proposal.status === "applied";
+        const alreadyWritten = target.doc.editorialApproval?.proposalId === proposal._id;
+        const stale =
+            (proposal.status === "pending" || proposal.status === "applying") &&
+            !alreadyWritten &&
+            proposal.baseFingerprint !== this.fingerprint(target);
         return {
             id: proposal._id,
             status: proposal.status,
@@ -195,10 +205,49 @@ export class EditorialProposalService {
             changedFields: proposal.changedFields,
             changedCharacters: proposal.changedCharacters,
             impact: proposal.impact,
-            stale: proposal.baseFingerprint !== this.fingerprint(target),
-            applied: false,
-            nextStep:
-                "Awaiting editor review. Approval and applying proposals are not available yet.",
+            title: String(target.doc.title ?? "Untitled article").slice(0, 500),
+            postType: target.parent.postType,
+            languageCode: target.language.languageCode,
+            languageName: target.language.name,
+            reviewVersion: hashJson({
+                revision: proposal._rev,
+                status: proposal.status,
+                requestHash: proposal.requestHash,
+            }),
+            reviewedBy: proposal.reviewedBy,
+            reviewedTimeUtc: proposal.reviewedTimeUtc,
+            reviewComment: proposal.reviewComment,
+            stale,
+            applied,
+            nextStep: applied
+                ? "The approved edit has been applied."
+                : proposal.status === "rejected"
+                  ? "The proposal was rejected; no edit was applied."
+                  : proposal.status === "applying"
+                    ? "Approval is in progress. Reload or retry the approval to confirm its outcome."
+                    : "Review this proposal in the CMS to approve and apply it, or reject it.",
+        };
+    }
+
+    private reviewAccess(
+        caller: EditorialCaller,
+        proposal: EditorialProposalDto,
+        target: { doc: any; parent: any; language: any },
+    ) {
+        const stale = proposal.baseFingerprint !== this.fingerprint(target);
+        const written = target.doc.editorialApproval?.proposalId === proposal._id;
+        const canPublish =
+            target.doc.status !== PublishStatus.Published ||
+            this.allowed(caller, target.parent.memberOf, DocType.Post, AclPermission.Publish);
+        const cms = !caller.readOptions.mcp;
+        return {
+            canApply:
+                cms &&
+                canPublish &&
+                ((proposal.status === "pending" && !stale) ||
+                    (proposal.status === "applying" &&
+                        (written || proposal.reviewedBy === caller.user.userId))),
+            canReject: cms && proposal.status === "pending",
         };
     }
 
@@ -230,6 +279,10 @@ export class EditorialProposalService {
             const value = args.changes[field];
             if (value === undefined) continue;
             const after = field === "text" ? sanitizeContentText(value) : value;
+            if (field === "text" && after.length > 900_000)
+                throw new BadRequestException(
+                    "The proposed text exceeds the size limit after sanitizing. Review it in the CMS.",
+                );
             const before = doc[field] ?? null;
             if (before === after) continue;
             changes[field] = { before, after };
@@ -298,7 +351,11 @@ export class EditorialProposalService {
         return { ...this.summary(proposal, target), duplicate: false };
     }
 
-    async get(caller: EditorialCaller, id: string, textPage = 0) {
+    async get(caller: EditorialCaller, id: string, textPage = 0, fullText = false) {
+        if (fullText && (caller.readOptions.mcp || textPage !== 0))
+            throw new BadRequestException(
+                "Complete proposal text is available only for CMS review",
+            );
         if (!Number.isInteger(textPage) || textPage < 0)
             throw new BadRequestException("Invalid text page");
         const proposal = (await this.db.getDoc(id)).docs?.[0] as EditorialProposalDto;
@@ -313,7 +370,11 @@ export class EditorialProposalService {
         delete fields.text;
         const text = proposal.changes.text;
         // Fixed character slices bound even a single huge HTML paragraph; pages are HTML fragments.
-        const pageSize = 20_000;
+        // The CMS compares the full body. Read it once instead of reloading both
+        // large documents from CouchDB for every MCP-sized text page.
+        const pageSize = fullText
+            ? Math.max(1, text?.before?.length ?? 0, text?.after.length ?? 0)
+            : 20_000;
         const pages = text
             ? Math.max(
                   1,
@@ -324,6 +385,7 @@ export class EditorialProposalService {
             throw new BadRequestException("That proposal text page does not exist");
         return {
             ...this.summary(proposal, target),
+            ...this.reviewAccess(caller, proposal, target),
             changes: fields,
             ...(text
                 ? {
@@ -382,6 +444,11 @@ export class EditorialProposalService {
                 "changedFields",
                 "changedCharacters",
                 "impact",
+                "reviewedBy",
+                "reviewedTimeUtc",
+                "reviewComment",
+                "_rev",
+                "requestHash",
             ],
             limit: limit + 1,
         });
@@ -404,5 +471,221 @@ export class EditorialProposalService {
                     ? { ts: last.createdTimeUtc, id: last._id }
                     : undefined,
         };
+    }
+
+    /** Conditional state write: simultaneous reviewers cannot replace each other's decisions. */
+    private async state(proposal: EditorialProposalDto, patch: Partial<EditorialProposalDto>) {
+        const next = { ...proposal, ...patch, updatedTimeUtc: Date.now() };
+        let result;
+        try {
+            result = await this.db.insertDoc(next, 0);
+        } catch (error) {
+            if (error instanceof ConflictException) throw error;
+            throw new ServiceUnavailableException(
+                "The review decision could not be confirmed. Reload the proposal before retrying.",
+            );
+        }
+        if (!result.ok)
+            throw new ServiceUnavailableException(
+                "The review decision could not be saved. Reload before trying again.",
+            );
+        next._rev = result.rev;
+        return next;
+    }
+
+    /** CMS-only decision. MCP can submit and inspect proposals but cannot invoke this operation. */
+    async review(
+        caller: EditorialCaller,
+        id: string,
+        version: string,
+        decision: "apply" | "reject",
+        comment = "",
+    ) {
+        if (
+            !["apply", "reject"].includes(decision) ||
+            typeof comment !== "string" ||
+            comment.length > 2000
+        )
+            throw new BadRequestException("Invalid review decision or comment");
+        if (caller.readOptions.mcp || !caller.user.userId || caller.user.anonymous)
+            throw new ForbiddenException("Sign in to the CMS to review proposals");
+        let proposal = (await this.db.getDoc(id)).docs?.[0] as EditorialProposalDto;
+        if (
+            proposal?.type !== DocType.EditorialProposal ||
+            proposal.providerId !== caller.providerId
+        )
+            throw new NotFoundException(NOT_FOUND);
+        let target = (await this.targets(caller, [proposal.targetId])).get(proposal.targetId);
+        if (!this.visible(caller, proposal, target)) throw new NotFoundException(NOT_FOUND);
+        if (proposal.status === "applied" && decision === "apply")
+            return this.summary(proposal, target);
+        if (proposal.status === "rejected" && decision === "reject")
+            return this.summary(proposal, target);
+        if (this.summary(proposal, target).reviewVersion !== version)
+            throw new ConflictException(
+                "Another editor changed this proposal. Reload it before reviewing.",
+            );
+        if (decision === "reject") {
+            if (target.doc.editorialApproval?.proposalId === id)
+                throw new ConflictException(
+                    "This edit has already been saved. Reload and finish its approval instead of rejecting it.",
+                );
+            if (!this.reviewAccess(caller, proposal, target).canReject)
+                throw new ConflictException("This proposal can no longer be rejected");
+            if (!comment.trim())
+                throw new BadRequestException("Give a reason for rejecting the proposal");
+            proposal = await this.state(proposal, {
+                status: "rejected",
+                reviewedBy: caller.user.userId,
+                reviewedTimeUtc: Date.now(),
+                reviewComment: comment.trim(),
+            });
+            return this.summary(proposal, target);
+        }
+        if (
+            target.doc.status === PublishStatus.Published &&
+            !this.allowed(caller, target.parent.memberOf, DocType.Post, AclPermission.Publish)
+        )
+            throw new ForbiddenException(
+                "Publish permission is required to apply edits to published articles",
+            );
+        if (!this.reviewAccess(caller, proposal, target).canApply)
+            throw new ConflictException(
+                "This proposal is outdated, already reviewed, or you lack Publish permission. Reload it and check your permissions.",
+            );
+        // A prior approval receipt stays on normal CMS saves until the proposal is finalized.
+        // Do not replace it with another proposal while an earlier outcome is unresolved.
+        const receipt = target.doc.editorialApproval as ContentDto["editorialApproval"];
+        if (receipt && receipt.proposalId !== id) {
+            const prior = (await this.db.getDoc(receipt.proposalId))
+                .docs?.[0] as EditorialProposalDto;
+            if (prior?.status === "applying")
+                throw new ConflictException(
+                    "Finish the earlier proposal approval for this article before applying another one",
+                );
+        }
+        if (proposal.status === "pending")
+            proposal = await this.state(proposal, {
+                status: "applying",
+                reviewedBy: caller.user.userId,
+                reviewedTimeUtc: Date.now(),
+                reviewComment: comment.trim(),
+            });
+        const finish = async () => {
+            const fresh = (await this.db.getDoc(proposal.targetId)).docs?.[0] as ContentDto;
+            if (fresh?.editorialApproval?.proposalId !== id) return undefined;
+            const current = (await this.db.getDoc(id)).docs?.[0] as EditorialProposalDto;
+            if (current.status !== "applied")
+                proposal = await this.state(current, {
+                    status: "applied",
+                    reviewedBy: fresh.editorialApproval.reviewedBy,
+                    reviewedTimeUtc: fresh.editorialApproval.reviewedTimeUtc,
+                });
+            else proposal = current;
+            target = (await this.targets(caller, [proposal.targetId])).get(proposal.targetId);
+            if (!this.visible(caller, proposal, target)) throw new NotFoundException(NOT_FOUND);
+            return this.summary(proposal, target);
+        };
+        const recovered = await finish();
+        if (recovered) return recovered;
+        if (proposal.baseFingerprint !== this.fingerprint(target)) {
+            await this.state(proposal, {
+                status: "pending",
+                reviewedBy: undefined,
+                reviewedTimeUtc: undefined,
+                reviewComment: undefined,
+            });
+            throw new ConflictException(
+                "The article changed during review. Prepare a new proposal; this edit was not applied.",
+            );
+        }
+        try {
+            const updated = { ...target.doc };
+            for (const field of proposal.changedFields)
+                updated[field] = proposal.changes[field].after;
+            await processChangeRequest(
+                caller.user.userId,
+                { doc: updated, apiVersion: "0.0.0" },
+                caller.user.groups,
+                this.db,
+                {
+                    expectedRevision: target.doc._rev,
+                    receipt: {
+                        proposalId: id,
+                        reviewedBy: proposal.reviewedBy,
+                        reviewedTimeUtc: proposal.reviewedTimeUtc,
+                    },
+                    beforeCommit: async (prepared) => {
+                        const currentProposal = (await this.db.getDoc(id))
+                            .docs?.[0] as EditorialProposalDto;
+                        if (
+                            currentProposal?.status !== "applying" ||
+                            currentProposal._rev !== proposal._rev
+                        )
+                            throw new ConflictException(
+                                "The proposal decision changed while saving. Reload it before trying again.",
+                            );
+                        const current = (await this.targets(caller, [proposal.targetId])).get(
+                            proposal.targetId,
+                        );
+                        if (
+                            !current ||
+                            !this.visible(caller, proposal, current) ||
+                            this.fingerprint(current) !== proposal.baseFingerprint ||
+                            prepared.status !== current.doc.status ||
+                            prepared.slug !== updated.slug ||
+                            prepared.parentId !== current.doc.parentId ||
+                            prepared.language !== current.doc.language ||
+                            prepared.publishDate !== current.doc.publishDate ||
+                            prepared.expiryDate !== current.doc.expiryDate
+                        )
+                            throw new ConflictException(
+                                "The article or its publication settings changed during review. Reload and prepare a new proposal.",
+                            );
+                        if (
+                            current.doc.status === PublishStatus.Published &&
+                            !this.allowed(
+                                caller,
+                                current.parent.memberOf,
+                                DocType.Post,
+                                AclPermission.Publish,
+                            )
+                        )
+                            throw new ForbiddenException(
+                                "Publish permission is required to apply edits to published articles",
+                            );
+                        if (FIELDS.some((field) => prepared[field] !== updated[field]))
+                            throw new ConflictException(
+                                "Saving would change additional article fields. Review those edits in the CMS or include them in a new proposal.",
+                            );
+                    },
+                },
+            );
+        } catch (error) {
+            const completed = await finish();
+            if (completed)
+                return {
+                    ...completed,
+                    warning: "The edit was applied; check the article for any follow-up messages.",
+                };
+            if (error instanceof HttpException && error.getStatus() < 500) {
+                await this.state(proposal, {
+                    status: "pending",
+                    reviewedBy: undefined,
+                    reviewedTimeUtc: undefined,
+                    reviewComment: undefined,
+                });
+                throw error;
+            }
+            throw new ServiceUnavailableException(
+                "Approval was interrupted. Reload and retry approval to confirm the outcome; do not submit the edit again.",
+            );
+        }
+        const completed = await finish();
+        if (!completed)
+            throw new ServiceUnavailableException(
+                "The approval outcome could not be confirmed. Reload and retry approval.",
+            );
+        return completed;
     }
 }
