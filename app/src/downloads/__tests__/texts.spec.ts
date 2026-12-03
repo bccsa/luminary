@@ -81,7 +81,7 @@ describe("downloads strings", () => {
     it("builds every sheet, notification and now-playing text, keeping the platform's placeholders", () => {
         const translator = translatorFor(french);
         const sheet = sheetTexts(translator);
-        expect(Object.keys(sheet)).toHaveLength(81);
+        expect(Object.keys(sheet)).toHaveLength(82);
         expect(sheet.changeDownload).toBe("Modifier le téléchargement");
         expect(sheet.freeSpace).toBe("{size} libres");
         expect(sheet.needSpace).toBe("Il vous faut au moins {size} d’espace disponible");

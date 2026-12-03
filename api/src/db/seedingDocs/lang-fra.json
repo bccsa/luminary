@@ -480,6 +480,7 @@
         "downloads.sheet.all_chapters": "Tous les chapitres",
         "downloads.sheet.chapter_done": "Téléchargé",
         "downloads.sheet.chapter_pending": "Téléchargement en cours",
+        "downloads.sheet.chapter_add": "Ajouter",
         "downloads.sheet.approximate": "Environ {size}",
         "downloads.sheet.total": "{size}",
         "downloads.sheet.free_space": "{size} libres",

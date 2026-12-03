@@ -29,6 +29,7 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     allChapters: "downloads.sheet.all_chapters",
     chapterDone: "downloads.sheet.chapter_done",
     chapterPending: "downloads.sheet.chapter_pending",
+    chapterAdd: "downloads.sheet.chapter_add",
     approximate: "downloads.sheet.approximate",
     total: "downloads.sheet.total",
     freeSpace: "downloads.sheet.free_space",
