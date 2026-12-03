@@ -125,17 +125,11 @@ describe("DownloadCard", () => {
         await downloaded(ctx.fake, 1);
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
-<<<<<<< HEAD
-        const remove = card(wrapper, "remove");
-        expect(remove.attributes("aria-label")).toBe("Remove");
-        expect(remove.text()).toBe("");
-=======
         const manage = card(wrapper, "manage");
         expect(manage.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
         expect(manage.attributes("aria-label")).toBe("Manage the download of “Item 1”");
         expect(manage.text()).toBe("");
         expect(wrapper.find("[data-test='download-card-remove']").exists()).toBe(false);
->>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
         const info = card(wrapper, "info");
         for (const part of ["selection", "chapters", "size", "status"]) {
             expect(info.find(`[data-test='download-card-${part}']`).exists()).toBe(true);
@@ -277,17 +271,7 @@ describe("DownloadCard", () => {
         expect(pause).toHaveBeenCalledWith("d1");
         await wrapper.setProps({ entry: entryOf(ctx) });
         expect(card(wrapper, "status").text()).toBe("Paused");
-<<<<<<< HEAD
-        expect(actions(wrapper)).toEqual(["resume", "cancel", "remove"]);
-        expect(wrapper.get("[role='group']").classes()).toEqual(
-            expect.arrayContaining(["absolute", "right-1", "top-1"]),
-        );
-        expect(card(wrapper, "resume").text()).toBe("");
-        expect(card(wrapper, "resume").attributes("aria-label")).toBe("Resume");
-        expect(card(wrapper, "remove").text()).toBe("");
-=======
         expect(actions(wrapper)).toEqual(["resume", "cancel"]);
->>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
         await card(wrapper, "resume").trigger("click");
         await settle();
         expect(resume).toHaveBeenCalledWith("d1", { meteredConsent: false });

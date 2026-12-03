@@ -89,14 +89,6 @@ const sizeText = computed(() => {
         : size(planned);
 });
 
-const actionPadding = computed(() => {
-    if (props.selecting) return "";
-    if (view.value.actions.length <= 1) return "pr-12";
-    if (view.value.actions.length === 2) return "pr-24";
-    if (view.value.actions.length === 3) return "pr-32";
-    return "pr-44";
-});
-
 function languageName(code: string): string {
     try {
         return new Intl.DisplayNames([locale.value], { type: "language" }).of(code) ?? code;
@@ -210,8 +202,6 @@ function act(action: CardAction) {
     }
 }
 
-<<<<<<< HEAD
-=======
 const hasActions = computed(() => !props.selecting && view.value.actions.length > 0);
 /** Whether anything sits in the row at the bottom of the card. */
 const hasFooter = computed(
@@ -227,7 +217,6 @@ function tapFooter() {
     else openCard();
 }
 
->>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
 const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     fetchKey: { key: "downloads.page.fetch_key", icon: KeyIcon },
     useMobileData: { key: "downloads.page.use_mobile_data", icon: SignalIcon },
@@ -326,7 +315,7 @@ const ACTION_STYLE: Record<CardAction, string> = {
             <div class="ml-28 flex min-w-0 flex-1 flex-col justify-start gap-1 px-3 py-2 sm:ml-36">
                 <h3
                     class="line-clamp-2 font-semibold leading-snug text-zinc-800 dark:text-slate-50"
-                    :class="actionPadding"
+                    :class="{ 'pr-9': !selecting }"
                 >
                     {{ title }}
                 </h3>
@@ -387,39 +376,6 @@ const ACTION_STYLE: Record<CardAction, string> = {
         </component>
 
         <div
-<<<<<<< HEAD
-            v-if="!selecting && view.actions.length"
-            class="absolute right-1 top-1 flex items-center gap-0.5"
-            role="group"
-            :aria-label="t('downloads.page.actions', { title })"
-        >
-            <LButton
-                v-for="action in view.actions.filter((action) => action !== 'remove')"
-                :key="action"
-                is="button"
-                type="button"
-                size="sm"
-                variant="tertiary"
-                :icon="ACTIONS[action].icon"
-                :disabled="busy"
-                :aria-label="t(ACTIONS[action].key)"
-                :title="t(ACTIONS[action].key)"
-                :data-test="`download-card-${action}`"
-                @click.stop="act(action)"
-            />
-            <LButton
-                v-if="view.actions.includes('remove')"
-                is="button"
-                size="sm"
-                variant="tertiary"
-                :icon="TrashIcon"
-                :disabled="busy"
-                :aria-label="t(ACTIONS.remove.key)"
-                :title="t(ACTIONS.remove.key)"
-                data-test="download-card-remove"
-                @click.stop="act('remove')"
-            />
-=======
             class="ml-28 flex flex-wrap items-center gap-2 px-3 sm:ml-36"
             :class="{ 'cursor-pointer pb-2': hasFooter }"
             data-test="download-card-footer"
@@ -491,7 +447,6 @@ const ACTION_STYLE: Record<CardAction, string> = {
                     {{ t(ACTIONS[action].key) }}
                 </button>
             </div>
->>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
         </div>
 
         <!-- Outside the card's own tap target: a button cannot hold another. -->
