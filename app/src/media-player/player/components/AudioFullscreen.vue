@@ -20,6 +20,7 @@ import { moreNeighbours, type PlayerUpNextItem } from "../upNext";
 import BrowsePanel from "./BrowsePanel.vue";
 import NowPlayingLyrics from "./NowPlayingLyrics.vue";
 import { activeLyric, type LyricCue } from "../ui/lyrics";
+import LyricWords from "./LyricWords.vue";
 import { skipIcon } from "../ui/controlsHtml";
 import type { ScrubPosition } from "../ui/audioFullscreen";
 import { formatChapterOf } from "../ui/chapterBar";
@@ -232,9 +233,7 @@ const lyricsExpanded = ref(false);
 const showLyrics = computed(() => lyricsOn.value && lyricsExpanded.value);
 watch(showLyrics, (shown) => emit("lyrics", shown), { immediate: true });
 onBeforeUnmount(() => emit("lyrics", false));
-const cueLine = computed(
-    () => lyricLines.value[activeLyric(lyricLines.value, props.currentTime)]?.text ?? "",
-);
+const cueLine = computed(() => lyricLines.value[activeLyric(lyricLines.value, props.currentTime)]);
 // In the cover's place, in a window of any shape, as on a phone.
 const lyricsInStage = showLyrics;
 
@@ -363,6 +362,7 @@ function announceScrub(time: number, held = false): void {
         time,
         markerX,
         width: column ? column.width : root.width,
+        // The strip keeps a little air above the bar.
         bottom: root.bottom - bar.top + 8,
         ...(column && { left }),
         ...(held && { held }),
@@ -976,10 +976,22 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
             </button>
             <span class="lmpl-afs-eyebrow">{{ eyebrow }}</span>
             <div
-                v-if="slots['top-end'] || fullscreenActive"
+                v-if="slots['top-end'] || fullscreenActive || lyricsInStage"
                 class="lmpl-afs-topend"
                 data-test="afsTopEnd"
             >
+                <!-- Open lyrics take the title's room too, so their button moves up out of the way. -->
+                <button
+                    v-if="lyricsInStage"
+                    type="button"
+                    class="lmpl-afs-iconbtn lmpl-afs-on"
+                    :aria-label="messages.lyrics"
+                    aria-pressed="true"
+                    data-test="afsLyricsExpand"
+                    @click="lyricsExpanded = false"
+                >
+                    <NowPlayingGlyph :glyph="lyricsCollapse" :size="22" />
+                </button>
                 <slot name="top-end"></slot>
                 <!-- Last in the line, at the screen's corner: where a video's full screen has its own X. -->
                 <button
@@ -1064,25 +1076,31 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                     >
                         <div v-if="!lyricsExpanded" class="lmpl-afs-covercue-line">
                             <p
+                                v-if="cueLine?.speaker"
+                                class="lmpl-afs-cue-speaker"
+                                data-test="afsCueSpeaker"
+                                @click="lyricsExpanded = true"
+                            >
+                                {{ cueLine.speaker }}
+                            </p>
+                            <p
                                 class="lmpl-afs-cue"
                                 data-test="afsCue"
                                 @click="lyricsExpanded = true"
                             >
-                                {{ cueLine }}
+                                <LyricWords v-if="cueLine" :line="cueLine" :time="currentTime" />
                             </p>
                         </div>
                         <button
+                            v-if="!lyricsExpanded"
                             type="button"
                             class="lmpl-afs-cuebtn"
                             :aria-label="messages.lyrics"
-                            :aria-pressed="lyricsExpanded"
+                            aria-pressed="false"
                             data-test="afsLyricsExpand"
-                            @click="lyricsExpanded = !lyricsExpanded"
+                            @click="lyricsExpanded = true"
                         >
-                            <NowPlayingGlyph
-                                :glyph="lyricsExpanded ? lyricsCollapse : lyricsExpand"
-                                :size="20"
-                            />
+                            <NowPlayingGlyph :glyph="lyricsExpand" :size="20" />
                         </button>
                     </div>
                     <!-- The end, with something to follow: it counts down to it, the ring emptying as it goes. -->
@@ -1147,10 +1165,10 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                 <!-- Behind the host's strip of frames it would show half hidden: it steps away while the strip is up,
                      and a press where it was only closes the strip. -->
                 <div class="lmpl-afs-titles" :class="{ 'lmpl-afs-titles-away': !!$slots.roster }">
-                    <h2 class="lmpl-afs-title" data-test="afsTitle">
+                    <h2 v-if="!lyricsInStage" class="lmpl-afs-title" data-test="afsTitle">
                         {{ title }}
                     </h2>
-                    <p v-if="subtitle" class="lmpl-afs-subtitle">
+                    <p v-if="subtitle && !lyricsInStage" class="lmpl-afs-subtitle">
                         {{ subtitle }}
                     </p>
                     <span

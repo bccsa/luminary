@@ -2107,6 +2107,30 @@
     pointer-events: auto;
 }
 
+.lmpl-afs-cue-speaker {
+    position: relative;
+    margin: 0 0 4px;
+    color: rgb(255 255 255 / 0.6);
+    font-size: clamp(12px, 4cqi, 18px);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    pointer-events: auto;
+}
+/* Words after an inline timestamp the clock has not reached yet: still to be sung. */
+.lmpl-lyric-ahead {
+    opacity: 0.45;
+}
+.lmpl-afs-lyric rt,
+.lmpl-afs-cue rt {
+    font-size: 0.5em;
+    font-weight: 600;
+}
+
 /* A dark disc in the cover's top right, over the lyrics too when they are open. */
 .lmpl-afs-cuebtn {
     position: absolute;
@@ -2995,6 +3019,19 @@
         opacity 0.15s,
         transform 0.15s;
     transform-origin: left center;
+}
+/* Who speaks, over the first of their lines; outside the line's button, so a tap on it does nothing. */
+.lmpl-afs-lyric-speaker {
+    display: block;
+    width: 94%;
+    margin-top: 10px;
+    font-size: calc(12px * var(--lmpl-s));
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+    opacity: 0.6;
 }
 .lmpl-afs-lyric.lmpl-afs-lyric-now {
     opacity: 1;
