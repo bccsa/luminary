@@ -150,6 +150,51 @@ describe("DownloadsPage", () => {
         );
     });
 
+    it("moves the selection to the place picked, skipping those already there", async () => {
+        const ctx = await setupUi({ card: true });
+        await threeDownloads(ctx);
+        const move = vi.spyOn(ctx.service, "move");
+        const notify = vi.spyOn(ctx.notifications, "addNotification");
+        const wrapper = mountPage(ctx);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        const box = (title: string) =>
+            wrapper
+                .findAll("[data-test='download-card']")
+                .find((c) => c.get("h3").text() === title)!
+                .get("[data-test='download-card-select']");
+        expect(
+            wrapper.find("[data-test='downloads-move-selected']").attributes("disabled"),
+        ).toBeDefined();
+        await box("Item 1").setValue(true);
+        await box("Item 2").setValue(true);
+        await wrapper.get("[data-test='downloads-move-selected']").trigger("click");
+        expect(
+            wrapper.get("[data-test='downloads-move-to-internal']").attributes("disabled"),
+        ).toBeDefined();
+        expect(wrapper.get("[data-test='downloads-move-to-internal']").text()).toContain(
+            "Already there",
+        );
+        const card = wrapper.get("[data-test='downloads-move-to-card-1']");
+        expect(card.text()).toContain("SD card");
+        expect(card.text()).toContain("2 to move");
+        await card.trigger("click");
+        await settle();
+        expect(move.mock.calls.map((c) => c[0]).sort()).toEqual(["d1", "d2"]);
+        expect(move.mock.calls.every((c) => c[1] === "card-1")).toBe(true);
+        expect(wrapper.find("[data-test='downloads-selection-bar']").exists()).toBe(false);
+        expect(notify).toHaveBeenCalledWith(
+            expect.objectContaining({ title: expect.stringContaining("Moving 2 to SD card") }),
+        );
+    });
+
+    it("offers no Move without a second place to keep downloads", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-move-selected']").exists()).toBe(false);
+    });
+
     it("deletes a download being played with the rest, saying first that playback stops", async () => {
         const ctx = await setupUi();
         await threeDownloads(ctx);

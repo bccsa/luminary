@@ -5,34 +5,41 @@ import { db, useDexieLiveQuery, type ContentDto } from "luminary-shared";
 import {
     ArrowPathIcon,
     CheckIcon,
+    Cog6ToothIcon,
+    ChevronDownIcon,
     ExclamationTriangleIcon,
+    InformationCircleIcon,
     KeyIcon,
-    MusicalNoteIcon,
     PauseIcon,
     PlayIcon,
     SignalIcon,
     StopIcon,
-    TrashIcon,
 } from "@heroicons/vue/20/solid";
 import { PlayIcon as OverlayPlayIcon } from "@heroicons/vue/24/solid";
-import LButton from "@/components/button/LButton.vue";
-import LDialog from "@/components/common/LDialog.vue";
-import { useNotificationStore } from "@/stores/notification";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadEntry } from "@/build-time/contracts/downloads/contract";
 import { contentFromSnapshot } from "../content";
-import { displayedStatus, plannedBytes, remainingBytes, statusKey, storedBytes } from "../entries";
+import {
+    displayedStatus,
+    isPlayable,
+    plannedBytes,
+    remainingBytes,
+    statusKey,
+    storedBytes,
+} from "../entries";
 import { cardView, chapterCount, type CardAction } from "../page";
 import { formatBytes } from "../texts";
+import DropdownMenu from "@/components/common/DropdownMenu.vue";
+import DownloadBadge from "./DownloadBadge.vue";
 import MeteredConfirmDialog from "./MeteredConfirmDialog.vue";
 import DownloadVolumeTag from "./DownloadVolumeTag.vue";
 
 type Props = {
     entry: DownloadEntry;
-    /** The list is choosing downloads to delete: a tap selects instead of opening the wizard. */
+    /** The list is choosing downloads to delete: a tap selects instead of playing. */
     selecting?: boolean;
     selected?: boolean;
-    /** The player is playing this download: removing it stops playback first. */
+    /** The player is playing this download. */
     playing?: boolean;
 };
 const props = withDefaults(defineProps<Props>(), {
@@ -142,23 +149,28 @@ watch(
     { immediate: true },
 );
 
-/**
- * Opens the download wizard for this entry, as if its control had been tapped in the player: a tap on the
- * card manages the download instead of playing it. `selection` hints the wizard with what is already held.
- */
+const contentDoc = () => stored.value ?? contentFromSnapshot(props.entry);
+
+/** Opens the download wizard with what is already held as its selection. */
 function openWizard() {
     if (props.selecting || !service) return;
-    void service.openSheet(stored.value ?? contentFromSnapshot(props.entry), {
+    void service.openSheet(contentDoc(), {
         context: "downloads",
         selection: props.entry.selection,
     });
+}
+
+/** A tap on the card plays the copy on the device; with nothing to play, the wizard says why. */
+function openCard() {
+    if (props.selecting || !service) return;
+    if (isPlayable(props.entry, service.storage.value)) void service.playDownload(contentDoc());
+    else openWizard();
 }
 
 // ---- actions ----------------------------------------------------------------------------------------------
 
 const busy = ref(false);
 const askingMetered = ref(false);
-const confirmingRemove = ref(false);
 
 async function run(task: () => Promise<unknown>) {
     if (busy.value) return;
@@ -172,29 +184,6 @@ async function run(task: () => Promise<unknown>) {
 
 function resume(meteredConsent: boolean) {
     void run(() => service!.resume(id.value, { meteredConsent }));
-}
-
-async function remove() {
-    confirmingRemove.value = false;
-    await run(async () => {
-        let result;
-        try {
-            [result] = await service!.remove([id.value], { stopPlaying: props.playing });
-        } catch {
-            result = undefined;
-        }
-        // The engine holds no such download: nothing of it is left on the device.
-        if (result?.removed || result?.code === "unknown-download") return;
-        useNotificationStore().addNotification({
-            title:
-                result?.code === "locked"
-                    ? t("downloads.page.kept_playing", { title: title.value })
-                    : t("downloads.page.remove_failed", { title: title.value }),
-            state: result?.code === "locked" ? "info" : "error",
-            type: "toast",
-            timeout: 6000,
-        });
-    });
 }
 
 function act(action: CardAction) {
@@ -218,12 +207,27 @@ function act(action: CardAction) {
         case "fetchKey":
             void run(() => service.lifecycle.recheck());
             return;
-        case "remove":
-            confirmingRemove.value = true;
-            return;
     }
 }
 
+<<<<<<< HEAD
+=======
+const hasActions = computed(() => !props.selecting && view.value.actions.length > 0);
+/** Whether anything sits in the row at the bottom of the card. */
+const hasFooter = computed(
+    () => Boolean(volumeKind.value) || hasActions.value || Boolean(view.value.attention),
+);
+
+/** The explanation floats over the list, so a long message does not stretch the card. */
+const attentionOpen = ref(false);
+
+/** The row is outside the card's tap target, so a tap beside its buttons is passed on. */
+function tapFooter() {
+    if (props.selecting) emit("toggle");
+    else openCard();
+}
+
+>>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
 const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     fetchKey: { key: "downloads.page.fetch_key", icon: KeyIcon },
     useMobileData: { key: "downloads.page.use_mobile_data", icon: SignalIcon },
@@ -231,18 +235,36 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     retry: { key: "downloads.page.retry", icon: ArrowPathIcon },
     pause: { key: "downloads.page.pause", icon: PauseIcon },
     cancel: { key: "downloads.page.cancel", icon: StopIcon },
-    remove: { key: "downloads.page.remove", icon: TrashIcon },
+};
+
+const NEUTRAL =
+    "bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25";
+const PRIMARY =
+    "bg-yellow-500 text-yellow-950 hover:bg-yellow-400 dark:bg-yellow-500 dark:hover:bg-yellow-400";
+const DESTRUCTIVE =
+    "bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25";
+
+/** Going on is the main choice and stopping is final; holding is neutral. */
+const ACTION_STYLE: Record<CardAction, string> = {
+    fetchKey: PRIMARY,
+    useMobileData: PRIMARY,
+    resume: PRIMARY,
+    retry: PRIMARY,
+    pause: NEUTRAL,
+    cancel: DESTRUCTIVE,
 };
 </script>
 
 <template>
     <article
         class="relative flex min-h-24 flex-col overflow-hidden rounded-lg bg-white shadow transition-shadow hover:shadow-lg dark:bg-slate-800"
-        :class="
+        :class="[
             selecting && selected
                 ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
-                : 'ring-1 ring-zinc-950/10 dark:ring-white/10'
-        "
+                : 'ring-1 ring-zinc-950/10 dark:ring-white/10',
+            // On the card, not the tap target, so the tint also covers the footer row.
+            { 'hover:bg-zinc-500/5': !selecting },
+        ]"
         :aria-label="title"
         :data-download-id="entry.downloadId"
         :data-status="entry.status"
@@ -252,9 +274,9 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             :is="selecting ? 'label' : 'button'"
             v-bind="selecting ? {} : { type: 'button' }"
             class="flex w-full flex-1 text-left transition-colors"
-            :class="selecting ? 'cursor-pointer' : 'hover:bg-zinc-500/5'"
+            :class="{ 'cursor-pointer': selecting }"
             data-test="download-card-open"
-            @click="openWizard"
+            @click="openCard"
         >
             <!-- Placed against the card, so the picture runs its whole height, past the row under the text. -->
             <div
@@ -267,9 +289,9 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     class="h-full w-full object-cover"
                     data-test="download-card-artwork"
                 />
-                <!-- Tells a video's picture from a sound's; the blurred copy keeps it readable on any frame. -->
+                <!-- The blurred copy keeps the mark readable on any frame. -->
                 <span
-                    v-if="artwork && entry.selection.kind === 'video'"
+                    v-if="artwork"
                     class="pointer-events-none absolute inset-0 flex items-center justify-center"
                     aria-hidden="true"
                     data-test="download-card-play"
@@ -278,8 +300,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                     <OverlayPlayIcon class="relative h-9 w-9 text-white" />
                 </span>
                 <div v-if="!artwork" class="flex h-full w-full items-center justify-center">
-                    <component
-                        :is="entry.selection.kind === 'audio' ? MusicalNoteIcon : PlayIcon"
+                    <PlayIcon
                         class="h-8 w-8 text-zinc-400 dark:text-slate-500"
                         aria-hidden="true"
                     />
@@ -287,7 +308,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 <input
                     v-if="selecting"
                     type="checkbox"
-                    class="absolute left-2 top-2 h-6 w-6 cursor-pointer appearance-none rounded-full border-2 border-white bg-white/80 shadow ring-1 ring-zinc-950/20 checked:border-yellow-500 checked:bg-yellow-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 dark:border-slate-300 dark:bg-slate-800/70 dark:checked:border-yellow-400 dark:checked:bg-yellow-400 dark:focus-visible:outline-yellow-400"
+                    class="absolute left-2 top-2 h-6 w-6 cursor-pointer appearance-none rounded-md border-2 border-zinc-400 bg-white/80 shadow checked:border-yellow-500 checked:bg-yellow-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 dark:border-slate-400 dark:bg-slate-800/70 dark:checked:border-yellow-500 dark:checked:bg-yellow-500 dark:focus-visible:outline-yellow-400"
                     :checked="selected"
                     :aria-label="t('downloads.page.select_item', { title })"
                     data-test="download-card-select"
@@ -296,7 +317,7 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 <!-- A box without the native look has no tick of its own. -->
                 <CheckIcon
                     v-if="selecting && selected"
-                    class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-white"
+                    class="pointer-events-none absolute left-3 top-3 h-4 w-4 text-yellow-950"
                     aria-hidden="true"
                     data-test="download-card-check"
                 />
@@ -309,10 +330,17 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 >
                     {{ title }}
                 </h3>
+                <div :class="{ 'pr-9': !selecting }">
+                    <!-- The badge leads the wrapping line, so a second line starts under it. -->
                     <p
-                        class="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
+                        class="flex min-w-0 flex-wrap items-start gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
                         data-test="download-card-info"
                     >
+                        <DownloadBadge
+                            :parent-id="entry.parentId"
+                            :size="16"
+                            :revoked="entry.status === 'revoked'"
+                        />
                         <span
                             :class="
                                 statusSpoken
@@ -354,29 +382,12 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                             {{ t("downloads.page.playing") }}
                         </span>
                     </p>
-                <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
-                <p
-                    v-if="view.attention"
-                    class="flex items-start gap-1 text-xs"
-                    :class="
-                        view.neutral
-                            ? 'text-zinc-600 dark:text-slate-400'
-                            : 'text-red-700 dark:text-red-400'
-                    "
-                    role="status"
-                    data-test="download-card-attention"
-                >
-                    <ExclamationTriangleIcon
-                        v-if="!view.neutral"
-                        class="mt-px h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                    />
-                    {{ t(view.attention) }}
-                </p>
+                </div>
             </div>
         </component>
 
         <div
+<<<<<<< HEAD
             v-if="!selecting && view.actions.length"
             class="absolute right-1 top-1 flex items-center gap-0.5"
             role="group"
@@ -408,7 +419,93 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
                 data-test="download-card-remove"
                 @click.stop="act('remove')"
             />
+=======
+            class="ml-28 flex flex-wrap items-center gap-2 px-3 sm:ml-36"
+            :class="{ 'cursor-pointer pb-2': hasFooter }"
+            data-test="download-card-footer"
+            @click="tapFooter"
+        >
+            <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
+            <DropdownMenu
+                v-if="view.attention && !selecting"
+                v-model:open="attentionOpen"
+                placement="bottom-start"
+                panel-class="max-w-56 !bg-zinc-100 !ring-zinc-950/15 dark:!bg-slate-600 dark:!ring-white/10"
+                class="rounded-full [&>[role=button]:focus-visible]:outline [&>[role=button]:focus-visible]:outline-2 [&>[role=button]:focus-visible]:outline-offset-2 [&>[role=button]:focus-visible]:outline-yellow-500"
+                @click.stop
+            >
+                <template #trigger>
+                    <span
+                        class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors"
+                        :class="
+                            view.neutral
+                                ? 'bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25'
+                                : 'bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25'
+                        "
+                        data-test="download-card-attention-toggle"
+                    >
+                        <InformationCircleIcon
+                            v-if="view.neutral"
+                            class="h-3.5 w-3.5"
+                            aria-hidden="true"
+                        />
+                        <ExclamationTriangleIcon v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                        {{ t("downloads.page.attention.show") }}
+                        <ChevronDownIcon
+                            class="h-3.5 w-3.5 transition-transform"
+                            :class="{ 'rotate-180': attentionOpen }"
+                            aria-hidden="true"
+                        />
+                    </span>
+                </template>
+                <p
+                    class="px-3 text-xs"
+                    :class="
+                        view.neutral
+                            ? 'text-zinc-700 dark:text-zinc-50'
+                            : 'text-red-700 dark:text-red-200'
+                    "
+                    role="status"
+                    data-test="download-card-attention"
+                >
+                    {{ t(view.attention) }}
+                </p>
+            </DropdownMenu>
+            <div
+                v-if="hasActions"
+                class="contents"
+                role="group"
+                :aria-label="t('downloads.page.actions', { title })"
+            >
+                <button
+                    v-for="action in view.actions"
+                    :key="action"
+                    type="button"
+                    class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-yellow-400"
+                    :class="ACTION_STYLE[action]"
+                    :disabled="busy"
+                    :data-test="`download-card-${action}`"
+                    @click.stop="act(action)"
+                >
+                    <component :is="ACTIONS[action].icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                    {{ t(ACTIONS[action].key) }}
+                </button>
+            </div>
+>>>>>>> b283ee9066106049b9576b9ec1e6833f33cf2455
         </div>
+
+        <!-- Outside the card's own tap target: a button cannot hold another. -->
+        <button
+            v-if="!selecting"
+            type="button"
+            class="absolute right-1 top-1 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 dark:text-slate-400 dark:hover:text-slate-100"
+            :aria-label="t('downloads.page.manage', { title })"
+            :title="t('downloads.page.manage', { title })"
+            data-test="download-card-manage"
+            @click="openWizard"
+        >
+            <Cog6ToothIcon class="h-5 w-5" aria-hidden="true" />
+        </button>
 
         <div
             v-if="transferring"
@@ -427,24 +524,6 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
             v-model:open="askingMetered"
             :bytes="remainingBytes(entry, liveProgress())"
             @confirm="resume(true)"
-        />
-        <LDialog
-            v-model:open="confirmingRemove"
-            :title="t('downloads.page.remove_title')"
-            :description="
-                playing
-                    ? t('downloads.page.remove_playing_message', { title })
-                    : t('downloads.page.remove_message', { title })
-            "
-            :primary-action="remove"
-            :primary-button-text="
-                playing
-                    ? t('downloads.page.remove_playing_confirm')
-                    : t('downloads.page.remove_confirm')
-            "
-            :secondary-action="() => (confirmingRemove = false)"
-            :secondary-button-text="t('downloads.page.dialog_cancel')"
-            context="danger"
         />
     </article>
 </template>

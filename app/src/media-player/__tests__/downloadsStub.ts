@@ -205,6 +205,7 @@ export function downloadsServiceStub(
         entryFor: (parentId) => entriesRef.value.find((entry) => entry.parentId === parentId),
         eligibility: () => ref(init.eligible ?? false),
         openSheet: vi.fn(async () => {}),
+        playDownload: vi.fn(async () => {}),
         pause: vi.fn(async () => {}),
         resume: vi.fn(async () => {}),
         resumeAll: vi.fn(async () => {}),
@@ -213,6 +214,7 @@ export function downloadsServiceStub(
         cleanUp: vi.fn(async () => 0),
         refreshStorage: vi.fn(async () => {}),
         setPreferredVolume: vi.fn(async () => {}),
+        move: vi.fn(async () => true),
         artwork: vi.fn(async () => undefined),
         player: {
             open: (content, options) => hooks.open(content, options),

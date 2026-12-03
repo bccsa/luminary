@@ -600,11 +600,11 @@ describe("AudioFullscreen — chapters and up next", () => {
         expect(find(wrapper, "browsePanel").exists()).toBe(false);
     });
 
-    it("offers Up next as a second tab, and says which one is picked", async () => {
+    it("offers More as a second tab, and says which one is picked", async () => {
         const wrapper = mountScreen({ chaptersSheet: true, upNext });
         await find(wrapper, "afsBrowse").trigger("click");
         const tabs = wrapper.findAll("[role=tab]");
-        expect(tabs.map((tab) => tab.text())).toEqual(["Chapters", "Up next"]);
+        expect(tabs.map((tab) => tab.text())).toEqual(["Chapters", "More"]);
         await tabs[1]!.trigger("click");
         const items = wrapper.findAll(".lmpl-upnext");
         expect(items).toHaveLength(2);
@@ -722,12 +722,12 @@ describe("a tap on the picture", () => {
         wrapper.unmount();
     });
 
-    it("only closes a menu that is open", async () => {
+    it("closes an open menu and plays or pauses on the same tap, as the native screen does", async () => {
         const wrapper = mountScreen({ stage: "video" }, stage);
         await find(wrapper, "afsSpeed").trigger("click");
         await find(wrapper, "afsStageSlot").trigger("pointerdown", { pointerId: 1 });
         await find(wrapper, "afsStageSlot").trigger("pointerup", { pointerId: 1 });
-        expect(wrapper.emitted("toggle-play")).toBeUndefined();
+        expect(wrapper.emitted("toggle-play")).toHaveLength(1);
         expect(wrapper.find("[role=menu]").exists()).toBe(false);
         wrapper.unmount();
     });
@@ -991,13 +991,41 @@ describe("AudioFullscreen: badges, gear menu, end panel, tool slots", () => {
         wrapper.unmount();
     });
 
-    it("flips autoplay with its switch beside the picture tools", async () => {
+    it("shows Autoplay as a card under the tools whose switch flips it in place", async () => {
         const wrapper = mountScreen({ autoplay: true });
-        const toggle = find(wrapper, "afsAutoplay");
-        expect(toggle.attributes("aria-checked")).toBe("true");
-        expect(toggle.element.closest('[data-test="afsPictureTools"]')).not.toBeNull();
-        await toggle.trigger("click");
+        const card = find(wrapper, "afsAutoplayCard");
+        expect(card.text()).toBe("Autoplay");
+        expect(card.element.closest('[data-test="afsPictureTools"]')).toBeNull();
+        const button = find(wrapper, "afsAutoplay");
+        expect(button.attributes("role")).toBe("switch");
+        expect(button.attributes("aria-checked")).toBe("true");
+        await button.trigger("click");
         expect(wrapper.emitted("autoplay")).toEqual([[false]]);
+        expect(wrapper.find('[data-test="choiceSheet"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("with the speed menu open, a press on the quality button opens the quality menu in one press", async () => {
+        const wrapper = mountScreen({ dataSaver: "off" });
+        await find(wrapper, "afsSpeed").trigger("click");
+        expect(find(wrapper, "afsSpeed").attributes("aria-expanded")).toBe("true");
+        const quality = find(wrapper, "afsQuality");
+        await quality.trigger("pointerdown");
+        await quality.trigger("click");
+        expect(find(wrapper, "afsQuality").attributes("aria-expanded")).toBe("true");
+        expect(find(wrapper, "afsSpeed").attributes("aria-expanded")).toBe("false");
+        expect(wrapper.findAll("[role=menu]")).toHaveLength(1);
+        wrapper.unmount();
+    });
+
+    it("a press on the open menu's own button only closes it", async () => {
+        const wrapper = mountScreen({ dataSaver: "off" });
+        const speed = find(wrapper, "afsSpeed");
+        await speed.trigger("click");
+        await speed.trigger("pointerdown");
+        await speed.trigger("click");
+        expect(wrapper.find("[role=menu]").exists()).toBe(false);
+        expect(find(wrapper, "afsQuality").attributes("aria-expanded")).toBe("false");
         wrapper.unmount();
     });
 

@@ -103,7 +103,7 @@ export type FakeEngine = DownloadsEngine & {
     readonly texts: ReadonlyMap<string, DownloadNotificationTexts>;
     /** How often the notification permission was asked for. */
     readonly permissionRequests: number;
-    /** Moves the transfers on by one step: the item, or the next chapter. */
+    /** Moves the transfers on by one step: the item, or the next chapter; a move copies, or finishes copying. */
     tick(): void;
     /** What the viewer does in the sheet. */
     act(action: DownloadSheetAction): void;
@@ -256,7 +256,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         }
         if ([...entries.values()].some((e) => e.status === "downloading")) return;
         const next = [...entries.values()]
-            .filter((e) => e.status === "queued")
+            .filter((e) => e.status === "queued" && !e.move)
             .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))[0];
         if (next) {
             next.status = "downloading";
@@ -304,7 +304,42 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         return e;
     }
 
+    /** A move waiting for its sessions starts copying once none is open; one copying lands on its new volume. */
+    function stepMoves() {
+        for (const e of entries.values()) {
+            if (!e.move) continue;
+            if (e.move.phase === "waiting") {
+                if ([...sessions.values()].includes(e.downloadId)) continue;
+                e.move = { ...e.move, phase: "copying" };
+                touch(e);
+                emit("moveProgress", {
+                    downloadId: e.downloadId,
+                    bytesDone: 0,
+                    bytesTotal: stored(e),
+                });
+                continue;
+            }
+            const bytes = stored(e);
+            const from = volume(e.volumeId);
+            const to = volume(e.move.volumeId);
+            if (from) {
+                from.freeBytes += bytes;
+                from.downloadsBytes -= bytes;
+            }
+            if (to) {
+                to.freeBytes -= bytes;
+                to.downloadsBytes += bytes;
+            }
+            emit("moveProgress", { downloadId: e.downloadId, bytesDone: bytes, bytesTotal: bytes });
+            e.volumeId = e.move.volumeId;
+            e.move = null;
+            touch(e);
+            emit("moveEnd", { downloadId: e.downloadId, moved: true });
+        }
+    }
+
     function tick() {
+        stepMoves();
         schedule();
         const e = [...entries.values()].find((x) => x.status === "downloading");
         if (!e) return;
@@ -362,6 +397,27 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
             storage.preferredVolumeId = volumeId;
             emit("storage", storage);
             return clone(storage);
+        },
+        async move(downloadId, volumeId) {
+            if (!capabilities.volumes) throw engineError("unsupported");
+            const e = get(downloadId);
+            if (e.status === "revoked") throw engineError("revoked");
+            if (e.move) {
+                if (e.move.volumeId === volumeId) return clone(e);
+                throw engineError("locked");
+            }
+            const to = volume(volumeId);
+            if (!to || volumeId === e.volumeId) throw engineError("invalid-argument");
+            if (!to.mounted || !volume(e.volumeId)?.mounted)
+                throw engineError("volume-unavailable");
+            if (to.freeBytes < stored(e) + RESERVE_BYTES) throw engineError("no-space");
+            const playing = [...sessions.values()].includes(downloadId);
+            e.move = { volumeId, phase: playing ? "waiting" : "copying" };
+            if (e.status === "downloading") e.status = "queued";
+            touch(e);
+            if (!playing) emit("moveProgress", { downloadId, bytesDone: 0, bytesTotal: stored(e) });
+            schedule();
+            return clone(e);
         },
         async requestNotificationPermission() {
             permissionRequests += 1;

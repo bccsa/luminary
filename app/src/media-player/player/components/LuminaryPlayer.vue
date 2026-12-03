@@ -83,6 +83,7 @@ import NextUpThumb from "./NextUpThumb.vue";
 import AudioFullscreen from "./AudioFullscreen.vue";
 import { languageBadge } from "../ui/audioFullscreen";
 import BrowsePanel from "./BrowsePanel.vue";
+import ChoiceSheet from "./ChoiceSheet.vue";
 import { imageAttempts, toPlayerImage, type PlayerImageInput } from "../image";
 import { isYouTubeUrl } from "@luminary-media-converter/player-web";
 import { moreNeighbours, type PlayerUpNextItem } from "../upNext";
@@ -134,6 +135,11 @@ interface Props {
      * `nowplayingaction` (`dataSaver`, `light` or `off`), as the native now-playing screen's does.
      */
     dataSaver?: "off" | "light" | "strict";
+    /**
+     * Whether the next item plays on its own; given, full screen has an Autoplay button whose drawer flips it with
+     * `nowplayingaction` (`autoplay`, `on` or `off`).
+     */
+    autoplayNext?: boolean;
     /** Saves data on scrub sprite sheets: only the playhead's own is fetched ahead, once playback is under way; the rest as the pointer reaches them. */
     lazyThumbnails?: boolean;
     /** Options handed to the default `PlayerController`. */
@@ -156,7 +162,7 @@ const emit = defineEmits<{
     /** The viewer closed the card, so nothing follows this video. */
     nextupdismiss: [];
     /** The quality card's Data Saver switch was flipped: `dataSaver` with `light` or `off`. */
-    nowplayingaction: [action: "dataSaver", value: "light" | "off"];
+    nowplayingaction: [action: "dataSaver" | "autoplay", value: "light" | "off" | "on"];
 }>();
 
 /**
@@ -193,6 +199,8 @@ const controlsHtml = computed(() =>
         instanceId,
         {
             browse: msg.value.browse,
+            autoplay: msg.value.autoplay,
+            view: msg.value.cameraLabel,
             quality: msg.value.qualityLabel,
             audio: msg.value.languageLabel,
             speed: msg.value.speedLabel,
@@ -643,7 +651,7 @@ onMounted(() => {
             containerEl.value,
             store,
             undefined,
-            () => pin.value !== null || browseOpen.value || nextUpHasFocus(),
+            () => pin.value !== null || browseOpen.value || autoplayOpen.value || nextUpHasFocus(),
         );
         controlsObserver = new MutationObserver(readControlsShown);
         controlsObserver.observe(containerEl.value, {
@@ -807,6 +815,40 @@ function onFullscreenChange(): void {
     if (active instanceof HTMLElement && containerEl.value?.contains(active)) active.blur();
 }
 
+type MediaMenuElement = HTMLElement & { open?: boolean; close?: (reason?: string) => void };
+/** The press that closed a setting card on the bare picture: the rest of it is the card's, not the picture's tap. */
+let swallowedPointer: number | null = null;
+/**
+ * A press outside an open setting card closes it and goes on to the control it landed on, so another button acts at
+ * once; on the card's own button it is left to that button, and on the bare picture it only closes the card.
+ */
+function closeCardsOnOutsidePress(event: PointerEvent): void {
+    swallowedPointer = null;
+    const target = event.target instanceof Element ? event.target : null;
+    const open = [
+        ...(containerEl.value?.querySelectorAll<MediaMenuElement>("media-menu") ?? []),
+    ].filter((card) => card.open);
+    if (!target || !open.length) return;
+    for (const card of open) {
+        if (card.contains(target) || target.closest(`[commandfor="${card.id}"]`)) return;
+        card.close?.("outside-press");
+    }
+    const onControl = target.closest(
+        "button, a, input, [role=slider], [role=dialog], media-time-slider, media-volume-slider, .lmpl-nextup",
+    );
+    if (onControl) return;
+    swallowedPointer = event.pointerId;
+    event.stopPropagation();
+}
+function onContainerDown(event: PointerEvent): void {
+    updateScrub(event);
+    closeCardsOnOutsidePress(event);
+}
+function onContainerUp(event: PointerEvent): void {
+    endScrub(event);
+    if (swallowedPointer !== null && event.pointerId === swallowedPointer) event.stopPropagation();
+}
+
 /**
  * The volume card's plus and minus buttons, caught on the container rather than bound one by one:
  * the controls are markup, not Vue elements, and a card in the top layer is still inside it for events.
@@ -817,8 +859,27 @@ function onControlsClick(event: MouseEvent): void {
         emit("nowplayingaction", "dataSaver", props.dataSaver === "off" ? "light" : "off");
         return;
     }
+    const rateItem =
+        event.target instanceof Element ? event.target.closest<HTMLElement>("[data-rate]") : null;
+    const angleItem =
+        event.target instanceof Element ? event.target.closest<HTMLElement>("[data-angle]") : null;
+    if (angleItem) {
+        void controller.value?.setAngle(angleItem.dataset.angle!);
+        (angleItem.closest("media-menu") as { close?: () => void } | null)?.close?.();
+        return;
+    }
+    if (rateItem) {
+        setRate(Number(rateItem.dataset.rate));
+        (rateItem.closest("media-menu") as { close?: () => void } | null)?.close?.();
+        return;
+    }
     if (event.target instanceof Element && event.target.closest("[data-browse-toggle]")) {
         toggleBrowse();
+        return;
+    }
+    if (event.target instanceof Element && event.target.closest("[data-autoplay-toggle]")) {
+        closeBrowse();
+        autoplayOpen.value = props.autoplayNext !== undefined && isFullscreen.value;
         return;
     }
     const chapterStep =
@@ -1681,6 +1742,8 @@ const chapters = computed<Chapter[]>(() => state.value.chapters ?? []);
 const hasBrowse = computed(() => chapters.value.length > 0 || (props.upNext?.length ?? 0) > 0);
 
 const browseOpen = ref(false);
+/** The Autoplay drawer, from the full-screen Autoplay button. */
+const autoplayOpen = ref(false);
 const browsePanel = ref<InstanceType<typeof BrowsePanel> | null>(null);
 
 const currentChapter = computed(() => {
@@ -1766,6 +1829,50 @@ watch(
     { flush: "post", immediate: true },
 );
 
+/** The video's cameras, for the full-screen View card; the sound-only rendering is not one. */
+const viewAngles = computed(() =>
+    state.value.angles.filter((angle) => angle.id !== AUDIO_ONLY_ANGLE_ID),
+);
+watch(
+    [viewAngles, () => state.value.activeAngleId, controlsHtml, containerEl],
+    () => {
+        const group = containerEl.value?.querySelector<HTMLElement>("[data-view-group]");
+        if (!group) return;
+        group.replaceChildren(
+            ...viewAngles.value.map((angle) => {
+                const item = document.createElement("button");
+                item.type = "button";
+                item.className = "lmpl-card-item";
+                item.setAttribute("role", "menuitemradio");
+                item.setAttribute("aria-checked", String(angle.id === state.value.activeAngleId));
+                item.dataset.angle = angle.id;
+                const radio = document.createElement("span");
+                radio.className = "lmpl-radio";
+                radio.setAttribute("aria-hidden", "true");
+                const label = document.createElement("span");
+                const name = angle.name ?? angle.id;
+                label.textContent = name.charAt(0).toLocaleUpperCase() + name.slice(1);
+                item.append(radio, label);
+                return item;
+            }),
+        );
+    },
+    { flush: "post", immediate: true },
+);
+
+/** The speed card's rows are markup: which one is chosen follows the player. */
+watch(
+    [() => state.value.playbackRate, controlsHtml, containerEl],
+    () => {
+        for (const item of containerEl.value?.querySelectorAll<HTMLElement>("[data-rate]") ?? [])
+            item.setAttribute(
+                "aria-checked",
+                String(Number(item.dataset.rate) === state.value.playbackRate),
+            );
+    },
+    { flush: "post", immediate: true },
+);
+
 /** The quality card's Data Saver switch is markup too: its state and words are written by hand. */
 watch(
     [() => props.dataSaver, msg, controlsHtml, containerEl],
@@ -1845,6 +1952,7 @@ const awaitingDuration = computed(() => !state.value.live && !(state.value.durat
 
 /** Leaving fullscreen, nothing left to browse, or another video: the panel has no business staying. */
 watch([isFullscreen, hasBrowse, () => props.source], ([full, any]) => {
+    if (!full) autoplayOpen.value = false;
     if (!full || !any) browseOpen.value = false;
     else closeBrowse();
 });
@@ -2243,12 +2351,15 @@ defineExpose({
             'lmpl-windowed-bare': !mergedControls.windowedControls,
             'lmpl-is-fullscreen': isFullscreen,
             'lmpl-has-quality-choice': state.qualities.length > 1,
+            'lmpl-has-views': viewAngles.length > 1,
             'lmpl-has-data-saver': dataSaver !== undefined,
             'lmpl-has-audio-choice': state.audioTracks.length > 1,
             'lmpl-has-subtitles': state.subtitleTracks.length > 0,
             'lmpl-captions-on': !!state.activeSubtitleTrackId,
             'lmpl-has-thumbs': state.thumbnailsReady,
             'lmpl-has-browse': hasBrowse,
+            'lmpl-has-autoplay': autoplayNext !== undefined,
+            'lmpl-autoplay-off': autoplayNext === false,
             'lmpl-has-chapter-skip': chapterSkipShown,
             'lmpl-has-heading': !!nowPlaying?.title,
             'lmpl-audio-fs': audioFullscreen,
@@ -2274,10 +2385,10 @@ defineExpose({
                 @dblclick="onFrameDoubleClick"
                 @click="onControlsClick"
                 @pointermove="updateScrub"
-                @pointerdown.capture="updateScrub"
+                @pointerdown.capture="onContainerDown"
                 @pointerleave="hideScrub"
-                @pointerup.capture="endScrub"
-                @pointercancel.capture="endScrub"
+                @pointerup.capture="onContainerUp"
+                @pointercancel.capture="onContainerUp"
             >
                 <!-- Inside the container, so the artwork goes fullscreen with the picture. -->
                 <div
@@ -2516,6 +2627,14 @@ defineExpose({
                     @close="closeBrowse"
                     @pick-chapter="pickChapter"
                     @pick-upnext="pickUpNext"
+                />
+                <ChoiceSheet
+                    v-if="autoplayOpen && isFullscreen && autoplayNext !== undefined"
+                    :title="msg.autoplay"
+                    :close-label="msg.closeBrowse"
+                    :rows="[{ label: msg.autoplay, checked: autoplayNext, toggle: true }]"
+                    @pick="emit('nowplayingaction', 'autoplay', autoplayNext ? 'off' : 'on')"
+                    @close="autoplayOpen = false"
                 />
                 <!-- The videos that may follow, offered near the end; rides above the controls while they show. -->
                 <div

@@ -83,9 +83,16 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     update: "downloads.sheet.update",
     reopenedHeader: "downloads.sheet.reopened_header",
     reopenedHeaderCard: "downloads.sheet.reopened_header_card",
+    changeDownload: "downloads.sheet.change_download",
+    noChapters: "downloads.sheet.no_chapters",
     redownloadTitle: "downloads.sheet.redownload_title",
     redownloadMessage: "downloads.sheet.redownload_message",
     redownloadConfirm: "downloads.sheet.redownload_confirm",
+    move: "downloads.sheet.move",
+    moveTitle: "downloads.sheet.move_title",
+    currentVolume: "downloads.sheet.current_volume",
+    statusMoving: "downloads.status.moving",
+    statusMoveWaiting: "downloads.status.move_waiting",
 };
 
 const NOTIFICATION_KEYS: Record<NotificationKey, string> = {

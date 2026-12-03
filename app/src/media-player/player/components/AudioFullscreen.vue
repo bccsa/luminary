@@ -51,8 +51,6 @@ import { nextInstanceId } from "../ui/instanceId";
 import ThumbHashWash from "../../wash/ThumbHashWash.vue";
 import NowPlayingGlyph from "./NowPlayingGlyph.vue";
 import {
-    autoplayOff,
-    autoplayOn,
     browse as browseGlyph,
     captionsOff,
     captionsOn,
@@ -214,7 +212,6 @@ const isVideo = computed(() => props.stage === "video");
 /** Picture in picture and full screen, whichever apply, beside the line above the seek bar. */
 const pictureTools = computed(
     () =>
-        props.autoplay !== undefined ||
         (isVideo.value && !!props.canPictureInPicture) ||
         ((isVideo.value || !!props.fullscreenTool) && !props.fullscreenActive),
 );
@@ -414,7 +411,9 @@ function framesReady(): boolean {
  * which the host drags itself, keeps it open until ten seconds after it lifts.
  */
 function onRootDown(event: PointerEvent): void {
-    pressClosesOverlay = timelineScrub.isOpen || menu.value !== null || browseOpen.value;
+    // A press with a menu open goes on to what it lands on (the menu closes on the same press); only the strip and the
+    // drawers keep a press to putting themselves away.
+    pressClosesOverlay = timelineScrub.isOpen || browseOpen.value;
     if (!timelineScrub.isOpen || !(event.target instanceof Element)) return;
     // The host's close button for its strip sits in the roster slot but is a press that closes it.
     if (event.target.closest(".lmpl-afs-stripclose")) return timelineScrub.tappedElsewhere();
@@ -1177,22 +1176,6 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                             data-test="afsPictureTools"
                         >
                             <button
-                                v-if="autoplay !== undefined"
-                                type="button"
-                                role="switch"
-                                class="lmpl-afs-iconbtn lmpl-afs-autoplay"
-                                :aria-checked="autoplay"
-                                :aria-label="messages.autoplay"
-                                data-test="afsAutoplay"
-                                @click="emit('autoplay', !autoplay)"
-                            >
-                                <NowPlayingGlyph
-                                    :glyph="autoplay ? autoplayOn : autoplayOff"
-                                    :size="24"
-                                />
-                            </button>
-                            <slot v-if="autoplay !== undefined" name="autoplay-mode"></slot>
-                            <button
                                 v-if="isVideo && canPictureInPicture"
                                 type="button"
                                 class="lmpl-afs-iconbtn"
@@ -1416,6 +1399,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.speedLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.speedLabel }}
+                                    </div>
                                     <button
                                         v-for="rate in SPEED_OPTIONS"
                                         :key="rate"
@@ -1462,6 +1448,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.qualityLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.qualityLabel }}
+                                    </div>
                                     <button
                                         v-if="menuRows.length > 0"
                                         type="button"
@@ -1551,6 +1540,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.sleepTimer"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.sleepTimer }}
+                                    </div>
                                     <button
                                         type="button"
                                         role="menuitemradio"
@@ -1622,6 +1614,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.audioMenuLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.audioMenuLabel }}
+                                    </div>
                                     <button
                                         v-for="track in audioTracks"
                                         :key="track.id"
@@ -1673,6 +1668,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.subtitlesMenuLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.subtitlesMenuLabel }}
+                                    </div>
                                     <button
                                         type="button"
                                         role="menuitemradio"
@@ -1731,6 +1729,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.cameraLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.cameraLabel }}
+                                    </div>
                                     <button
                                         v-for="camera in cameras"
                                         :key="camera.id"
@@ -1768,6 +1769,25 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 class="lmpl-afs-toollabel lmpl-afs-toolmeasure"
                                 aria-hidden="true"
                             ></span>
+                        </div>
+                        <!-- Autoplay as the native player's card: its name and a switch, under the tools. -->
+                        <div
+                            v-if="autoplay !== undefined"
+                            class="lmpl-afs-autoplaycard"
+                            data-test="afsAutoplayCard"
+                        >
+                            <button
+                                type="button"
+                                role="switch"
+                                class="lmpl-afs-autoplayswitch"
+                                :aria-checked="autoplay"
+                                data-test="afsAutoplay"
+                                @click="emit('autoplay', !autoplay)"
+                            >
+                                <span class="lmpl-afs-autoplaytitle">{{ messages.autoplay }}</span>
+                                <span class="lmpl-afs-switch" aria-hidden="true"></span>
+                            </button>
+                            <slot name="autoplay-mode"></slot>
                         </div>
                     </div>
                 </div>

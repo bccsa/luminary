@@ -50,6 +50,8 @@ export type DownloadsDeps = {
     /** A short message to the viewer outside the native player. */
     notify(text: string, state?: "info" | "error"): void;
     navigate(path: string): void;
+    /** Opens the download of `content` in the media player, as sound only when `audio`. */
+    play(content: ContentDto, options: { audio: boolean }): void;
     reportError(error: unknown, op: string): void;
 };
 

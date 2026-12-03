@@ -16,6 +16,11 @@ import { createDownloadsState, type DownloadsState } from "./state";
 import { notificationTexts } from "./texts";
 import { downloadsUi } from "./ui";
 
+/** What the viewer is told when a move could not start or did not finish, by the engine's code. */
+function moveFailedKey(code: string | undefined): string {
+    return code === "no-space" ? "downloads.notice.move_no_space" : "downloads.notice.move_failed";
+}
+
 /** The first retry of a failed list, doubled after each failure up to {@link LIST_RETRY_MAX_MS}. */
 export const LIST_RETRY_MS = 5_000;
 export const LIST_RETRY_MAX_MS = 5 * 60 * 1000;
@@ -144,6 +149,22 @@ export function createDownloadsService(
         }
     }
 
+    /** False when the engine refused the move; `quiet` leaves telling the viewer to the caller. */
+    async function moveDownload(
+        downloadId: string,
+        volumeId: string,
+        quiet: boolean,
+    ): Promise<boolean> {
+        try {
+            state.applyEntry(await engine.move(downloadId, volumeId));
+            return true;
+        } catch (error) {
+            deps.reportError(error, "move");
+            if (!quiet) tell(moveFailedKey((error as { code?: string }).code), "error");
+            return false;
+        }
+    }
+
     async function resume(downloadId: string, options: { meteredConsent?: boolean } = {}) {
         await resumeDownload(downloadId, options, false);
     }
@@ -197,6 +218,7 @@ export function createDownloadsService(
         actions: {
             pause: pauseDownload,
             resume: (downloadId, options) => resumeDownload(downloadId, options, true),
+            move: (downloadId, volumeId) => moveDownload(downloadId, volumeId, true),
             remove,
             cleanUp,
         },
@@ -251,6 +273,14 @@ export function createDownloadsService(
             case "notificationTap":
                 deps.navigate("/downloads");
                 break;
+            case "moveProgress":
+                state.applyMoveProgress(event.payload);
+                sheet.moveProgressChanged(event.payload.downloadId);
+                break;
+            case "moveEnd":
+                if (!event.payload.moved) tell(moveFailedKey(event.payload.code), "error");
+                void refreshStorage().then(() => sheet.refresh());
+                break;
         }
     }
 
@@ -266,6 +296,8 @@ export function createDownloadsService(
         "playbackReleased",
         "sheetAction",
         "notificationTap",
+        "moveProgress",
+        "moveEnd",
     ];
     const unsubscribers = events.map((event) =>
         engine.on(event, (payload) => {
@@ -281,24 +313,28 @@ export function createDownloadsService(
 
     /**
      * Until the list has arrived nothing is known about the downloads, so `ready` stays false and the boot checks
-     * wait: reconciling pins against an empty list would release every pin.
+     * wait: reconciling pins against an empty list would release every pin. Storage and network arrive as events do,
+     * so the list is not held for the slower storage report.
      */
     async function loadList(): Promise<void> {
+        const deliver = (buffered: BufferedEvent) =>
+            buffer ? buffer.push(buffered) : apply(buffered);
+        engine.storage().then(
+            (payload) => deliver({ event: "storage", payload }),
+            (error) => deps.reportError(error, "storage"),
+        );
+        engine.network().then(
+            (payload) => deliver({ event: "network", payload }),
+            (error) => deps.reportError(error, "network"),
+        );
         for (let wait = LIST_RETRY_MS; !disposed; wait = Math.min(wait * 2, LIST_RETRY_MAX_MS)) {
-            const [list, storage, network] = await Promise.allSettled([
-                engine.list(),
-                engine.storage(),
-                engine.network(),
-            ]);
-            if (storage.status === "fulfilled") state.storage.value = storage.value;
-            else deps.reportError(storage.reason, "storage");
-            if (network.status === "fulfilled") state.network.value = network.value;
-            else deps.reportError(network.reason, "network");
-            if (list.status === "fulfilled") {
-                state.load(list.value.entries, list.value.progress);
+            try {
+                const list = await engine.list();
+                state.load(list.entries, list.progress);
                 return;
+            } catch (error) {
+                deps.reportError(error, "list");
             }
-            deps.reportError(list.reason, "list");
             await new Promise<void>((resolve) => {
                 wakeList = resolve;
                 listTimer = setTimeout(resolve, wait);
@@ -369,6 +405,16 @@ export function createDownloadsService(
         );
     }
 
+    async function playDownload(content: ContentDto) {
+        const entry = state.byParent.value.get(content.parentId);
+        if (!entry) return;
+        // The player already streams this item: it has to be told to switch copies.
+        const heard = player.heard.value;
+        if (heard?.parentId === content.parentId && !heard.playbackId)
+            await player.chooseSource(content.parentId, "downloaded");
+        deps.play(content, { audio: entry.selection.kind === "audio" });
+    }
+
     const service: DownloadsRuntime = {
         capabilities: engine.capabilities,
         ready: state.ready,
@@ -383,6 +429,7 @@ export function createDownloadsService(
         eligibility,
         openSheet: (content, options) => sheet.open(content, options),
         warmSheet: (content) => sheet.warm(content),
+        playDownload,
         pause,
         resume,
         resumeAll,
@@ -397,6 +444,7 @@ export function createDownloadsService(
                 deps.reportError(error, "preferred-volume");
             }
         },
+        move: (downloadId, volumeId) => moveDownload(downloadId, volumeId, false),
         artwork: (downloadId) => engine.artwork(downloadId).catch(() => undefined),
         player,
         ui: downloadsUi,

@@ -35,6 +35,7 @@ export type SheetContext = {
     actions: {
         pause(downloadId: string): Promise<boolean>;
         resume(downloadId: string, options: { meteredConsent: boolean }): Promise<boolean>;
+        move(downloadId: string, volumeId: string): Promise<boolean>;
         remove(
             downloadIds: string[],
             options?: { stopPlaying?: boolean },
@@ -73,6 +74,8 @@ export type SheetController = {
     /** The download or the device changed: an open sheet is sent again. */
     refresh(): void;
     progressChanged(progress: DownloadProgress): void;
+    /** A move's copy got further: the open sheet of that download is sent again when its percent changes. */
+    moveProgressChanged(downloadId: string): void;
 };
 
 export const UPDATED_WHILE_PLAYING = "downloads.notice.updated_while_playing";
@@ -82,6 +85,12 @@ export const ACTION_FAILED = "downloads.sheet.action_failed";
 export const KEPT_PLAYING = "downloads.notice.kept_playing";
 /** What the viewer is told when the engine could not read the source. */
 export const UNREADABLE = "downloads.notice.unreadable";
+
+/** The whole percent the manage row shows: the move's while one runs, else the download's. */
+function shownPercent(model: DownloadSheetModel): number {
+    const download = model.download;
+    return Math.floor((download?.move?.progress ?? download?.progress ?? 0) * 100);
+}
 
 /** A new download's id: random, so a deleted and re-added item never meets its old key. */
 export function newDownloadId(): string {
@@ -336,7 +345,8 @@ export function createSheetController(ctx: SheetContext): SheetController {
             ...(sheet.chapter !== undefined ? { chosen: [sheet.chapter] } : {}),
             locked: Boolean(entry),
             appLanguage: appLanguageIn(options?.languages ?? []),
-            volumes: entry ? [] : volumeChoices(),
+            // For an existing download, where Move can take it.
+            volumes: volumeChoices(),
             sparsePlayback: engine.capabilities.sparsePlayback,
             freeBytes: volume?.freeBytes ?? 0,
             reserveBytes: state.storage.value?.reserveBytes ?? 0,
@@ -360,6 +370,20 @@ export function createSheetController(ctx: SheetContext): SheetController {
                       download: {
                           ...displayedStatus(entry, progress),
                           ...(volume?.kind === "card" ? { onCard: true } : {}),
+                          volumeId: entry.volumeId,
+                          bytes: Math.round(storedBytes(entry, progress)),
+                          ...(entry.move
+                              ? {
+                                    move: {
+                                        phase: entry.move.phase,
+                                        progress:
+                                            entry.move.phase === "copying"
+                                                ? (state.moveProgress.value.get(entry.downloadId) ??
+                                                  0)
+                                                : 0,
+                                    },
+                                }
+                              : {}),
                       },
                   }
                 : {}),
@@ -369,7 +393,7 @@ export function createSheetController(ctx: SheetContext): SheetController {
     async function send(sheet: OpenSheet) {
         if (current !== sheet) return;
         const sent = model(sheet);
-        sheet.sentPercent = Math.floor((sent.download?.progress ?? 0) * 100);
+        sheet.sentPercent = shownPercent(sent);
         await engine.updateSheet(sent).catch((error) => deps.reportError(error, "sheet"));
     }
 
@@ -656,6 +680,9 @@ export function createSheetController(ctx: SheetContext): SheetController {
                     });
                 }
                 break;
+            case "move":
+                if (entry) done = await ctx.actions.move(entry.downloadId, action.volumeId);
+                break;
             case "remove":
                 // Its confirmation said playback stops (`presentTexts`).
                 if (entry)
@@ -704,8 +731,15 @@ export function createSheetController(ctx: SheetContext): SheetController {
             if (!sheet || sheet.phase !== "ready") return;
             const entry = entryOf(sheet);
             if (entry?.downloadId !== progress.downloadId) return;
+            if (entry.move) return;
             const percent = Math.floor(displayedStatus(entry, progress).progress * 100);
             if (percent !== sheet.sentPercent) void send(sheet);
+        },
+        moveProgressChanged(downloadId) {
+            const sheet = current;
+            if (!sheet || sheet.phase !== "ready") return;
+            if (entryOf(sheet)?.downloadId !== downloadId) return;
+            if (shownPercent(model(sheet)) !== sheet.sentPercent) void send(sheet);
         },
     };
 }

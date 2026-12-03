@@ -147,6 +147,7 @@ export function makeDeps(overrides: Partial<DownloadsDeps> = {}) {
         languageKey: () => language.value,
         notify: vi.fn(),
         navigate: vi.fn(),
+        play: vi.fn(),
         reportError: vi.fn(),
         ...overrides,
     } satisfies DownloadsDeps;
