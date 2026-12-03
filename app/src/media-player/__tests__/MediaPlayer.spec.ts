@@ -74,6 +74,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 interactive: Boolean,
                 closeLabel: String,
                 waveBars: Array,
+                wash: String,
             },
             emits: ["close"],
             setup:
@@ -2109,8 +2110,8 @@ describe("MediaPlayer", () => {
             const roster = (wrapper: VueWrapper) => wrapper.findComponent({ name: "ScrubRoster" });
             const tiles = (wrapper: VueWrapper) =>
                 roster(wrapper).props("tiles") as { cue: unknown }[];
-            const listening = async () => {
-                openMediaPlayer(mockEnglishContentDto, "en", { audio: true });
+            const listening = async (content: ContentDto = mockEnglishContentDto) => {
+                openMediaPlayer(content, "en", { audio: true });
                 const wrapper = await mountPlayer();
                 engine.state.activeAngleId = AUDIO;
                 engine.state.isAudioOnly = true;
@@ -2150,6 +2151,7 @@ describe("MediaPlayer", () => {
                 expect(roster(wrapper).exists()).toBe(true);
                 expect(tiles(wrapper).some((tile) => tile.cue)).toBe(true);
                 expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
 
                 screen(wrapper).vm.$emit("scrub", null);
                 await flushPromises();
@@ -2175,6 +2177,33 @@ describe("MediaPlayer", () => {
                 expect(tiles(wrapper).length).toBeGreaterThan(0);
                 expect(tiles(wrapper).every((tile) => tile.cue === null)).toBe(true);
                 expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
+            });
+
+            it("without frames, lays the strip on the cover's ThumbHash", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                const rgba = new Uint8Array(8 * 8 * 4);
+                for (let i = 0; i < 64; i++) rgba.set([40, 90, 160, 255], i * 4);
+                const thumbHash = btoa(String.fromCharCode(...rgbaToThumbHash(8, 8, rgba)));
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening({
+                    ...mockEnglishContentDto,
+                    parentImageData: {
+                        fileCollections: [{ aspectRatio: 1, imageFiles: [], thumbHash }],
+                    },
+                } as unknown as ContentDto);
+                await flushPromises();
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(roster(wrapper).props("wash")).toBe(thumbHash);
             });
 
             it("offers no strip with neither frames nor a waveform, so a tap thickens the bar", async () => {

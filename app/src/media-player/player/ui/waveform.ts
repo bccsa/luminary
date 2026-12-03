@@ -14,21 +14,6 @@ export const WAVE_OVER_FRAMES_UNPLAYED_FILL = 0.16;
 export const WAVE_OVER_FRAMES_EDGE = 0.85;
 export const WAVE_OVER_FRAMES_UNPLAYED_EDGE = 0.45;
 export const WAVE_OVER_FRAMES_HEIGHT = 0.55;
-/** Over a frame this bright (mean luma, 0..1) under the wave, the wave is drawn dark: white would vanish on it. */
-export const WAVE_BRIGHT_LUMA = 0.6;
-/** The wave's edge over a bright frame; its veil there is black, at the usual strengths. */
-export const WAVE_ON_BRIGHT_EDGE = "#1c1c1e";
-
-/** The mean Rec. 709 luma (0..1) of RGBA pixels, as a canvas's `getImageData` gives them. */
-export function frameLuma(pixels: ArrayLike<number>): number {
-    let sum = 0;
-    let count = 0;
-    for (let i = 0; i + 3 < pixels.length; i += 4) {
-        sum += 0.2126 * pixels[i]! + 0.7152 * pixels[i + 1]! + 0.0722 * pixels[i + 2]!;
-        count++;
-    }
-    return count ? sum / count / 255 : 0;
-}
 /** The wave's rise from the foot when the waveform opens. */
 export const WAVE_ENTER_MS = 250;
 /** Silence still draws a dot, so the strip reads as a timeline rather than a gap. */

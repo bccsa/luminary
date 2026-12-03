@@ -61,6 +61,7 @@ import {
 } from "@/media-player/player/ui/scrubPreview";
 import { StripSpin } from "@/media-player/player/ui/stripSpin";
 import { WAVE_TILE_PX, useWaveform, waveBars } from "@/media-player/player/ui/waveform";
+
 import { db, type ContentDto, type Uuid } from "luminary-shared";
 import { DateTime } from "luxon";
 import MediaPlayerWrapper from "@/media-player/MediaPlayerWrapper.vue";
@@ -811,7 +812,9 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
                       : {}),
               })
             : null;
-    return { tiles, tileWidth, height, markerX, time, step, waveBars: bars };
+    // Without frames the strip lies on the cover's wash rather than bare tiles.
+    const wash = framed ? undefined : nowPlayingHash.value;
+    return { tiles, tileWidth, height, markerX, time, step, waveBars: bars, wash };
 }
 
 /**
@@ -2827,6 +2830,7 @@ function onKeydown(event: KeyboardEvent) {
                             v-if="nowPlayingRoster"
                             :tiles="nowPlayingRoster.tiles"
                             :wave-bars="nowPlayingRoster.waveBars"
+                            :wash="nowPlayingRoster.wash"
                             :tile-width="nowPlayingRoster.tileWidth"
                             :height="nowPlayingRoster.height"
                             :marker-x="nowPlayingRoster.markerX"
@@ -3105,6 +3109,7 @@ function onKeydown(event: KeyboardEvent) {
                     <ScrubRoster
                         :tiles="heldRoster.tiles"
                         :wave-bars="heldRoster.waveBars"
+                        :wash="heldRoster.wash"
                         :tile-width="heldRoster.tileWidth"
                         :height="rosterHeight"
                         :marker-x="heldRoster.markerX"
@@ -3803,6 +3808,7 @@ function onKeydown(event: KeyboardEvent) {
                         v-if="nowPlayingRoster"
                         :tiles="nowPlayingRoster.tiles"
                         :wave-bars="nowPlayingRoster.waveBars"
+                        :wash="nowPlayingRoster.wash"
                         :tile-width="nowPlayingRoster.tileWidth"
                         :height="nowPlayingRoster.height"
                         :marker-x="nowPlayingRoster.markerX"
