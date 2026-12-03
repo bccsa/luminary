@@ -126,7 +126,7 @@ describe("DownloadCard", () => {
         const wrapper = mountCard(ctx, entryOf(ctx));
         await settle();
         const manage = card(wrapper, "manage");
-        expect(manage.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-1"]));
+        expect(manage.classes()).toEqual(expect.arrayContaining(["absolute", "right-1", "top-0"]));
         expect(manage.attributes("aria-label")).toBe("Manage the download of “Item 1”");
         expect(manage.text()).toBe("");
         expect(wrapper.find("[data-test='download-card-remove']").exists()).toBe(false);

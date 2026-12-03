@@ -376,7 +376,7 @@
         "downloads.page.remove_failed": "« {title} » n’a pas pu être supprimé.",
         "downloads.page.delete_failed": "Les téléchargements n’ont pas pu être supprimés.",
         "downloads.page.use_mobile_data": "Utiliser les données mobiles",
-        "downloads.page.cancel": "Arrêter le téléchargement",
+        "downloads.page.cancel": "Arrêter",
         "downloads.page.remove": "Supprimer",
         "downloads.page.remove_title": "Supprimer ce téléchargement ?",
         "downloads.page.remove_message": "« {title} » sera supprimé de cet appareil.",

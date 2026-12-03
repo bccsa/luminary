@@ -490,7 +490,7 @@ export const mockLanguageDtoEng: LanguageDto = {
         "downloads.page.remove_failed": "“{title}” could not be deleted.",
         "downloads.page.delete_failed": "The downloads could not be deleted.",
         "downloads.page.use_mobile_data": "Use mobile data",
-        "downloads.page.cancel": "Stop downloading",
+        "downloads.page.cancel": "Stop",
         "downloads.page.remove": "Remove",
         "downloads.page.remove_title": "Remove this download?",
         "downloads.page.remove_message": "“{title}” will be removed from this device.",

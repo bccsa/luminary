@@ -226,6 +226,9 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
     cancel: { key: "downloads.page.cancel", icon: StopIcon },
 };
 
+/** Their icons say it, so the pills stay narrow and the row does not wrap. */
+const ICON_ONLY = new Set<CardAction>(["pause", "resume"]);
+
 const NEUTRAL =
     "bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25";
 const PRIMARY =
@@ -312,14 +315,19 @@ const ACTION_STYLE: Record<CardAction, string> = {
                 />
             </div>
 
-            <div class="ml-28 flex min-w-0 flex-1 flex-col justify-start gap-1 px-3 py-2 sm:ml-36">
-                <h3
-                    class="line-clamp-2 font-semibold leading-snug text-zinc-800 dark:text-slate-50"
-                    :class="{ 'pr-9': !selecting }"
-                >
-                    {{ title }}
-                </h3>
-                <div :class="{ 'pr-9': !selecting }">
+            <div
+                class="ml-28 flex min-w-0 flex-1 flex-col justify-start gap-1 px-3 pt-2 sm:ml-36"
+                :class="hasFooter ? 'pb-1' : 'pb-2'"
+            >
+                <div class="flex items-start gap-2" :class="{ 'pr-9': !selecting }">
+                    <h3
+                        class="line-clamp-2 min-w-0 font-semibold leading-snug text-zinc-800 dark:text-slate-50"
+                    >
+                        {{ title }}
+                    </h3>
+                </div>
+                <!-- With a row below, the info sits against it instead of under the title. -->
+                <div :class="{ 'mt-auto': hasFooter }">
                     <!-- The badge leads the wrapping line, so a second line starts under it. -->
                     <p
                         class="flex min-w-0 flex-wrap items-start gap-x-1 text-xs text-zinc-500 dark:text-slate-400"
@@ -362,13 +370,6 @@ const ACTION_STYLE: Record<CardAction, string> = {
                         </template>
                         <span class="tabular-nums" data-test="download-card-size">
                             {{ sizeText }}
-                        </span>
-                        <span
-                            v-if="playing"
-                            class="text-yellow-700 dark:text-yellow-400"
-                            data-test="download-card-playing"
-                        >
-                            {{ t("downloads.page.playing") }}
                         </span>
                     </p>
                 </div>
@@ -437,23 +438,33 @@ const ACTION_STYLE: Record<CardAction, string> = {
                     v-for="action in view.actions"
                     :key="action"
                     type="button"
-                    class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-yellow-400"
-                    :class="ACTION_STYLE[action]"
+                    class="inline-flex h-6 items-center justify-center gap-1 rounded-full text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:outline-yellow-400"
+                    :class="[ACTION_STYLE[action], ICON_ONLY.has(action) ? 'w-8' : 'px-2.5']"
                     :disabled="busy"
+                    :aria-label="t(ACTIONS[action].key)"
+                    :title="t(ACTIONS[action].key)"
                     :data-test="`download-card-${action}`"
                     @click.stop="act(action)"
                 >
                     <component :is="ACTIONS[action].icon" class="h-3.5 w-3.5" aria-hidden="true" />
-                    {{ t(ACTIONS[action].key) }}
+                    <template v-if="!ICON_ONLY.has(action)">{{ t(ACTIONS[action].key) }}</template>
                 </button>
             </div>
         </div>
+
+        <span
+            v-if="playing"
+            class="pointer-events-none absolute bottom-3 right-3 text-xs font-medium text-yellow-700 dark:text-yellow-400"
+            data-test="download-card-playing"
+        >
+            {{ t("downloads.page.playing") }}
+        </span>
 
         <!-- Outside the card's own tap target: a button cannot hold another. -->
         <button
             v-if="!selecting"
             type="button"
-            class="absolute right-1 top-1 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 dark:text-slate-400 dark:hover:text-slate-100"
+            class="absolute right-1 top-0 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 dark:text-slate-400 dark:hover:text-slate-100"
             :aria-label="t('downloads.page.manage', { title })"
             :title="t('downloads.page.manage', { title })"
             data-test="download-card-manage"
