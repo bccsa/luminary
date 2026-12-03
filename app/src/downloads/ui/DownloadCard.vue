@@ -315,7 +315,6 @@ const ACTION_STYLE: Record<CardAction, string> = {
                 />
             </div>
 
-<<<<<<< Updated upstream
             <div
                 class="ml-28 flex min-w-0 flex-1 flex-col justify-start gap-1 px-3 pt-2 sm:ml-36"
                 :class="hasFooter ? 'pb-1' : 'pb-2'"
@@ -366,35 +365,6 @@ const ACTION_STYLE: Record<CardAction, string> = {
                                 class="after:ml-1 after:content-['·']"
                                 data-test="download-card-chapters"
                             >
-=======
-            <div class="flex min-w-0 flex-1 flex-col justify-start gap-1 py-2 pr-3">
-                <h3
-                    class="line-clamp-2 font-semibold leading-snug text-zinc-800 dark:text-slate-50"
-                >
-                    {{ title }}
-                </h3>
-                <p
-                    class="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-slate-400"
-                    data-test="download-card-selection"
-                >
-                
-                <DownloadVolumeTag v-if="volumeKind" :kind="volumeKind" />
-
-                    <ArrowDownTrayIcon
-                        class="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400"
-                        aria-hidden="true"
-                    />
-                    <template v-if="transferring">
-                        <span class="font-medium text-zinc-700 dark:text-slate-200">{{ percent }}%</span>
-                        <span aria-hidden="true">·</span>
-                        <span class="tabular-nums" data-test="download-card-size">{{ sizeText }}</span>
-                    </template>
-                    <template v-else>
-                        <span>{{ selectionText }}</span>
-                        <template v-if="chapters">
-                            <span aria-hidden="true">·</span>
-                            <span data-test="download-card-chapters">
->>>>>>> Stashed changes
                                 {{ t("downloads.page.chapters", chapters) }}
                             </span>
                         </template>
