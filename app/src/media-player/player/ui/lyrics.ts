@@ -3,7 +3,6 @@ import type { LyricCue, LyricSpan } from "@luminary-media-converter/player-web";
 export {
     activeLyric,
     cuesToLyrics,
-    lyricSpeaker,
     lyricText,
     type LyricCue,
     type LyricSpan,
