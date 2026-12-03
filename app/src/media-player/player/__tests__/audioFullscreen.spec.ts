@@ -258,6 +258,9 @@ describe("AudioFullscreen — the transport", () => {
         const scrubs = wrapper.emitted("scrub") ?? [];
         expect(scrubs.at(-1)?.[0]).toMatchObject({ held: true });
         expect(bar.classes()).not.toContain("lmpl-afs-bar-open");
+        // Sound alone's strip stands a little above the bar, as the video's does.
+        expect(scrubs.at(-1)?.[0]).toMatchObject({ bottom: 8 });
+        expect(scrubs.at(-1)?.[0]).not.toHaveProperty("belt");
     });
 
     describe("the host's own strip", () => {

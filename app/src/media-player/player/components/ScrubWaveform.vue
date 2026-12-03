@@ -8,13 +8,13 @@ import {
     WAVE_OVER_FRAMES_HEIGHT,
     WAVE_OVER_FRAMES_UNPLAYED_EDGE,
     WAVE_OVER_FRAMES_UNPLAYED_FILL,
-    WAVE_UNPLAYED_ALPHA,
+    WAVE_ON_BRIGHT_EDGE,
     type WaveBar,
 } from "../ui/waveform";
 
 /**
- * The waveform around the playhead, sliding past a marker that stays put: rounded bars in the filmstrip's place while
- * the timeline of sound alone is held, a smooth wave rising from the foot of a video's frames. Drawn on a canvas, since it moves
+ * The waveform around the playhead, sliding past a marker that stays put: a smooth wave rising from the strip's foot,
+ * over a video's frames or in the filmstrip's place while the timeline of sound alone is held. Drawn on a canvas, since it moves
  * every frame while it plays.
  */
 const props = defineProps<{
@@ -31,8 +31,8 @@ const props = defineProps<{
     /** The strip's left edge and width, in px; the full width when omitted. */
     left?: number;
     stripWidth?: number;
-    /** Colours across the strip, left to right, for the bars; plain white without. */
-    tint?: string[] | null;
+    /** Stretches over bright frames, in px: the wave is drawn dark there, as white would vanish. */
+    bright?: { left: number; width: number }[];
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -44,7 +44,7 @@ const reducedMotion = () =>
     typeof window !== "undefined" &&
     !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/** 0 to 1 while the bars rise from the centre line, left to right; 1 once they stand. */
+/** 0 to 1 while the wave rises from the foot, left to right; 1 once it stands. */
 let enter = reducedMotion() ? 1 : 0;
 let enterStart = 0;
 let enterFrame = 0;
@@ -56,7 +56,7 @@ function runEnter(now: number): void {
     enterFrame = enter < 1 ? requestAnimationFrame(runEnter) : 0;
 }
 
-/** A bar's own share of the rise: the left edge starts first, the right a little after. */
+/** A sample's own share of the rise: the left edge starts first, the right a little after. */
 function rise(x: number): number {
     if (enter >= 1) return 1;
     const lag = width.value > 0 ? Math.min(1, Math.max(0, x / width.value)) * 0.4 : 0;
@@ -106,66 +106,48 @@ function draw(): void {
     if (canvas.height !== h) canvas.height = h;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width.value, props.height);
-    const tint = props.tint;
-    let paint: string | CanvasGradient = getComputedStyle(canvas).color || "#fff";
-    if (tint && tint.length > 1 && !props.overFrames) {
-        const gradient = context.createLinearGradient(0, 0, width.value, 0);
-        tint.forEach((colour, i) => gradient.addColorStop(i / (tint.length - 1), colour));
-        paint = gradient;
-    }
-    if (!props.overFrames) return drawBars(context, paint, props.height / 2, props.height * 0.78);
+    const paint = getComputedStyle(canvas).color || "#fff";
     const foot = props.height;
     const tallest = props.height * WAVE_OVER_FRAMES_HEIGHT;
     if (props.bars.length < 2) return;
-    context.fillStyle = paint;
-    context.strokeStyle = paint;
     context.lineWidth = 1.5;
     context.lineJoin = "round";
     // What has played, left of the marker, and what has not, each with its own strength.
-    const sides = [
-        { from: 0, to: props.markerX, played: true },
-        { from: props.markerX, to: width.value, played: false },
-    ];
-    for (const side of sides) {
-        if (side.to <= side.from) continue;
-        context.save();
-        context.beginPath();
-        context.rect(side.from, 0, side.to - side.from, props.height);
-        context.clip();
-        tracePath(context, foot, tallest, true);
-        context.globalAlpha = side.played ? WAVE_OVER_FRAMES_FILL : WAVE_OVER_FRAMES_UNPLAYED_FILL;
-        context.fill();
-        tracePath(context, foot, tallest, false);
-        context.globalAlpha = side.played ? WAVE_OVER_FRAMES_EDGE : WAVE_OVER_FRAMES_UNPLAYED_EDGE;
-        context.stroke();
-        context.restore();
+    const paintRange = (from: number, to: number, fill: string, edge: string) => {
+        const sides = [
+            { from, to: Math.min(to, props.markerX), played: true },
+            { from: Math.max(from, props.markerX), to, played: false },
+        ];
+        for (const side of sides) {
+            if (side.to <= side.from) continue;
+            context.save();
+            context.beginPath();
+            context.rect(side.from, 0, side.to - side.from, props.height);
+            context.clip();
+            tracePath(context, foot, tallest, true);
+            context.fillStyle = fill;
+            context.globalAlpha = side.played
+                ? WAVE_OVER_FRAMES_FILL
+                : WAVE_OVER_FRAMES_UNPLAYED_FILL;
+            context.fill();
+            tracePath(context, foot, tallest, false);
+            context.strokeStyle = edge;
+            context.globalAlpha = side.played
+                ? WAVE_OVER_FRAMES_EDGE
+                : WAVE_OVER_FRAMES_UNPLAYED_EDGE;
+            context.stroke();
+            context.restore();
+        }
+    };
+    paintRange(0, width.value, paint, paint);
+    for (const tile of props.bright ?? []) {
+        context.clearRect(tile.left, 0, tile.width, props.height);
+        paintRange(tile.left, tile.left + tile.width, "#000", WAVE_ON_BRIGHT_EDGE);
     }
     context.globalAlpha = 1;
 }
 
-/** Sound alone's strip: rounded bars, solid where it has played and faint where it has not. */
-function drawBars(
-    context: CanvasRenderingContext2D,
-    paint: string | CanvasGradient,
-    middle: number,
-    tallest: number,
-): void {
-    context.fillStyle = paint;
-    const radius = WAVE_BAR_PX / 2;
-    for (const bar of props.bars) {
-        if (bar.x + WAVE_BAR_PX < 0 || bar.x > width.value) continue;
-        const tall = Math.max(WAVE_BAR_PX, bar.amp * tallest * rise(bar.x));
-        context.globalAlpha = bar.x + WAVE_BAR_PX / 2 <= props.markerX ? 1 : WAVE_UNPLAYED_ALPHA;
-        context.beginPath();
-        if (context.roundRect)
-            context.roundRect(bar.x, middle - tall / 2, WAVE_BAR_PX, tall, radius);
-        else context.rect(bar.x, middle - tall / 2, WAVE_BAR_PX, tall);
-        context.fill();
-    }
-    context.globalAlpha = 1;
-}
-
-watch(() => [props.bars, props.markerX, props.height, props.tint, width.value], draw, {
+watch(() => [props.bars, props.markerX, props.height, props.bright, width.value], draw, {
     flush: "post",
 });
 
@@ -195,7 +177,10 @@ onBeforeUnmount(() => {
     <div
         ref="rootEl"
         class="lmpl-wave"
-        :class="{ 'lmpl-wave-interactive': interactive, 'lmpl-wave-over-frames': overFrames }"
+        :class="{
+            'lmpl-wave-interactive': interactive,
+            'lmpl-wave-over-frames': overFrames,
+        }"
         :style="{
             ...(overFrames ? {} : { bottom: `${bottom ?? 0}px`, height: `${height}px` }),
             ...(stripWidth

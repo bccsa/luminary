@@ -68,7 +68,13 @@ vi.mock("@luminary-media-converter/player-web", async () => {
         // The strip itself is the player's; what matters here is when the media player shows it.
         ScrubRoster: defineComponent({
             name: "ScrubRoster",
-            props: { tiles: Array, markerX: Number, interactive: Boolean, closeLabel: String },
+            props: {
+                tiles: Array,
+                markerX: Number,
+                interactive: Boolean,
+                closeLabel: String,
+                waveBars: Array,
+            },
             emits: ["close"],
             setup:
                 (props, { emit }) =>
@@ -2100,8 +2106,9 @@ describe("MediaPlayer", () => {
         });
 
         describe("with sound alone", () => {
-            const wave = (wrapper: VueWrapper) =>
-                screen(wrapper).find("[data-test='mediaPlayerNowPlayingWave']");
+            const roster = (wrapper: VueWrapper) => wrapper.findComponent({ name: "ScrubRoster" });
+            const tiles = (wrapper: VueWrapper) =>
+                roster(wrapper).props("tiles") as { cue: unknown }[];
             const listening = async () => {
                 openMediaPlayer(mockEnglishContentDto, "en", { audio: true });
                 const wrapper = await mountPlayer();
@@ -2124,7 +2131,7 @@ describe("MediaPlayer", () => {
                 vi.unstubAllGlobals();
             });
 
-            it("shows the waveform a tap opened in the frames' place", async () => {
+            it("shows the video's strip a tap opened: its frames, with the waveform over them", async () => {
                 vi.stubGlobal(
                     "fetch",
                     vi.fn(async () => ({
@@ -2140,23 +2147,43 @@ describe("MediaPlayer", () => {
 
                 tapHeld(wrapper);
                 await flushPromises();
-                expect(wave(wrapper).exists()).toBe(true);
-                expect(
-                    screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']").exists(),
-                ).toBe(false);
+                expect(roster(wrapper).exists()).toBe(true);
+                expect(tiles(wrapper).some((tile) => tile.cue)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
 
                 screen(wrapper).vm.$emit("scrub", null);
                 await flushPromises();
-                expect(wave(wrapper).exists()).toBe(false);
+                expect(roster(wrapper).exists()).toBe(false);
             });
 
-            it("offers no strip without a waveform, so a tap thickens the bar", async () => {
+            it("without frames, keeps the strip with dark tiles under the waveform", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(true);
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(tiles(wrapper).length).toBeGreaterThan(0);
+                expect(tiles(wrapper).every((tile) => tile.cue === null)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+            });
+
+            it("offers no strip with neither frames nor a waveform, so a tap thickens the bar", async () => {
                 vi.stubGlobal(
                     "fetch",
                     vi.fn(async () => ({ ok: false, json: async () => ({}) })),
                 );
                 engine.waveformUrl = "https://bucket.example.com/media/none/waveform.json";
-                engine.thumbnailsReady = true;
+                engine.thumbnailsReady = false;
                 const wrapper = await listening();
                 await flushPromises();
                 expect(screen(wrapper).props("hostStrip")).toBe(false);

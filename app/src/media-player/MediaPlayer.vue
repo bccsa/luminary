@@ -60,8 +60,7 @@ import {
     rosterTiles,
 } from "@/media-player/player/ui/scrubPreview";
 import { StripSpin } from "@/media-player/player/ui/stripSpin";
-import ScrubWaveform from "@/media-player/player/components/ScrubWaveform.vue";
-import { WAVE_TILE_PX, useWaveform, waveBars, waveTint } from "@/media-player/player/ui/waveform";
+import { WAVE_TILE_PX, useWaveform, waveBars } from "@/media-player/player/ui/waveform";
 import { db, type ContentDto, type Uuid } from "luminary-shared";
 import { DateTime } from "luxon";
 import MediaPlayerWrapper from "@/media-player/MediaPlayerWrapper.vue";
@@ -775,9 +774,13 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
     const instance = controller.value;
     if (!instance || !(duration.value > 0) || !(width > 0)) return null;
     const sample = instance.thumbnailAt(0);
-    if (!sample || !sample.w || !sample.h) return null;
+    const framed = !!sample?.w && !!sample.h;
+    // Without frames the strip still stands, its tiles dark, for the waveform over them.
+    if (!framed && !waveform.value) return null;
     const height = rosterHeightFor(width);
-    const tileWidth = rosterTileWidth(height, sample.w, sample.h, window.devicePixelRatio);
+    const tileWidth = framed
+        ? rosterTileWidth(height, sample!.w!, sample!.h!, window.devicePixelRatio)
+        : WAVE_TILE_PX;
     const tiles = rosterTiles(time, markerX, width, tileWidth, step, duration.value).map(
         (tile) => ({
             // A different step makes the same index a different slot, so the step is part of the identity.
@@ -785,7 +788,7 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
             left: tile.left,
             width: tile.width,
             time: tile.time,
-            cue: instance.thumbnailAt(tile.time),
+            cue: framed ? instance.thumbnailAt(tile.time) : null,
         }),
     );
     // The sound's waveform over the frames, at their own scale, so each bar stands over its moment.
@@ -824,7 +827,9 @@ const nowPlayingPin = ref<{
     left: number;
 } | null>(null);
 const nowPlayingRoster = computed(() => {
-    if (audioMode.value || !state.value?.thumbnailsReady || nowPlayingScrub.value) return null;
+    if (nowPlayingScrub.value) return null;
+    // Sound alone shows the same strip: its frames when the item has them, else dark tiles under the wave.
+    if (!state.value?.thumbnailsReady && !(audioMode.value && waveStrip.value)) return null;
     const pin = nowPlayingPin.value;
     if (!pin) return null;
     const roster = buildRoster(
@@ -833,49 +838,18 @@ const nowPlayingRoster = computed(() => {
         rosterFineStep(duration.value),
         pin.width,
     );
-    return roster && { ...roster, bottom: pin.bottom };
+    return roster && { ...roster, bottom: pin.bottom, left: pin.left, width: pin.width };
 });
 
-/** Sound alone's loudness curve, for the strip a tap on the now-playing timeline opens in place of frames. */
+/** The sound's loudness curve, drawn over the strip a tap on the now-playing timeline opens. */
 const waveform = useWaveform(computed(() => engine.value?.waveformUrl));
 const waveStrip = computed(() => !!waveform.value && !live.value && duration.value > 0);
-/** The waveform a tap on the now-playing timeline holds open, scrubbed as the frames are. */
-const nowPlayingWave = computed(() => {
-    const pin = nowPlayingPin.value;
-    const wave = waveform.value;
-    if (!audioMode.value || !pin || !wave || !waveStrip.value) return null;
-    const time = pinnedTime.value;
-    const step = rosterFineStep(duration.value);
-    const timeline = engine.value?.playback?.timeline;
-    const bars = waveBars(wave, {
-        time,
-        markerX: pin.markerX,
-        width: pin.width,
-        duration: duration.value,
-        step,
-        ...(timeline
-            ? {
-                  toFull: (local: number) => timeline.toFull(local),
-                  fullDuration: timeline.fullDuration,
-              }
-            : {}),
-    });
-    return {
-        bars,
-        time,
-        step,
-        tileWidth: WAVE_TILE_PX,
-        markerX: pin.markerX,
-        height: rosterHeightFor(pin.width),
-        bottom: pin.bottom,
-        left: pin.left,
-        width: pin.width,
-    };
-});
+/** Sound alone has a strip to open: its frames, or the waveform over dark tiles. */
+const soundStrip = computed(() => !!state.value?.thumbnailsReady || waveStrip.value);
 /** The wide window's own sound screen is up over the card: the strip is drawn in it, not in the screen under it. */
 const overlayHoldsStrip = computed(() => audioFullscreen.value && !nowPlaying.value);
-/** The now-playing strip up: frames, or with sound alone its waveform. */
-const nowPlayingStrip = computed(() => nowPlayingWave.value ?? nowPlayingRoster.value);
+/** The now-playing strip up: frames, or for sound alone without them dark tiles, under the waveform. */
+const nowPlayingStrip = computed(() => nowPlayingRoster.value);
 let nowPlayingStartX = 0;
 /** The frames up are the player's, which a tap on its bar opened and which it closes. */
 let heldByPlayer = false;
@@ -1894,8 +1868,6 @@ watch(
 // --- the now-playing screen on a phone -----------------------------------------------------------
 
 const nowPlayingHash = computed(() => thumbHashOf(content.value));
-/** The waveform's bars take on the artwork's colours, as the wash behind them does. */
-const waveformTint = computed(() => waveTint(nowPlayingHash.value));
 
 const platformChrome = inject(PlatformChromeKey, null);
 const soundScreen = computed(() => nowPlaying.value && expanded.value && audioMode.value);
@@ -2798,7 +2770,7 @@ function onKeydown(event: KeyboardEvent) {
                     :skip-forward-seconds="SKIP_SECONDS"
                     :chapter-mask="screenChapterMask"
                     :thumbnail-at="chapterThumbnailAt"
-                    :host-strip="audioMode ? waveStrip : undefined"
+                    :host-strip="audioMode ? soundStrip : undefined"
                     :messages="screenMessages"
                     :subtitle-tracks="state?.subtitleTracks ?? []"
                     :active-subtitle-track-id="state?.activeSubtitleTrackId ?? null"
@@ -2851,32 +2823,16 @@ function onKeydown(event: KeyboardEvent) {
                         </button>
                     </template>
                     <template v-if="nowPlayingStrip && !overlayHoldsStrip" #roster>
-                        <ScrubWaveform
-                            v-if="nowPlayingWave"
-                            :bars="nowPlayingWave.bars"
-                            :marker-x="nowPlayingWave.markerX"
-                            :height="nowPlayingWave.height"
-                            :bottom="nowPlayingWave.bottom"
-                            :left="nowPlayingWave.left"
-                            :strip-width="nowPlayingWave.width"
-                            :tint="waveformTint"
-                            interactive
-                            :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
-                            data-test="mediaPlayerNowPlayingWave"
-                            @pointerdown.stop="onRosterDown"
-                            @pointermove.stop="onRosterMove"
-                            @pointerup.stop="onRosterUp"
-                            @pointercancel.stop="onRosterUp"
-                        />
                         <ScrubRoster
-                            v-else-if="nowPlayingRoster"
+                            v-if="nowPlayingRoster"
                             :tiles="nowPlayingRoster.tiles"
                             :wave-bars="nowPlayingRoster.waveBars"
-                            :wave-tint="waveformTint"
                             :tile-width="nowPlayingRoster.tileWidth"
                             :height="nowPlayingRoster.height"
                             :marker-x="nowPlayingRoster.markerX"
                             :bottom="nowPlayingRoster.bottom"
+                            :left="nowPlayingRoster.left"
+                            :strip-width="nowPlayingRoster.width"
                             interactive
                             :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
                             data-test="mediaPlayerNowPlayingRoster"
@@ -2890,10 +2846,10 @@ function onKeydown(event: KeyboardEvent) {
                             class="lmpl-afs-stripclose"
                             :style="{
                                 '--lmpl-strip-top-from-bottom': `${nowPlayingStrip.bottom + nowPlayingStrip.height}px`,
-                                ...(nowPlayingWave?.left
+                                ...(nowPlayingRoster?.left
                                     ? {
                                           right: 'auto',
-                                          left: `${nowPlayingWave.left + nowPlayingWave.width - 40}px`,
+                                          left: `${nowPlayingRoster.left + nowPlayingRoster.width - 40}px`,
                                       }
                                     : {}),
                             }"
@@ -3149,7 +3105,6 @@ function onKeydown(event: KeyboardEvent) {
                     <ScrubRoster
                         :tiles="heldRoster.tiles"
                         :wave-bars="heldRoster.waveBars"
-                        :wave-tint="waveformTint"
                         :tile-width="heldRoster.tileWidth"
                         :height="rosterHeight"
                         :marker-x="heldRoster.markerX"
@@ -3820,7 +3775,7 @@ function onKeydown(event: KeyboardEvent) {
                 :playing-height="handle?.playingHeight"
                 :playing-bandwidth="handle?.playingBandwidth"
                 :data-saver="playbackDataSaverLevel"
-                :host-strip="waveStrip"
+                :host-strip="soundStrip"
                 fullscreen-active
                 @play="handle?.play()"
                 @pause="handle?.pause()"
@@ -3844,32 +3799,16 @@ function onKeydown(event: KeyboardEvent) {
                 @data-saver="pickDataSaver"
             >
                 <template v-if="nowPlayingStrip && overlayHoldsStrip" #roster>
-                    <ScrubWaveform
-                        v-if="nowPlayingWave"
-                        :bars="nowPlayingWave.bars"
-                        :marker-x="nowPlayingWave.markerX"
-                        :height="nowPlayingWave.height"
-                        :bottom="nowPlayingWave.bottom"
-                        :left="nowPlayingWave.left"
-                        :strip-width="nowPlayingWave.width"
-                        :tint="waveformTint"
-                        interactive
-                        :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
-                        data-test="mediaPlayerNowPlayingWave"
-                        @pointerdown.stop="onRosterDown"
-                        @pointermove.stop="onRosterMove"
-                        @pointerup.stop="onRosterUp"
-                        @pointercancel.stop="onRosterUp"
-                    />
                     <ScrubRoster
-                        v-else-if="nowPlayingRoster"
+                        v-if="nowPlayingRoster"
                         :tiles="nowPlayingRoster.tiles"
                         :wave-bars="nowPlayingRoster.waveBars"
-                        :wave-tint="waveformTint"
                         :tile-width="nowPlayingRoster.tileWidth"
                         :height="nowPlayingRoster.height"
                         :marker-x="nowPlayingRoster.markerX"
                         :bottom="nowPlayingRoster.bottom"
+                        :left="nowPlayingRoster.left"
+                        :strip-width="nowPlayingRoster.width"
                         interactive
                         :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
                         data-test="mediaPlayerNowPlayingRoster"
@@ -3883,10 +3822,10 @@ function onKeydown(event: KeyboardEvent) {
                         class="lmpl-afs-stripclose"
                         :style="{
                             '--lmpl-strip-top-from-bottom': `${nowPlayingStrip.bottom + nowPlayingStrip.height}px`,
-                            ...(nowPlayingWave?.left
+                            ...(nowPlayingRoster?.left
                                 ? {
                                       right: 'auto',
-                                      left: `${nowPlayingWave.left + nowPlayingWave.width - 40}px`,
+                                      left: `${nowPlayingRoster.left + nowPlayingRoster.width - 40}px`,
                                   }
                                 : {}),
                         }"

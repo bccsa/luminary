@@ -1,5 +1,4 @@
 import { shallowRef, watch, type Ref } from "vue";
-import { thumbHashToRGBA } from "thumbhash";
 
 /** The `waveform.json` format this reads; another version describes a different timeline. */
 export const WAVEFORM_VERSION = 2;
@@ -9,15 +8,28 @@ export const WAVE_TILE_PX = 64;
 export const WAVE_BAR_PX = 3;
 /** As wide as a bar, so each one reads on its own rather than the strip running together. */
 export const WAVE_GAP_PX = 3;
-/** What has not played yet is drawn this faint; what has, solid. */
-export const WAVE_UNPLAYED_ALPHA = 0.35;
-/** Over the frames the wave rises from their foot: a light veil with a brighter edge, low, so every frame stays readable. */
+/** The wave rises from the strip's foot: a light veil with a brighter edge, low, so frames under it stay readable. */
 export const WAVE_OVER_FRAMES_FILL = 0.3;
 export const WAVE_OVER_FRAMES_UNPLAYED_FILL = 0.16;
 export const WAVE_OVER_FRAMES_EDGE = 0.85;
 export const WAVE_OVER_FRAMES_UNPLAYED_EDGE = 0.45;
 export const WAVE_OVER_FRAMES_HEIGHT = 0.55;
-/** The bars' rise from the centre line when the waveform opens. */
+/** Over a frame this bright (mean luma, 0..1) under the wave, the wave is drawn dark: white would vanish on it. */
+export const WAVE_BRIGHT_LUMA = 0.6;
+/** The wave's edge over a bright frame; its veil there is black, at the usual strengths. */
+export const WAVE_ON_BRIGHT_EDGE = "#1c1c1e";
+
+/** The mean Rec. 709 luma (0..1) of RGBA pixels, as a canvas's `getImageData` gives them. */
+export function frameLuma(pixels: ArrayLike<number>): number {
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i + 3 < pixels.length; i += 4) {
+        sum += 0.2126 * pixels[i]! + 0.7152 * pixels[i + 1]! + 0.0722 * pixels[i + 2]!;
+        count++;
+    }
+    return count ? sum / count / 255 : 0;
+}
+/** The wave's rise from the foot when the waveform opens. */
 export const WAVE_ENTER_MS = 250;
 /** Silence still draws a dot, so the strip reads as a timeline rather than a gap. */
 export const WAVE_MIN_AMP = 0.06;
@@ -137,50 +149,6 @@ export function waveLevel(peaks: readonly number[], from: number, to: number): n
         if (peaks[i] > loudest) loudest = peaks[i];
     }
     return 0.5 * (sum / (b - a + 1)) + 0.5 * loudest;
-}
-
-/** The bars' tint: light enough to read on the dark wash, with no more colour than this. */
-export const WAVE_TINT_LIGHTNESS = 0.7;
-export const WAVE_TINT_SATURATION = 0.95;
-/** A thumbhash's colours are muted; they are brought up this much before the cap. */
-export const WAVE_TINT_BOOST = 3;
-
-/**
- * The artwork's colours across the strip, left to right, as light tints for the bars: the waveform takes on the
- * picture's colour as the wash behind it does, and stays legible. Null without a hash, or for one that will not decode.
- */
-export function waveTint(hash: string | null | undefined): string[] | null {
-    if (!hash) return null;
-    try {
-        const bytes = Uint8Array.from(atob(hash), (char) => char.charCodeAt(0));
-        const { w, h, rgba } = thumbHashToRGBA(bytes);
-        const row = Math.floor(h / 2);
-        return [0, 0.25, 0.5, 0.75, 1].map((f) => {
-            const i = (row * w + Math.round(f * (w - 1))) * 4;
-            return lightTint(rgba[i], rgba[i + 1], rgba[i + 2]);
-        });
-    } catch {
-        return null;
-    }
-}
-
-/** A colour's hue, at the tint's lightness and no more than its saturation. */
-function lightTint(r: number, g: number, b: number): string {
-    const [rr, gg, bb] = [r / 255, g / 255, b / 255];
-    const max = Math.max(rr, gg, bb);
-    const min = Math.min(rr, gg, bb);
-    const l = (max + min) / 2;
-    const d = max - min;
-    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-    let hue = 0;
-    if (d !== 0) {
-        if (max === rr) hue = ((gg - bb) / d) % 6;
-        else if (max === gg) hue = (bb - rr) / d + 2;
-        else hue = (rr - gg) / d + 4;
-    }
-    hue = Math.round((((hue * 60) % 360) + 360) % 360);
-    const sat = Math.round(Math.min(s * WAVE_TINT_BOOST, WAVE_TINT_SATURATION) * 100);
-    return `hsl(${hue} ${sat}% ${Math.round(WAVE_TINT_LIGHTNESS * 100)}%)`;
 }
 
 /** One bar: its left edge in px from the strip's left, and its height as a fraction of the strip's. */

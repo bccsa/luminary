@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import { rosterTileBox } from "../ui/scrubPreview";
+import { frameIsBright, frameToneVersion } from "../ui/frameTone";
 import type { WaveBar } from "../ui/waveform";
 import ScrubWaveform from "./ScrubWaveform.vue";
 
@@ -25,8 +26,9 @@ const props = defineProps<{
     interactive?: boolean;
     /** The sound's waveform over the frames, at their scale, blended in. */
     waveBars?: WaveBar[] | null;
-    /** Colours across the strip for the waveform's bars. */
-    waveTint?: string[] | null;
+    /** The strip's left edge and width, in px; the full width when omitted. */
+    left?: number;
+    stripWidth?: number;
 }>();
 
 const pixelRatio = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
@@ -73,9 +75,21 @@ function frameStyle(cue: ThumbnailSpriteCue, tileWidth: number) {
 const rosterStyle = computed(() => ({
     bottom: `${props.bottom}px`,
     height: `${props.height}px`,
+    ...(props.stripWidth
+        ? { left: `${props.left ?? 0}px`, right: "auto", width: `${props.stripWidth}px` }
+        : {}),
 }));
 
 const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
+
+/** The tiles bright enough under the wave that it is drawn dark over them. */
+const brightTiles = computed(() => {
+    void frameToneVersion.value;
+    if (!props.waveBars?.length) return [];
+    return props.tiles
+        .filter((tile) => tile.cue && frameIsBright(tile.cue))
+        .map((tile) => ({ left: tile.left, width: tile.width ?? props.tileWidth }));
+});
 </script>
 
 <template>
@@ -103,7 +117,7 @@ const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
             :bars="waveBars"
             :marker-x="markerX"
             :height="height"
-            :tint="waveTint"
+            :bright="brightTiles"
         />
         <div class="lmpl-roster-vignette"></div>
         <div class="lmpl-roster-marker" :style="markerStyle"></div>
