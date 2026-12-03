@@ -401,3 +401,54 @@ export type UserActivityEntry = {
     /** The passages a `highlighted` entry saved. Other types carry no payload. */
     payload?: { ranges: HighlightRange[] };
 };
+
+/** Translation fields allowed in a proposal; publication and ownership are excluded. */
+export type EditorialField =
+    "title" | "summary" | "author" | "text" | "slug" | "seoTitle" | "seoString";
+
+export type EditorialFieldChange = {
+    /** Stored value at submission; null means the field was absent. */
+    before: string | null;
+    /** Sanitized value proposed by the editor. */
+    after: string;
+};
+
+/** Server-created, immutable pending proposal, never a normal change-request DTO. */
+export type EditorialProposalDto = BaseDocumentDto & {
+    /** Internal discriminator, excluded from ordinary reads and replication. */
+    type: DocType.EditorialProposal;
+    /** Identity provider that received the proposal. */
+    providerId: string;
+    /** Linked Luminary user who submitted the proposal. */
+    createdBy: string;
+    /** Server submission time in milliseconds since the Unix epoch. */
+    createdTimeUtc: number;
+    /** Pending proposals cannot be approved or applied in this phase. */
+    status: "pending";
+    /** Existing Content document to which the proposed edits belong. */
+    targetId: string;
+    /** Article parent at submission, retained for access and conflict checks. */
+    parentId: string;
+    /** Translation language at submission. */
+    language: string;
+    /** Parent groups at submission, also required when reading old proposed text. */
+    memberOf: string[];
+    /** Language groups at submission, also required when reading old proposed text. */
+    languageGroups: string[];
+    /** Editable document version supplied by the submitting client. */
+    baseVersion: string;
+    /** Fingerprint of the target, parent, language scope and database revisions. */
+    baseFingerprint: string;
+    /** Full payload digest used to recognize an identical retry safely. */
+    requestHash: string;
+    /** Editor-supplied explanation, treated as untrusted document data. */
+    reason: string;
+    /** Before and after values for changed fields only. */
+    changes: Partial<Record<EditorialField, EditorialFieldChange>>;
+    /** Names of the changed fields, available without loading article bodies. */
+    changedFields: EditorialField[];
+    /** Conservative changed-character estimate, not an approval decision. */
+    changedCharacters: number;
+    /** Published content needs live-change review regardless of edit size. */
+    impact: "draft" | "published";
+};

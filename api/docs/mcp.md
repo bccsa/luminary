@@ -100,13 +100,16 @@ was.
 | `list_documents` | Documents of one other type (languages, redirects, groups, users, …) |
 | `audit_article` | Read-only comparison of an article's translations: headings, structure, formatting, localised media, missing or duplicate languages |
 | `find_article_matches` | Read-only suggestions for reference articles that may belong with a separately stored translation; evidence and review flags, never an automatic match |
+| `propose_translation_change` | Store a pending translation edit and reason for editor review; leaves article content unchanged |
+| `get_change_proposal` | Inspect a proposal, its before/after values and whether its source has changed; large bodies are paged |
+| `list_change_proposals` | List proposals visible through the current provider, article and language permissions |
 | `save_post` / `save_tag` | Create a post/tag, or change its groups, tags and settings (not images or media) |
 | `save_translation` | Create a draft translation, or edit one (paginated bodies via `textChunks`) |
 | `set_publish_status` | Publish, schedule, unpublish, set expiry (always confirmed) |
 | `save_redirect` | Create or change a redirect (always confirmed). Slugs keep only letters, digits, `-` and `_`, lowercased, as in the CMS |
 | `save_language` | Create or change a language and its UI strings (always confirmed; not the default language) |
 
-Rules every write follows:
+Rules for direct article writes:
 - Updates need the `version` from the latest read. A stale version returns a `conflict` with the
   current document.
 - Writes go through the same validation as CMS saves.
@@ -213,12 +216,78 @@ tool refresh control, create a fresh custom connector with the same URL and OAut
 Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
 for prompts to review the results. CMS approval and article regrouping remain later phases.
 
+## Editorial change proposals
+
+The second workflow phase adds persistent proposals for **existing Post translations**. A
+proposal is a request for editor review, not a saved article edit. Every proposal remains
+`pending`; approval, rejection and applying edits will be implemented with the CMS review
+workflow. Moving translations, changing publication state or dates, and deleting articles
+are outside this proposal contract.
+
+1. Fetch the translation and read all its text pages.
+2. Call `propose_translation_change` with its current `version`, a `reason` (1–2,000 characters),
+   and a `changes` object containing only changed fields. Supported fields are `title`,
+   `summary`, `author`, `text`, `slug`, `seoTitle` and `seoString`. Body HTML is sanitized with
+   the same allowlist as article saves. A complete body is limited to 900,000 characters;
+   proposals for larger existing bodies must be reviewed in the CMS. Slugs use lowercase
+   letters, digits and hyphens.
+3. Keep the returned proposal `id`. `applied: false` explicitly means the article has not
+   changed. An identical retry against the same source, parent scope and author returns
+   that proposal instead of creating a duplicate or replacing it.
+4. Use `get_change_proposal` with `id`. Non-body fields include exact before/after values;
+   an originally absent field has `before: null`. If body text changed, fetch every `textPage`
+   from zero through `text.totalPages - 1` and concatenate each side in order. Pages contain
+   at most 20,000 characters per side and may split an HTML element: they are **fragments**,
+   unlike `fetch_text`'s block-based pages.
+5. Use `list_change_proposals` with `limit` (1–20, default 10) and then `nextCursor`. A page
+   can be empty because permission filtering hid its records; follow `nextCursor` anyway.
+   Ordering uses submission time plus UUID, so tied timestamps cannot skip proposals.
+
+Example tool arguments (replace the translation ID and version with current values):
+
+```json
+{
+  "translationId": "<content-id>",
+  "version": "<version-from-fetch>",
+  "reason": "Align the section heading with the English article for editor review.",
+  "changes": { "title": "Proposed translated title" }
+}
+```
+
+Submitting and reading proposals require a linked Luminary user, readable target and parent,
+and existing `Translate` permission on both the article and its language. The submitting
+provider and user ID are taken from verified authentication. Proposals for published text
+may be submitted without `Publish`: submission cannot publish or change that text. Future
+application must check the applying editor's current permissions separately.
+
+Each record retains the original groups and language scope. Reads require both original
+and current access; a proposal is hidden after access loss, even if its ID is known. Current
+source/parent revisions, editable versions, language and media context are compared with the
+submission fingerprint to report `stale`. Staleness never modifies the stored before/after
+values. This is evidence for the future review flow, not permission to apply an old patch.
+
+`changedCharacters` estimates the span between the first and last changed characters per
+field. It is conservative for separated edits and is not a semantic assessment. `impact`
+distinguishes draft from published content. **Every explicit proposal awaits review,
+regardless of size.** Existing direct draft saves and confirmed live-save tools retain their
+behavior; this phase does not impose a new automatic size threshold on those tools.
+
+Storage uses the existing singleton `DbService` and a dedicated `editorialProposal` document
+type. Ship `db/designDocs/editorial-proposal-index.json` with the API; normal startup creates
+the provider/time/UUID index. Ordinary `/query`, by-ID document reads, change requests and
+socket updates exclude proposals. Existing client sync contracts therefore remain unchanged
+(ADR 0005). A proposal insert never runs the article-processing pipeline or creates public
+edit-history records containing the proposed text. Restart the API after adding the index
+asset, then refresh the connector's discovered tools.
+
 ## Limits and logs
 
 - `MCP_RATE_LIMIT_*` caps tool calls per user (on by default; see `.env.example`). The query and
   change-request limiters still apply underneath.
 - Every write logs one `MCP write` line: user, provider, client id, tool, document, result, and
   whether it was confirmed. A change the user turned down logs `MCP write not applied`.
+- Proposal submissions log `MCP editorial proposal submitted` with provider, user, client,
+  proposal and target IDs and retry status. Article bodies and reasons are not logged.
 
 ## Troubleshooting
 
@@ -238,6 +307,7 @@ for prompts to review the results. CMS approval and article regrouping remain la
 - `src/mcp/mcp.controller.ts`: routes, token checks, the `McpView` gate, Fastify ↔ web request bridge.
 - `src/mcp/mcp.service.ts`: per-request server, instructions, confirmation signing.
 - `src/mcp/tools/`: read and write tools.
+- `src/editorial/editorialProposal.service.ts`: private proposal storage and permission checks.
 - `src/mcp/changeSummary.ts` + `confirmLiveChange.ts`: the confirmation text and the elicitation round trip.
 - `src/endpoints/requestPipeline.ts`: validation, caps and rate limits shared with REST.
 - `src/endpoints/query.service.ts`: `filterReadable`, the predicate form of the read permission filter.

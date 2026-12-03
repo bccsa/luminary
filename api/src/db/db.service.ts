@@ -280,9 +280,13 @@ export class DbService extends EventEmitter {
         this.db.changesReader
             .start({ includeDocs: true, since: this.lastSeq })
             .on("change", (update) => {
-                // Sidecars are filtered at the source so no listener can pass one on to
-                // clients, whatever its own checks. They are only ever read by id.
-                if (update.doc && update.doc.type && update.doc.type !== DocType.Sidecar) {
+                // Private payloads and pending editorial edits must never reach
+                // ordinary document sync or socket listeners.
+                if (
+                    update.doc &&
+                    update.doc.type &&
+                    ![DocType.Sidecar, DocType.EditorialProposal].includes(update.doc.type)
+                ) {
                     // emit update event for all valid documents
                     this.emit("update", update.doc);
 

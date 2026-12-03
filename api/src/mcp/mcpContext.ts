@@ -19,6 +19,7 @@ import { ChangeRequestRateLimiterService } from "../ratelimit/changeRequestRateL
 import { McpRateLimiterService } from "../ratelimit/mcpRateLimiter.service";
 import { QueryRateLimiterService } from "../ratelimit/queryRateLimiter.service";
 import { McpProviderSettings } from "./mcpProviderConfig";
+import type { EditorialProposalService } from "../editorial/editorialProposal.service";
 
 /** The verified caller of one MCP request, built by the controller before any tool runs. */
 export type McpSession = {
@@ -40,6 +41,7 @@ export type LiveChangeState = {
 };
 
 export type McpToolDeps = {
+    editorialProposalService: EditorialProposalService;
     queryService: QueryService;
     ftsSearchService: FtsSearchService;
     changeRequestService: ChangeRequestService;

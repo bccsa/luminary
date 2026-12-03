@@ -80,6 +80,16 @@ error for live changes; there is no fallback. Other drafts and new documents sav
 and 2025-era clients from one endpoint, with a fresh server instance per request bound to the
 verified caller. No sessions, so no sticky routing.
 
+**Editorial proposals.** An explicit `propose_translation_change` operation stores an immutable
+pending edit separately from article content. The singleton `EditorialProposalService` owns
+these records; they are excluded from ordinary reads, change requests and replication. The
+record captures the authenticated author/provider, reason, before/after values and base
+versions. Reads recheck current and original article/language scopes. Listing and inspection
+are available through MCP; approval and applying edits belong to a subsequent CMS review
+phase. Proposal submission does not bypass live-change confirmation, because it cannot change
+an article. Existing direct-write tools retain their behavior; a future automatic routing
+policy must consider semantic and structural risk as well as edit size.
+
 **Rate limit and audit.** A dedicated per-identity limiter counts every tool call (default on,
 `MCP_RATE_LIMIT_*`), keyed only on the verified identity. Every write logs one structured line
 (user, provider, client id, tool, document, result, whether it was confirmed), and so does every

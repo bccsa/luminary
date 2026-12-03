@@ -1058,9 +1058,13 @@ describe("QueryService", () => {
         });
 
         it("drops internal doc types even when memberOf would match", () => {
-            const docs = [DocType.Crypto, DocType.Sidecar, DocType.DeleteCmd, DocType.Change].map(
-                (type) => ({ _id: type, type, memberOf: ["gp", "gt", "gl", "gr"] }),
-            );
+            const docs = [
+                DocType.Crypto,
+                DocType.Sidecar,
+                DocType.EditorialProposal,
+                DocType.DeleteCmd,
+                DocType.Change,
+            ].map((type) => ({ _id: type, type, memberOf: ["gp", "gt", "gl", "gr"] }));
             expect(service.filterReadable(docs, mockUser, { mcp: true })).toEqual([]);
         });
 
@@ -1094,12 +1098,25 @@ describe("QueryService", () => {
             const types = (dbService as any).getDocs.mock.calls[0][1];
             expect(types).not.toContain(DocType.Crypto);
             expect(types).not.toContain(DocType.Sidecar);
+            expect(types).not.toContain(DocType.EditorialProposal);
         });
     });
 
     // Internal doc types must never be bulk-extractable via /query; the gate sits
     // after selector expansion so nesting can't evade it.
     describe("internal doc-type gate", () => {
+        it.each([false, true])(
+            "rejects editorial proposals and their delete commands (deleteCmd=%s)",
+            async (deleteCmd) => {
+                const query = makeQuery((s) => {
+                    (s as any).type = deleteCmd ? DocType.DeleteCmd : DocType.EditorialProposal;
+                    if (deleteCmd) (s as any).docType = DocType.EditorialProposal;
+                });
+                await expect(service.query(query, mockUser)).rejects.toEqual(
+                    new HttpException("Forbidden", HttpStatus.FORBIDDEN),
+                );
+            },
+        );
         it("rejects type: sidecar with 403", async () => {
             const query = makeQuery((s) => {
                 (s as any).type = DocType.Sidecar;

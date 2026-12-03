@@ -1,0 +1,102 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod";
+import { proposalInputSchema } from "../../editorial/editorialProposal.service";
+import { defineTool, ToolEnv, ToolError, toolResult } from "../mcpContext";
+import { decodeCursor, encodeCursor } from "../mcpDocs";
+
+const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const cursorSchema = z
+    .object({
+        providerId: z.string(),
+        ts: z.number().finite().nonnegative(),
+        id: z.uuid(),
+    })
+    .strict();
+
+/** Pending proposals are saved separately; none of these tools applies an article edit. */
+export function registerProposalTools(server: McpServer, env: ToolEnv) {
+    const caller = {
+        user: env.session.user,
+        providerId: env.session.providerId,
+        readOptions: { mcp: true },
+    };
+    const proposals = env.deps.editorialProposalService;
+    defineTool(
+        server,
+        env,
+        "propose_translation_change",
+        {
+            title: "Submit an article edit for review",
+            description:
+                "Save a pending proposal for an existing article translation, leaving the article unchanged. Fetch the current translation first and provide its version, the changed fields only, and a reason. Use this when an editor should review a substantial, structural or published-content edit. Translate permission on the article and language is required. Dates, publication state, parent/language changes and deletion are not supported. Identical retries return the original proposal. This does not approve, publish, or apply anything; editor approval controls come in a later phase.",
+            inputSchema: proposalInputSchema,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+            },
+        },
+        async (args) => {
+            const result = await proposals.create(caller, args);
+            env.deps.logger.info("MCP editorial proposal submitted", {
+                providerId: caller.providerId,
+                userId: caller.user.userId,
+                clientId: env.session.clientId,
+                proposalId: result.id,
+                targetId: result.targetId,
+                duplicate: result.duplicate,
+            });
+            return toolResult(result);
+        },
+    );
+    defineTool(
+        server,
+        env,
+        "get_change_proposal",
+        {
+            title: "Read a pending article proposal",
+            description:
+                "Read a proposal's reason, before/after fields, base version and stale flag. Changed body HTML is paged in bounded fragments: request every textPage from 0 to totalPages - 1, then concatenate in order to inspect all text. Current and original article/language permissions are rechecked. Reading does not apply changes.",
+            inputSchema: z
+                .object({ id: z.uuid(), textPage: z.number().int().min(0).optional() })
+                .strict(),
+            annotations: readOnly,
+        },
+        async (args) => toolResult(await proposals.get(caller, args.id, args.textPage)),
+    );
+    defineTool(
+        server,
+        env,
+        "list_change_proposals",
+        {
+            title: "List pending article proposals",
+            description:
+                "List proposals in newest-first order within this identity provider and your current article/language permissions. Summaries omit before/after text; use get_change_proposal to inspect it. Always follow nextCursor when present, even after an empty page: permission filtering can hide a full storage page. No approvals or edits are applied.",
+            inputSchema: z
+                .object({
+                    limit: z.number().int().min(1).max(20).default(10),
+                    cursor: z.string().max(2048).optional(),
+                })
+                .strict(),
+            annotations: readOnly,
+        },
+        async (args) => {
+            const after = args.cursor ? decodeCursor(args.cursor, cursorSchema) : undefined;
+            if (after && after.providerId !== caller.providerId)
+                throw new ToolError("That proposal cursor belongs to a different provider");
+            const result = await proposals.list(caller, args.limit, after);
+            return toolResult({
+                proposals: result.proposals,
+                ...(result.next
+                    ? {
+                          nextCursor: encodeCursor({
+                              providerId: caller.providerId,
+                              ...result.next,
+                          }),
+                      }
+                    : {}),
+            });
+        },
+    );
+}

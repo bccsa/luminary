@@ -20,7 +20,7 @@ export function readPermission(cms: boolean, options: ReadOptions = {}): AclPerm
 
 /**
  * Doc types that can be read by id in a CMS-scoped mode. Internal types (Crypto, Sidecar,
- * DeleteCmd, Change) are deliberately absent.
+ * DeleteCmd, Change, EditorialProposal) are deliberately absent.
  */
 export const READABLE_DOC_TYPES: DocType[] = [
     DocType.Post,

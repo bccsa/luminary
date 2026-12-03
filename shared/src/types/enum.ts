@@ -16,6 +16,8 @@ export enum DocType {
     DefaultAffinity = "defaultAffinity",
     // Server-only payload; mirrored here only so Record<DocType> fixtures type-check.
     Sidecar = "sidecar",
+    /** Server-held editorial proposals, excluded from normal document sync. */
+    EditorialProposal = "editorialProposal",
 }
 
 /**

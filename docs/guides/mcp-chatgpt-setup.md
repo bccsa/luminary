@@ -584,8 +584,45 @@ do not claim an exhaustive or confirmed match. Oversized analyses return an erro
 can reduce the candidate set or inspect full text with `fetch` and `fetch_text`.
 
 **Checkpoint:** you can review article findings and suggested matches, and no content has
-been changed. CMS proposals, approval controls, moving translations and deleting duplicate
-articles belong to later phases. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+been changed. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+
+## Submit an article edit for review
+
+The second editorial phase adds proposals: suggested edits stored separately from the
+article. Refresh the connector's tools after updating and restarting the API. Confirm
+`propose_translation_change`, `get_change_proposal` and `list_change_proposals` are available.
+
+1. Choose a test draft you can read and translate, such as **MCP Edited Draft**. Confirm its
+   current title and body in the CMS.
+2. In a new chat, select the Luminary connector and send:
+
+   > Fetch the English translation of "MCP Edited Draft" and read all its text pages.
+   > Propose a clearer title using `propose_translation_change`, with its current version
+   > and a reason for the editor. Submit a proposal only. Do not save, publish or apply
+   > the article edit. Show the proposal ID and its status.
+
+3. Confirm the response reports `pending` and `applied: false`. Reload the article in the
+   CMS: its original title and text should remain unchanged.
+4. Ask:
+
+   > List my visible change proposals, then read proposal `<proposal-id>` using
+   > `get_change_proposal`. Show the reason, before and after values, and whether the
+   > article has changed since the proposal was submitted. Retrieve every text page if
+   > the proposal changes the body. Do not apply anything.
+
+5. To check outdated proposals, edit the test draft yourself in the CMS. Read the proposal
+   again: it should now report `stale: true` and retain the original suggested values.
+
+You need **Translate** permission for both the article's Post group and the specific Language
+group. A proposal for published content also leaves it unchanged. The server saves proposals
+in the database; they survive an API restart and are visible to other permitted editors
+using the same provider. This phase lists them through MCP. The CMS proposal list and
+approve/reject controls come next, so they will not appear as new drafts in Posts.
+
+All explicit proposals wait for review. The existing tools for directly saving drafts and
+confirming live edits continue to work. Automatic routing based on edit size is not enabled
+in this phase. Moving translations and deleting duplicate articles remain later work.
+See the [proposal contract](../../api/docs/mcp.md#editorial-change-proposals) for limits.
 
 ## Restarting development later
 
