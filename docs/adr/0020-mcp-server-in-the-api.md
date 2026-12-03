@@ -96,6 +96,26 @@ confirmation, because submission cannot change an article. Existing direct-write
 their behavior; a future automatic routing policy must consider semantic and structural risk
 as well as edit size. See the [review contract](../../api/docs/mcp.md#cms-proposal-review).
 
+**Regrouping.** `propose_article_regrouping` records a separate proposal kind to move one
+orphaned Post translation to its matching English article. Only a CMS decision can apply it.
+It preserves Content identity/text/slug/dates and local media fields. Server-owned
+`previousParentIds` on the destination translations let updated apps resolve parent-only
+likes/history after regrouping without changing private user records (bounded to 128 aliases).
+It adopts reviewed parent settings, checks both scopes and all involved languages, and
+repairs available-language lists.
+Duplicate languages, changed snapshots and incompatible media prevent the move. Optional
+cleanup needs a separate confirmation and Delete permission; it removes only an unchanged,
+empty, unreferenced parent without media/private payloads and never deletes storage files.
+
+Ordinary article writes and regrouping participate in sorted, durable private sidecar locks;
+busy writes return 503 to preserve client queues. Locks cannot expire or be taken over by
+another attempt. Hard-stop recovery requires an operator to drain all API writers before
+clearing a stranded owner. Removed sources retain a private retirement guard to prevent old
+clients recreating them. API instances must therefore be upgraded together before regrouping
+is enabled. This coordination does not turn CouchDB into a multi-document transactional store;
+the saved approval receipt supports explicit recovery of partial operations. See the
+[regrouping contract and recovery procedure](../../api/docs/mcp.md#regrouping-orphaned-translations).
+
 **Rate limit and audit.** A dedicated per-identity limiter counts every tool call (default on,
 `MCP_RATE_LIMIT_*`), keyed only on the verified identity. Every write logs one structured line
 (user, provider, client id, tool, document, result, whether it was confirmed), and so does every

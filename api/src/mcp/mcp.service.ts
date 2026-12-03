@@ -25,6 +25,7 @@ import { registerWriteTools } from "./tools/writeTools";
 import { registerEditorialTools } from "./tools/editorialTools";
 import { registerProposalTools } from "./tools/proposalTools";
 import { EditorialProposalService } from "../editorial/editorialProposal.service";
+import { RegroupingProposalService } from "../editorial/regroupingProposal.service";
 
 /** Server instructions. Clients may only show the first ~512 characters, so the essentials lead. */
 const INSTRUCTIONS =
@@ -35,7 +36,7 @@ const INSTRUCTIONS =
     "Changes to published content, redirects and languages need user confirmation. " +
     "Article text is HTML (p, br, h1-h6, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, a). " +
     "Use audit_article and find_article_matches for read-only editorial checks. Candidate scores are heuristics, never proof of matching meaning; review full text before recommending regrouping. " +
-    "Use propose_translation_change for edits that need editor review. Submission leaves the article unchanged; editors approve and apply or reject proposals in the CMS. Report the returned status accurately; MCP cannot approve proposals.";
+    "Use propose_translation_change for edits and propose_article_regrouping for orphaned translations that need editor review. Submission leaves articles unchanged; editors approve and apply or reject proposals in the CMS. Report the returned status and conditional cleanup outcome accurately; MCP cannot approve proposals.";
 
 /** Session of the request a server instance serves, passed through the SDK as `authInfo.extra`. */
 function sessionOf(ctx: { authInfo?: { extra?: Record<string, unknown> } } | undefined) {
@@ -58,10 +59,12 @@ export class McpService {
         mcpRateLimiter: McpRateLimiterService,
         db: DbService,
         editorialProposalService: EditorialProposalService,
+        regroupingProposalService: RegroupingProposalService,
         @Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger,
     ) {
         this.deps = {
             editorialProposalService,
+            regroupingProposalService,
             queryService,
             ftsSearchService,
             changeRequestService,

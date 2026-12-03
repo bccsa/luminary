@@ -6,6 +6,7 @@ import {
     ServiceUnavailableException,
     ForbiddenException,
     HttpException,
+    Optional,
 } from "@nestjs/common";
 import { createHash } from "crypto";
 import { v5 as uuidv5 } from "uuid";
@@ -21,6 +22,7 @@ import { docVersion, hashJson } from "../mcp/mcpDocs";
 import { sanitizeContentText } from "../util/sanitizeContentText";
 import { processChangeRequest } from "../changeRequests/processChangeRequest";
 import { ContentDto } from "../dto/ContentDto";
+import { RegroupingProposalService } from "./regroupingProposal.service";
 
 /** Strict patch shared by the tool and service; identity, dates and status are server-owned. */
 export const editorialPatchSchema = z
@@ -91,6 +93,7 @@ export class EditorialProposalService {
     constructor(
         private readonly db: DbService,
         private readonly query: QueryService,
+        @Optional() private readonly regrouping?: RegroupingProposalService,
     ) {}
 
     private allowed(
@@ -364,6 +367,13 @@ export class EditorialProposalService {
             proposal.providerId !== caller.providerId
         )
             throw new NotFoundException(NOT_FOUND);
+        if (proposal.kind === "regroup_translation") {
+            if (!this.regrouping)
+                throw new ServiceUnavailableException("Regrouping is unavailable");
+            if (textPage !== 0)
+                throw new BadRequestException("Regrouping proposals have no text pages");
+            return this.regrouping.describe(caller, proposal);
+        }
         const target = (await this.targets(caller, [proposal.targetId])).get(proposal.targetId);
         if (!this.visible(caller, proposal, target)) throw new NotFoundException(NOT_FOUND);
         const fields = { ...proposal.changes };
@@ -449,6 +459,8 @@ export class EditorialProposalService {
                 "reviewComment",
                 "_rev",
                 "requestHash",
+                "kind",
+                "regroup",
             ],
             limit: limit + 1,
         });
@@ -457,14 +469,25 @@ export class EditorialProposalService {
             caller,
             page.map((proposal) => proposal.targetId),
         );
-        const visible = page.filter((proposal) =>
-            this.visible(caller, proposal, targets.get(proposal.targetId)),
+        const summaries = await Promise.all(
+            page.map(async (proposal) => {
+                if (proposal.kind === "regroup_translation") {
+                    if (!this.regrouping) return undefined;
+                    try {
+                        return await this.regrouping.describe(caller, proposal, false);
+                    } catch (error) {
+                        if (error instanceof NotFoundException) return undefined;
+                        throw error;
+                    }
+                }
+                return this.visible(caller, proposal, targets.get(proposal.targetId))
+                    ? this.summary(proposal, targets.get(proposal.targetId))
+                    : undefined;
+            }),
         );
         const last = page.at(-1);
         return {
-            proposals: visible.map((proposal) =>
-                this.summary(proposal, targets.get(proposal.targetId)),
-            ),
+            proposals: summaries.filter(Boolean),
             // Advance on the raw page even when permission filtering hides every result.
             next:
                 result.docs.length > limit && last
@@ -500,6 +523,7 @@ export class EditorialProposalService {
         version: string,
         decision: "apply" | "reject",
         comment = "",
+        confirmSourceRemoval = false,
     ) {
         if (
             !["apply", "reject"].includes(decision) ||
@@ -515,6 +539,18 @@ export class EditorialProposalService {
             proposal.providerId !== caller.providerId
         )
             throw new NotFoundException(NOT_FOUND);
+        if (proposal.kind === "regroup_translation") {
+            if (!this.regrouping)
+                throw new ServiceUnavailableException("Regrouping is unavailable");
+            return this.regrouping.review(
+                caller,
+                proposal,
+                version,
+                decision,
+                comment,
+                confirmSourceRemoval,
+            );
+        }
         let target = (await this.targets(caller, [proposal.targetId])).get(proposal.targetId);
         if (!this.visible(caller, proposal, target)) throw new NotFoundException(NOT_FOUND);
         if (proposal.status === "applied" && decision === "apply")

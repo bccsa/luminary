@@ -5,6 +5,12 @@ import { DocType } from "../enums";
 import processPostTagDto from "./documentProcessing/processPostTagDto";
 
 jest.mock("./validateChangeRequest", () => ({ validateChangeRequest: jest.fn() }));
+jest.mock("./validateChangeRequestAccess", () => ({
+    validateChangeRequestAccess: jest.fn(async () => ({ validated: true })),
+}));
+jest.mock("../editorial/articleMutationLock", () => ({
+    withArticleMutationLocks: jest.fn((_db, _ids, _owner, task) => task()),
+}));
 
 describe("reviewed content processing (no external services)", () => {
     let db: any;
@@ -87,6 +93,19 @@ describe("reviewed content processing (no external services)", () => {
         );
         // An editorial patch cannot change a sibling's linked dates before or after its write.
         expect(db.upsertDoc.mock.calls.some(([saved]) => saved._id === "sibling")).toBe(false);
+    });
+
+    it("drops forged former article IDs and retains server-owned history", async () => {
+        doc.previousParentIds = ["original-parent"];
+        await processChangeRequest(
+            "editor-1",
+            { doc: { ...doc, previousParentIds: ["forged-parent"], title: "After" } },
+            ["g1"],
+            db,
+        );
+        expect(db.upsertDoc).toHaveBeenCalledWith(
+            expect.objectContaining({ previousParentIds: ["original-parent"] }),
+        );
     });
 
     it("does not write anything when a final source check detects a concurrent edit", async () => {

@@ -26,6 +26,11 @@ import { isTrackableSlugChange } from "./computePreviousSlugs";
 import processDefaultAffinityDto from "./documentProcessing/processDefaultAffinityDto";
 import { DefaultAffinityDto } from "../dto/DefaultAffinityDto";
 import { ConflictException, BadRequestException } from "@nestjs/common";
+import { randomUUID } from "crypto";
+import { articleReferences } from "../editorial/articleReferences";
+import { withArticleMutationLocks } from "../editorial/articleMutationLock";
+import { validateChangeRequestAccess } from "./validateChangeRequestAccess";
+import { ValidationResult } from "./ValidationResult";
 
 /** Server-only controls for applying a reviewed editorial patch. Never taken from a request DTO. */
 export type ReviewedChangeOptions = {
@@ -47,8 +52,59 @@ export async function processChangeRequest(
     db: DbService,
     reviewed?: ReviewedChangeOptions,
 ): Promise<ProcessChangeRequestResult> {
+    if (
+        ![DocType.Post, DocType.Tag, DocType.Content].includes(changeRequest?.doc?.type) &&
+        !articleReferences(changeRequest?.doc).length
+    )
+        return processChangeRequestLocked(userId, changeRequest, groupMembership, db, reviewed);
+    // Validate bodies once, before allocating locks. Recheck access under the locks
+    // without transforming potentially large upload buffers a second time.
+    const validation = await validateChangeRequest(changeRequest, groupMembership, db);
+    if (!validation.validated) {
+        if (reviewed) throw new BadRequestException(validation.error);
+        throw new Error(validation.error);
+    }
+    const doc = validation.validatedData;
+    const previous = (await db.getDoc(doc._id)).docs?.[0];
+    const ids = [...articleReferences(doc), ...articleReferences(previous)];
+    if ([DocType.Post, DocType.Tag].includes(doc.type)) ids.push(doc._id);
+    return withArticleMutationLocks(
+        db,
+        ids,
+        reviewed?.receipt.proposalId ?? randomUUID(),
+        async () => {
+            const access = await validateChangeRequestAccess(
+                { ...changeRequest, doc },
+                groupMembership,
+                db,
+            );
+            if (!access.validated) {
+                if (reviewed) throw new BadRequestException(access.error);
+                throw new Error(access.error);
+            }
+            return processChangeRequestLocked(
+                userId,
+                changeRequest,
+                groupMembership,
+                db,
+                reviewed,
+                validation,
+            );
+        },
+    );
+}
+
+async function processChangeRequestLocked(
+    userId: string,
+    changeRequest: ChangeReqDto,
+    groupMembership: Array<Uuid>,
+    db: DbService,
+    reviewed?: ReviewedChangeOptions,
+    prevalidated?: ValidationResult,
+): Promise<ProcessChangeRequestResult> {
     // Validate change request
-    const validationResult = await validateChangeRequest(changeRequest, groupMembership, db);
+    const validationResult =
+        prevalidated ?? (await validateChangeRequest(changeRequest, groupMembership, db));
 
     if (!validationResult.validated) {
         if (reviewed) throw new BadRequestException(validationResult.error);

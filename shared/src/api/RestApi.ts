@@ -187,10 +187,17 @@ class RestApi {
         version: string,
         decision: "apply" | "reject",
         comment = "",
+        confirmSourceRemoval = false,
     ): Promise<EditorialProposalSummary> {
         return this.http.post(
             `editorial-proposals/${encodeURIComponent(id)}/review`,
-            { apiVersion: "0.0.0", version, decision, comment },
+            {
+                apiVersion: "0.0.0",
+                version,
+                decision,
+                comment,
+                ...(confirmSourceRemoval ? { confirmSourceRemoval: true } : {}),
+            },
             { throwOnError: true },
         );
     }

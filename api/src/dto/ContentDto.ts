@@ -8,6 +8,7 @@ import {
     IsOptional,
     IsString,
     Min,
+    ArrayMaxSize,
 } from "class-validator";
 import { DocType, PostType, PublishStatus, TagType, Uuid } from "../enums";
 import { _contentBaseDto } from "./_contentBaseDto";
@@ -24,6 +25,14 @@ export class ContentDto extends _contentBaseDto {
     @IsOptional()
     @Expose()
     editorialApproval?: { proposalId: string; reviewedBy: string; reviewedTimeUtc: number };
+    /** Server-owned former article IDs, so saved reader activity survives regrouping. */
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(128)
+    @IsString({ each: true })
+    @Expose()
+    previousParentIds?: Uuid[];
+
     @IsNotEmpty()
     @IsString()
     @Expose()

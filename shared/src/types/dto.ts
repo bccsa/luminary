@@ -105,6 +105,8 @@ export type UserDto = ContentBaseDto & {
 export type AffinityMap = Record<Uuid, number>;
 
 export type ContentDto = ContentBaseDto & {
+    /** Server-owned former article IDs, so saved reader activity survives regrouping. */
+    previousParentIds?: Uuid[];
     /** Server-owned receipt for recovering an interrupted editorial approval. */
     editorialApproval?: { proposalId: string; reviewedBy: string; reviewedTimeUtc: number };
     parentId: Uuid;
@@ -415,8 +417,53 @@ export type EditorialFieldChange = {
     after: string;
 };
 
+/** Compact snapshot of the settings a translation inherits from an article. */
+export type RegroupArticleSettings = {
+    /** Article identifier, unchanged for the translations already attached to it. */
+    id: string;
+    /** Visibility groups the article belongs to. */
+    groups: string[];
+    /** Tags inherited by its translations. */
+    tags: string[];
+    /** Inherited layout settings shown to the reviewer. */
+    layout: Record<string, boolean | string>;
+};
+
+export type RegroupingData = {
+    /** Destination article containing the matching English translation. */
+    destinationId: string;
+    /** Specific English translation selected as the reference. */
+    referenceId: string;
+    /** Reference language identifier. */
+    referenceLanguage: string;
+    /** Original reference-language groups required to inspect the proposal. */
+    referenceGroups: string[];
+    /** Original article revision used for conditional empty-parent cleanup. */
+    sourceRevision: string;
+    /** Source translation title at submission. */
+    sourceTitle: string;
+    /** English reference title at submission. */
+    referenceTitle: string;
+    /** Original article settings, preserved after optional source deletion. */
+    source: RegroupArticleSettings;
+    /** Destination settings reviewed before applying the move. */
+    destination: RegroupArticleSettings;
+    /** Whether the moved translation will inherit different article-level images. */
+    sharedImageChanges: boolean;
+    /** Whether the editor is asked to approve safe removal of an empty source. */
+    deleteEmptySource: boolean;
+    /** Final source cleanup outcome; the translation move may succeed while the parent is retained. */
+    cleanup?: "deleted" | "retained";
+    /** Human-readable explanation of the cleanup outcome. */
+    cleanupReason?: string;
+};
+
 /** Server-created proposal; its suggested values stay immutable during review. */
 export type EditorialProposalDto = BaseDocumentDto & {
+    /** Missing on existing text-edit proposals; identifies the structural workflow. */
+    kind?: "regroup_translation";
+    /** Immutable move plan and the eventual conditional cleanup outcome. */
+    regroup?: RegroupingData;
     /** Internal discriminator, excluded from ordinary reads and replication. */
     type: DocType.EditorialProposal;
     /** Identity provider that received the proposal. */
@@ -479,6 +526,10 @@ export type EditorialProposalSummary = Pick<
     | "reviewedTimeUtc"
     | "reviewComment"
 > & {
+    /** Structural workflow discriminator, absent on ordinary translation edits. */
+    kind?: "regroup_translation";
+    /** Regrouping plan reviewed before a structural change. */
+    regroup?: Omit<RegroupingData, "sourceRevision">;
     /** Proposal UUID, distinct from the article and translation IDs. */
     id: string;
     /** Current article title, displayed as plain text. */

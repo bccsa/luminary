@@ -696,6 +696,8 @@ export class DbService extends EventEmitter {
          * `previousSlugs`, or the vacated slug on a rename).
          */
         slugOverride?: string;
+        /** Match a committed move's timestamp so its newer copy supersedes the eviction. */
+        updatedTimeUtc?: number;
     }): Promise<DbUpsertResult> {
         if (!options.prevDoc) {
             return {
@@ -715,7 +717,7 @@ export class DbService extends EventEmitter {
                 options.doc.type === DocType.Content
                     ? (options.doc as unknown as ContentDto).parentType
                     : options.doc.type,
-            updatedTimeUtc: Date.now(),
+            updatedTimeUtc: options.updatedTimeUtc ?? Date.now(),
             deleteReason: options.reason,
         } as DeleteCmdDto;
 
@@ -839,7 +841,7 @@ export class DbService extends EventEmitter {
      * Delete a document from the database
      * @param docId - Document ID to be deleted
      */
-    async deleteDoc(docId: string): Promise<DbUpsertResult> {
+    async deleteDoc(docId: string, expectedRevision?: string): Promise<DbUpsertResult> {
         await this.ensureConnected();
         const existingDoc = await this.getDoc(docId);
         if (existingDoc.docs.length < 1) {
@@ -851,7 +853,9 @@ export class DbService extends EventEmitter {
             };
         }
 
-        const res = await this.db.destroy(docId, existingDoc.docs[0]._rev);
+        if (expectedRevision !== undefined && existingDoc.docs[0]._rev !== expectedRevision)
+            throw new ConflictException("The article changed before cleanup; it was retained.");
+        const res = await this.db.destroy(docId, expectedRevision ?? existingDoc.docs[0]._rev);
         return {
             id: docId,
             ok: res.ok,
@@ -1084,6 +1088,28 @@ export class DbService extends EventEmitter {
             docs: queryRes.rows.map((row) => row.doc).filter((doc) => doc.type == DocType.Content),
             warnings: queryRes.warnings,
         } as DbQueryResult;
+    }
+
+    /** Fresh, bounded child metadata for structural checks; never loads article bodies. */
+    async getArticleChildren(parentId: string): Promise<any[]> {
+        await this.ensureConnected();
+        const result = await this.db.view("editorial-children", "editorial-children", {
+            key: parentId,
+            limit: 101,
+            update: true,
+        });
+        return result.rows.map((row) => row.value);
+    }
+
+    /** Authoritative incoming relationship/link references; derived tag caches are excluded. */
+    async getArticleReferences(parentId: string): Promise<string[]> {
+        await this.ensureConnected();
+        const result = await this.db.view("editorial-references", "editorial-references", {
+            key: parentId,
+            limit: 2,
+            update: true,
+        });
+        return result.rows.map((row) => row.id).filter((id) => id !== parentId);
     }
 
     /**

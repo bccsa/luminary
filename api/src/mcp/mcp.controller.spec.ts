@@ -21,6 +21,7 @@ import { AckStatus, AclPermission, DocType, PublishStatus } from "../enums";
 import { docVersion } from "./mcpDocs";
 import { TEXT_CHUNK_CHARS } from "./textPaging";
 import { EditorialProposalService } from "../editorial/editorialProposal.service";
+import { RegroupingProposalService } from "../editorial/regroupingProposal.service";
 
 const RESOURCE = "http://localhost/mcp/prov-1";
 const PROVIDER = {
@@ -235,6 +236,23 @@ describe("McpController (HTTP + MCP tools)", () => {
                     ),
                 };
             }),
+            getArticleChildren: jest.fn(async (parentId: string) =>
+                [...docs.values()]
+                    .filter(
+                        (doc) =>
+                            doc.type === DocType.Content &&
+                            doc.parentId === parentId &&
+                            !doc.deleteReq,
+                    )
+                    .slice(0, 101)
+                    .map((doc) => ({
+                        id: doc._id,
+                        revision: doc._rev,
+                        language: doc.language,
+                        status: doc.status,
+                        title: doc.title,
+                    })),
+            ),
             // Enough of Mango for the tools' queries: equality, the permission filter on
             // memberOf, the paging bound on updatedTimeUtc, sort and limit.
             executeFindQuery: jest.fn(async (query: any) => {
@@ -302,6 +320,7 @@ describe("McpController (HTTP + MCP tools)", () => {
             providers: [
                 McpService,
                 EditorialProposalService,
+                RegroupingProposalService,
                 QueryService,
                 QueryRateLimiterService,
                 ChangeRequestRateLimiterService,
@@ -492,6 +511,48 @@ describe("McpController (HTTP + MCP tools)", () => {
     });
 
     describe("editorial proposals", () => {
+        it("submits and reads a regrouping proposal through MCP without moving or deleting articles", async () => {
+            const source = { ...structuredClone(POST), _id: "post-orphan" };
+            const destination = { ...structuredClone(POST), _id: "post-destination" };
+            const translation = {
+                ...structuredClone(DRAFT),
+                _id: "content-orphan",
+                language: LANG_FRA._id,
+                parentId: source._id,
+            };
+            const reference = {
+                ...structuredClone(DRAFT),
+                _id: "content-reference",
+                parentId: destination._id,
+            };
+            for (const doc of [source, destination, translation, reference]) docs.set(doc._id, doc);
+            const client = await connect("editor-token");
+            const response = await call(client, "propose_article_regrouping", {
+                translationId: translation._id,
+                version: docVersion(translation),
+                destinationArticleId: destination._id,
+                destinationVersion: docVersion(destination),
+                referenceTranslationId: reference._id,
+                referenceVersion: docVersion(reference),
+                reason: "The French and English articles match",
+                deleteEmptySource: true,
+            });
+            expect(response.isError).not.toBe(true);
+            expect(response.structuredContent).toMatchObject({
+                kind: "regroup_translation",
+                status: "pending",
+                applied: false,
+            });
+            const fetched = await call(client, "get_change_proposal", {
+                id: response.structuredContent.id,
+            });
+            expect(fetched.structuredContent.regroup.destinationId).toBe(destination._id);
+            expect(fetched.structuredContent.regroup.sourceRevision).toBeUndefined();
+            expect(docs.get(translation._id).parentId).toBe(source._id);
+            expect(docs.has(source._id)).toBe(true);
+            expect(changeRequest).not.toHaveBeenCalled();
+            await client.close();
+        });
         it("submits, lists and reads a proposal over MCP without changing the draft", async () => {
             const client = await connect("editor-token");
             const original = structuredClone(docs.get(DRAFT._id));
@@ -552,6 +613,7 @@ describe("McpController (HTTP + MCP tools)", () => {
                     "audit_article",
                     "find_article_matches",
                     "propose_translation_change",
+                    "propose_article_regrouping",
                     "get_change_proposal",
                     "list_change_proposals",
                     "list_content",

@@ -30,6 +30,7 @@ const reviewSchema = z
         version: z.string().regex(/^[a-f0-9]{16}$/),
         decision: z.enum(["apply", "reject"]),
         comment: z.string().max(2000).optional(),
+        confirmSourceRemoval: z.boolean().optional(),
     })
     .strict();
 
@@ -127,6 +128,7 @@ export class EditorialProposalController {
             parsed.data.version,
             parsed.data.decision,
             parsed.data.comment,
+            parsed.data.confirmSourceRemoval,
         );
     }
 }

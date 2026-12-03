@@ -27,6 +27,7 @@ import { McpController } from "./mcp/mcp.controller";
 import { McpService } from "./mcp/mcp.service";
 import { EditorialProposalService } from "./editorial/editorialProposal.service";
 import { EditorialProposalController } from "./editorial/editorialProposal.controller";
+import { RegroupingProposalService } from "./editorial/regroupingProposal.service";
 
 let winstonTransport: winston.transport;
 if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
@@ -83,6 +84,7 @@ if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
         McpRateLimiterService,
         McpService,
         EditorialProposalService,
+        RegroupingProposalService,
         FtsSearchService,
         ChangeRequestService,
         AuthIdentityService,

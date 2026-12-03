@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { proposalInputSchema } from "../../editorial/editorialProposal.service";
+import { regroupInputSchema } from "../../editorial/regroupingProposal.service";
 import { defineTool, ToolEnv, ToolError, toolResult } from "../mcpContext";
 import { decodeCursor, encodeCursor } from "../mcpDocs";
 
@@ -29,6 +30,35 @@ export function registerProposalTools(server: McpServer, env: ToolEnv) {
               }
             : {}),
     });
+    defineTool(
+        server,
+        env,
+        "propose_article_regrouping",
+        {
+            title: "Propose grouping an orphaned translation with its English article",
+            description:
+                "Submit a CMS-reviewed regrouping proposal. First read the full source translation and matching English reference using audit_article/find_article_matches/fetch. Fetch the destination Post and use all three latest versions. The source must have no English translation; the destination must have exactly one matching English reference and no duplicate language. Settings and visibility will be inherited from the destination. Local translation IDs, slugs and media fields stay unchanged; conflicting shared media must be aligned first. deleteEmptySource requests conditional cleanup, requiring a separate CMS confirmation; parents with media, remaining translations or incoming references are retained. Submission never moves or deletes anything. Only a CMS editor can approve and apply.",
+            inputSchema: regroupInputSchema,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+            },
+        },
+        async (args) => {
+            const result = await env.deps.regroupingProposalService.create(caller, args);
+            env.deps.logger.info("MCP regrouping proposal submitted", {
+                providerId: caller.providerId,
+                userId: caller.user.userId,
+                clientId: env.session.clientId,
+                proposalId: result.id,
+                targetId: result.targetId,
+                duplicate: result.duplicate,
+            });
+            return toolResult(withReviewLink(result));
+        },
+    );
     defineTool(
         server,
         env,

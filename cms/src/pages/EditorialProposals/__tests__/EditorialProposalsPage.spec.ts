@@ -86,6 +86,64 @@ describe("Article proposal review", () => {
         wrapper.unmount();
     });
 
+    it("shows the regrouping settings and requires separate consent for conditional source removal", async () => {
+        const regroup = {
+            destinationId: "post-english",
+            referenceId: "content-en",
+            sourceTitle: "Un article",
+            referenceTitle: "An article",
+            source: {
+                id: "post-orphan",
+                groups: ["private"],
+                tags: [],
+                layout: { verticalTiles: false },
+            },
+            destination: {
+                id: "post-english",
+                groups: ["public"],
+                tags: ["topic"],
+                layout: { verticalTiles: true },
+            },
+            deleteEmptySource: true,
+            sharedImageChanges: true,
+        };
+        api.getEditorialProposal.mockResolvedValue(
+            proposal({ kind: "regroup_translation", regroup, changes: {} }),
+        );
+        api.reviewEditorialProposal.mockResolvedValue(
+            proposal({
+                kind: "regroup_translation",
+                regroup: {
+                    ...regroup,
+                    cleanup: "retained",
+                    cleanupReason: "Other records still refer to the old article.",
+                },
+                applied: true,
+                status: "applied",
+            }),
+        );
+        const wrapper = mount(EditorialProposalsPage);
+        await flushPromises();
+        expect(wrapper.get('[data-test="regroup-plan"]').text()).toContain("Un article");
+        expect(wrapper.text()).toContain("An article");
+        expect(wrapper.text()).toContain("Vertical tiles");
+        expect(wrapper.text()).toContain("inherit different article images");
+        await wrapper.get('[data-test="confirm-proposal"]').setValue(true);
+        expect(wrapper.get('[data-test="apply-proposal"]').attributes("disabled")).toBeDefined();
+        await wrapper.get('[data-test="confirm-regroup-cleanup"]').setValue(true);
+        await wrapper.get('[data-test="apply-proposal"]').trigger("click");
+        await flushPromises();
+        expect(api.reviewEditorialProposal).toHaveBeenCalledWith(
+            "proposal-1",
+            "version-1",
+            "apply",
+            "",
+            true,
+        );
+        expect(wrapper.text()).toContain("Other records still refer to the old article");
+        wrapper.unmount();
+    });
+
     it("requires a reason for rejection and displays the server's error", async () => {
         api.reviewEditorialProposal.mockRejectedValue(
             new Error("Another editor changed this proposal. Reload it before reviewing."),

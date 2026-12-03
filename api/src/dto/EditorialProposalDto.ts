@@ -13,8 +13,55 @@ export type EditorialFieldChange = {
     after: string;
 };
 
+/** Compact snapshot of the settings a translation inherits from an article. */
+export type RegroupArticleSettings = {
+    /** Article identifier, unchanged for the translations already attached to it. */
+    id: string;
+    /** Visibility groups the article belongs to. */
+    groups: string[];
+    /** Tags inherited by its translations. */
+    tags: string[];
+    /** Inherited layout settings shown to the reviewer. */
+    layout: Record<string, boolean | string>;
+};
+
+export type RegroupingData = {
+    /** Destination article containing the matching English translation. */
+    destinationId: string;
+    /** Specific English translation selected as the reference. */
+    referenceId: string;
+    /** Reference language identifier. */
+    referenceLanguage: string;
+    /** Original reference-language groups required to inspect the proposal. */
+    referenceGroups: string[];
+    /** Original article revision used for conditional empty-parent cleanup. */
+    sourceRevision: string;
+    /** Source translation title at submission. */
+    sourceTitle: string;
+    /** English reference title at submission. */
+    referenceTitle: string;
+    /** Original article settings, preserved after optional source deletion. */
+    source: RegroupArticleSettings;
+    /** Destination settings reviewed before applying the move. */
+    destination: RegroupArticleSettings;
+    /** Whether the moved translation will inherit different article-level images. */
+    sharedImageChanges: boolean;
+    /** Whether the editor is asked to approve safe removal of an empty source. */
+    deleteEmptySource: boolean;
+    /** Final source cleanup outcome; the translation move may succeed while the parent is retained. */
+    cleanup?: "deleted" | "retained";
+    /** Human-readable explanation of the cleanup outcome. */
+    cleanupReason?: string;
+};
+
 /** Server-created proposal; its suggested values stay immutable during review. */
 export class EditorialProposalDto extends _baseDto {
+    /** Missing on existing text-edit proposals; identifies the structural workflow. */
+    @Expose()
+    kind?: "regroup_translation";
+    /** Immutable move plan and the eventual conditional cleanup outcome. */
+    @Expose()
+    regroup?: RegroupingData;
     /** Internal discriminator, excluded from ordinary reads and replication. */
     @Expose()
     type: DocType.EditorialProposal;

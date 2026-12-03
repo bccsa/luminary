@@ -101,6 +101,7 @@ was.
 | `audit_article` | Read-only comparison of an article's translations: headings, structure, formatting, localised media, missing or duplicate languages |
 | `find_article_matches` | Read-only suggestions for reference articles that may belong with a separately stored translation; evidence and review flags, never an automatic match |
 | `propose_translation_change` | Store a pending translation edit and reason for editor review; leaves article content unchanged |
+| `propose_article_regrouping` | Propose moving an orphaned translation to its matching English article, with optional safe empty-parent cleanup; CMS approval required |
 | `get_change_proposal` | Inspect a proposal, its before/after values and whether its source has changed; large bodies are paged |
 | `list_change_proposals` | List proposals visible through the current provider, article and language permissions |
 | `save_post` / `save_tag` | Create a post/tag, or change its groups, tags and settings (not images or media) |
@@ -214,16 +215,16 @@ timestamp and document ID without changing existing sync indexes or client curso
 Refresh the AI connector's discovered tool list after deploying. If its interface provides no
 tool refresh control, create a fresh custom connector with the same URL and OAuth settings.
 Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
-for prompts to review the results. Editors can review proposed edits in the CMS; article
-regrouping remains a later phase.
+for prompts to review the results. Editors can review translation edits and regrouping
+proposals in the CMS.
 
 ## Editorial change proposals
 
 The second workflow phase adds persistent proposals for **existing Post translations**. A
 proposal is a request for editor review. Submission creates a `pending` record without
 changing the article. The CMS review phase adds approval/application and rejection.
-Moving translations, changing publication state or dates, and deleting articles
-are outside this proposal contract.
+Moving translations uses the separate regrouping contract below. Changing publication state
+or dates remains outside the text-edit proposal contract.
 
 1. Fetch the translation and read all its text pages.
 2. Call `propose_translation_change` with its current `version`, a `reason` (1–2,000 characters),
@@ -338,7 +339,127 @@ The final states are `applied` and `rejected`, with reviewer, time and comment r
 Deploy all API instances with this review implementation before enabling the updated CMS.
 Existing pending proposals require no migration. MCP can submit/list/inspect proposals and
 report their current outcome; approval endpoints are not exposed as MCP tools. Automatic
-routing of direct saves by edit size and article regrouping remain separate work.
+routing of direct saves by edit size remains separate work.
+
+## Regrouping orphaned translations
+
+`propose_article_regrouping` creates a proposal with `kind: "regroup_translation"`. It moves
+one existing **Post translation** when approved in the CMS; submission is additive and
+changes no article. Existing proposals without `kind` retain their text-edit behavior.
+
+The source must have no English translation. Source and destination must share the Post
+type (Blog or Page). The destination must contain the selected, unique English translation
+and have no translation in the source language. Duplicate language records on either
+article must be resolved first. Match scores are evidence only: an editor must verify the
+full translations' meaning before approving.
+
+Fetch the source Content, destination Post and selected English Content, then submit:
+
+```json
+{
+  "translationId": "<orphaned-content-id>",
+  "version": "<source-content-version>",
+  "destinationArticleId": "<matching-post-id>",
+  "destinationVersion": "<destination-post-version>",
+  "referenceTranslationId": "<english-content-id>",
+  "referenceVersion": "<english-content-version>",
+  "reason": "These are translations of the same article; I compared their complete text.",
+  "deleteEmptySource": true
+}
+```
+
+`deleteEmptySource` defaults to false. The CMS shows both articles, their groups/tags,
+inherited layout and image changes, and the requested cleanup. Approval requires the normal
+review checkbox; cleanup additionally requires its own checkbox and the REST decision's
+`confirmSourceRemoval: true`. MCP cannot supply a review decision or perform deletion.
+
+Creation needs readable source/destination/reference documents and Edit/Translate access
+to both articles. Inspecting all involved languages requires their read/Translate grants.
+Application rechecks the live permission graph: Edit on every source/destination group,
+Translate on both articles and involved languages, Publish on both articles if any involved
+translation is published, Group Assign on both scopes if membership changes, and Delete on
+all source groups when cleanup is requested. Stored original scopes remain required after
+the move. No permission or separate approver role is granted by this feature.
+
+The move retains the Content ID, language, title, body, slug, publication state/dates and
+localised image/audio/video fields. Parent-derived groups, tags, images and layout become
+the destination's. Shared media URLs/buckets must match, and encrypted collections need
+valid equivalent parent-owned keys; plaintext keys never leave the server. A localized
+image that depends on different parent image data/storage blocks the operation. The server
+will not silently edit content or generate a new slug during regrouping.
+
+Source/destination revisions, child revisions and language scopes are bound into the
+proposal fingerprint. Limits are 100 translations per parent and 250 distinct groups/tags
+in the reviewed plan. Child checks use the fresh `editorial-children` metadata view rather
+than loading every article body. The checked Content revision is saved once with the
+existing approval receipt; both parents' published-language lists are then repaired with
+fresh conditional writes. A changed visibility scope emits an eviction at the committed
+move's timestamp, so it cannot remove an equally new moved copy on a client with both grants.
+
+Cleanup rechecks the actual source children, including ones hidden from the submitting
+client. It deletes only the unchanged empty Post, never cascades to translations or runs
+S3 deletion. It retains a parent that has children, images, shared media, a known private
+sidecar, or incoming references. The `editorial-references` view covers `parentId`, `postId`,
+`contentId`, `tags`, `relatedPosts`, `relatedContent`, `references` and HTML links containing
+UUID or `post-…` path/query components. Derived tag caches and audit records do not block
+cleanup; affected tag caches are repaired. Other legacy ID formats are retained for manual
+link review. External links and references in other databases are outside this index.
+
+The final response separates move success (`applied`) from `regroup.cleanup` (`deleted` or
+`retained`) and supplies `cleanupReason`. A retained parent is a successful move. If an
+operation is interrupted after the Content write, **Finish approval** uses its receipt to
+repair remaining metadata/cleanup without moving it again or overwriting later text edits.
+
+Reader activity is preserved without rewriting private activity records. The moved Content
+receives server-owned `previousParentIds`; completion shares those identities with its new
+siblings, and later translations inherit them. The app uses current or former parent IDs
+for likes/history and viewed-content ranking, still applying normal language, publication
+and access filters. Highlights and reading positions keep the unchanged Content ID. Old
+clients ignore the additive field and need an app update to follow former parent IDs.
+History is bounded to 128 distinct former IDs; oversized combinations require maintainer
+review. Aliases deliberately do not count as incoming references for source cleanup.
+
+### Coordinating writes and deploying regrouping
+
+Deploy **all API instances together**, draining article writers while upgrading; older
+instances do not participate in the new coordination protocol. Package and apply both
+`db/designDocs/editorial-children.json` and `editorial-references.json` through normal startup
+before exposing the new tool. Deploy the updated app so reader activity follows former
+article IDs, then refresh connector discovery. Existing pending text-edit
+proposals require no migration, and normal client DTO changes remain additive (ADR 0005).
+
+Article change requests and regrouping acquire private, conditional CouchDB sidecar locks
+in sorted order. They cover modified parents/tags and supported relationship/link IDs, with
+a 256-ID ceiling per operation. Validation runs before lock allocation and access is checked
+again inside the locks. Ordinary requests cannot change an existing Content parent or
+language; parent moves are allowed only by the server-controlled regrouping validator.
+Busy coordination returns HTTP 503 rather than a rejected ack, keeping ordinary client edits
+queued. An already retired source produces a permanent conflict instead of resurrecting it.
+
+Locks have IDs `sidecar-<article-id>-editorialMutationLock`, type `sidecar`, and a private
+variant absent from the public SidecarType enum. They cannot be queried, synced or fetched
+through `/sidecar`. They are released on handled outcomes and **never expire or get stolen**,
+including by another attempt at the same proposal. After successful removal, `retiredInto`
+and `retiredBy` remain on the private lock record to prevent stale clients recreating or
+adding links to the deleted source ID. Never delete these retirement guards during recovery.
+
+### Maintainer recovery after an API process stops mid-write
+
+A hard process stop or failed lock release can leave a lock intentionally held. This affects
+the locked articles/references, not every article. Do not repeatedly force approval or clear
+a lock while another writer might still run.
+
+1. Drain/stop **all** API instances and any direct database writers before changing lock state.
+2. In CouchDB, inspect the affected `sidecar-…-editorialMutationLock` documents. `data.owner`
+   is the proposal ID for a reviewed operation, or a request UUID for an ordinary save.
+   Inspect the matching proposal, the current Content `editorialApproval` receipt, parent
+   membership and any completed cleanup. Do not assume a failed response means no write occurred.
+3. Using the latest CouchDB revision, set only the stranded lock's `data` to `{}` and save.
+   Preserve its `_id`, type, parent fields, `retiredInto` and `retiredBy`. Do not modify HLS
+   encryption sidecars. Review and resolve incomplete ordinary saves before resubmitting them.
+4. Restart the API instances. For an `applying` proposal, use **Finish approval** in the CMS;
+   it checks the saved receipt and completes the remaining stages. Ordinary pending edits
+   remain in their client queue and can be retried after reviewing the current article.
 
 ## Limits and logs
 

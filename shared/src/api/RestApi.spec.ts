@@ -72,6 +72,24 @@ describe("RestApi", () => {
             },
             { throwOnError: true },
         );
+        await rest.reviewEditorialProposal(
+            "proposal-1",
+            "version-1",
+            "apply",
+            "Checked both articles",
+            true,
+        );
+        expect(mockPost).toHaveBeenLastCalledWith(
+            "editorial-proposals/proposal-1/review",
+            {
+                apiVersion: "0.0.0",
+                version: "version-1",
+                decision: "apply",
+                comment: "Checked both articles",
+                confirmSourceRemoval: true,
+            },
+            { throwOnError: true },
+        );
     });
     beforeEach(() => {
         vi.clearAllMocks();

@@ -98,6 +98,7 @@ describe("CMS proposal endpoints (in-process HTTP, no database)", () => {
             payload.version,
             "apply",
             "Reviewed",
+            undefined,
         );
         expect(
             (
@@ -110,6 +111,29 @@ describe("CMS proposal endpoints (in-process HTTP, no database)", () => {
             ).statusCode,
         ).toBe(400);
         expect(proposals.review).toHaveBeenCalledTimes(1);
+    });
+
+    it("forwards the editor's separate source-removal confirmation", async () => {
+        const response = await app.inject({
+            method: "POST",
+            url: `/editorial-proposals/${id}/review`,
+            headers,
+            payload: {
+                apiVersion: "0.0.0",
+                version: "0123456789abcdef",
+                decision: "apply",
+                confirmSourceRemoval: true,
+            },
+        });
+        expect(response.statusCode).toBe(201);
+        expect(proposals.review).toHaveBeenCalledWith(
+            expect.anything(),
+            id,
+            "0123456789abcdef",
+            "apply",
+            undefined,
+            true,
+        );
     });
 
     it("forwards a body page and rejects foreign-provider cursors before service execution", async () => {

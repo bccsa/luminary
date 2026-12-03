@@ -7,6 +7,7 @@ import { DocType, PublishStatus, Uuid } from "../../enums";
 import { computeFtsData } from "../../util/ftsIndexing";
 import { sanitizeContentText } from "../../util/sanitizeContentText";
 import { foldPreviousSlugs, isTrackableSlugChange } from "../computePreviousSlugs";
+import { BadRequestException } from "@nestjs/common";
 import { patchFreshDoc } from "./patchFreshDoc";
 
 /**
@@ -97,6 +98,22 @@ export default async function processContentDto(
     // Find all available translations, and add them to the content document's availableTranslations property
     const translationsQuery = await db.getContentByParentId(parentDoc._id);
     const translations = translationsQuery.docs.filter((d) => d._id !== doc._id);
+    // Ignore submitted aliases. Only stored history, including siblings' history,
+    // may supply article identities; a reviewed regrouping appends its old parent.
+    const previousParentIds = [
+        ...new Set([
+            ...(prevDoc?.previousParentIds ?? []),
+            ...translations.flatMap((translation) => translation.previousParentIds ?? []),
+        ]),
+    ]
+        .filter((id) => id !== doc.parentId)
+        .sort();
+    if (previousParentIds.length > 128)
+        throw new BadRequestException(
+            "This article has too much regrouping history; ask a maintainer to review it.",
+        );
+    if (previousParentIds.length) doc.previousParentIds = previousParentIds;
+    else delete doc.previousParentIds;
     const uniqueLanguages = new Set<Uuid>(
         translations.filter((d) => d.status === PublishStatus.Published).map((d) => d.language),
     );
@@ -119,6 +136,8 @@ export default async function processContentDto(
     for (const sibling of updateSiblings ? translations : []) {
         await patchFreshDoc<ContentDto>(db, sibling._id, (t) => {
             t.availableTranslations = availableTranslations;
+            if (previousParentIds.length) t.previousParentIds = previousParentIds;
+            else delete t.previousParentIds;
 
             // Propagate this translation's date onto its siblings when the parent has linking
             // enabled. Guarded on "!== undefined" rather than blindly assigning: a Content doc
