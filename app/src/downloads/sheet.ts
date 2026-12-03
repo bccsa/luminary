@@ -19,6 +19,7 @@ import { chapterState, displayedStatus, doneUnitIds, storedBytes } from "./entri
 import { checkFailed, isUnreadable, type Lifecycle } from "./lifecycle";
 import type { DownloadsPlayerHooks } from "./player";
 import { selectionKey } from "./selection";
+import { keptChapterBytes, rememberChapterSizes } from "./chapterSizes";
 import { rememberHasVideo } from "@/media-player/videoParents";
 import type { DownloadsState } from "./state";
 import { notificationTexts, playingRemoveTexts, sheetTexts } from "./texts";
@@ -181,13 +182,18 @@ function matchChapter(
 
 /**
  * The options of a download whose content cannot be reached, built from what it holds, so it can still be managed.
- * Chapters it never planned can be listed but not added.
+ * Chapters it never planned can be listed but not added; their sizes are the last read's, kept for this.
  */
 function optionsFromEntry(entry: DownloadEntry): DownloadOptions {
-    const chapterBytes = entry.chapters.map((c) =>
-        entry.units.filter((u) => c.unitIds.includes(u.unitId)).reduce((s, u) => s + u.bytes, 0),
-    );
     const sel = entry.selection;
+    let approximate = false;
+    const chapterBytes = entry.chapters.map((c) => {
+        const units = entry.units.filter((u) => c.unitIds.includes(u.unitId));
+        if (units.length) return units.reduce((s, u) => s + u.bytes, 0);
+        const kept = keptChapterBytes(entry.parentId, selectionKey(sel), c.startTime);
+        if (kept?.approximate) approximate = true;
+        return kept?.bytes ?? 0;
+    });
     return {
         kinds: [sel.kind],
         angles: sel.angleId ? [{ id: sel.angleId, label: sel.angleId }] : [],
@@ -204,7 +210,7 @@ function optionsFromEntry(entry: DownloadEntry): DownloadOptions {
             startTime,
             endTime,
         })),
-        sizes: { [selectionKey(sel)]: { chapterBytes, approximate: false } },
+        sizes: { [selectionKey(sel)]: { chapterBytes, approximate } },
         itemBytes: entry.item.bytes,
     };
 }
@@ -240,6 +246,7 @@ export function createSheetController(ctx: SheetContext): SheetController {
                     state.byParent.value.get(content.parentId)?.selection,
                 );
                 rememberHasVideo(content.parentId, options.kinds.includes("video"));
+                rememberChapterSizes(content.parentId, options);
                 return { source, options };
             })(),
         };

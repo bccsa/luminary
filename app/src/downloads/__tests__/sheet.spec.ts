@@ -243,6 +243,22 @@ describe("openSheet", () => {
         expect(options).not.toHaveBeenCalled();
     });
 
+    it("offline, still sizes the chapters it never downloaded, from the last read of its source", async () => {
+        const { fake, service } = await setup();
+        await service.openSheet(makeContent(), { context: "player" });
+        await startAll(fake, [0]);
+        fake.tick();
+        fake.tick();
+        fake.setNetwork({ online: false });
+        await flush();
+        const present = vi.spyOn(fake, "presentSheet");
+        await service.openSheet(makeContent(), { context: "downloads" });
+        const model = present.mock.calls[0][0];
+        const bytes = Object.values(model.sizes)[0]!.chapterBytes;
+        expect(bytes.length).toBeGreaterThan(1);
+        expect(bytes.every((b) => b > 0)).toBe(true);
+    });
+
     it("offers only the downloads on the volume the download goes to for Free up space", async () => {
         const { fake, service } = await setup({ engine: { card: true } });
         await service.openSheet(makeContent({ parentId: "post-2", _id: "c2" }), {
