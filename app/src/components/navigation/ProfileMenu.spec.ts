@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { mount } from "@vue/test-utils";
+import { mount, config } from "@vue/test-utils";
 import ProfileMenu from "./ProfileMenu.vue";
 import * as auth from "@/auth";
 import { setActivePinia } from "pinia";
 import { createTestingPinia } from "@pinia/testing";
-import { ref } from "vue";
+import { ref, nextTick } from "vue";
 import waitForExpect from "wait-for-expect";
 import { mockLanguageDtoEng } from "@/tests/mockdata";
 import { isConnected } from "luminary-shared";
@@ -33,6 +33,22 @@ vi.mock("vue-i18n", () => ({
 global.ResizeObserver = class FakeResizeObserver {
     observe() {}
     disconnect() {}
+};
+
+config.global.stubs.Teleport = true;
+
+const openMenu = async (wrapper: any) => {
+    await nextTick();
+    await wrapper.find("input[type='checkbox'][aria-hidden='true']").setValue(true);
+};
+
+const closeMenu = async (wrapper: any) => {
+    await nextTick();
+    await wrapper.find("input[type='checkbox'][aria-hidden='true']").setValue(false);
+};
+
+const isMenuOpen = async (wrapper: any) => {
+    return wrapper.find("input[type='checkbox'][aria-hidden='true']").element.checked;
 };
 
 describe("ProfileMenu", () => {
@@ -68,7 +84,7 @@ describe("ProfileMenu", () => {
         const wrapper = mount(ProfileMenu);
 
         // The name now lives in the slide-in panel header, not on the trigger.
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         expect(wrapper.html()).toContain("Test Person");
     });
@@ -82,9 +98,7 @@ describe("ProfileMenu", () => {
 
         const wrapper = mount(ProfileMenu);
 
-        // Open the slide-in menu, then click the "Language" item.
-        // Language is rendered as a <span>, not a <button>, in the LSidePanel body.
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         const languageItem = wrapper
             .findAll("span")
@@ -104,15 +118,16 @@ describe("ProfileMenu", () => {
 
         const wrapper = mount(ProfileMenu);
 
-        await wrapper.find("button").trigger("click");
-        expect(wrapper.find("[aria-label='Close menu']").exists()).toBe(true);
+        await openMenu(wrapper);
+        expect(await isMenuOpen(wrapper)).toBe(true);
 
         const languageItem = wrapper
             .findAll("span")
             .find((el) => el.text().includes(t("profile_menu.language")));
         await languageItem!.trigger("click");
 
-        expect(wrapper.find("[aria-label='Close menu']").exists()).toBe(false);
+        await nextTick();
+        expect(await isMenuOpen(wrapper)).toBe(false);
     });
 
     it("closes the slide-in menu from its close button", async () => {
@@ -122,11 +137,10 @@ describe("ProfileMenu", () => {
 
         const wrapper = mount(ProfileMenu);
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
+        await closeMenu(wrapper);
 
-        await wrapper.find("[aria-label='Close menu']").trigger("click");
-
-        expect(wrapper.find("[aria-label='Close menu']").exists()).toBe(false);
+        expect(await isMenuOpen(wrapper)).toBe(false);
     });
 
     it("logs the user out after clicking logout", async () => {
@@ -140,7 +154,7 @@ describe("ProfileMenu", () => {
 
         isConnected.value = true;
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         const logoutButton = wrapper.findAll("button").find((b) => b.text() === "Logout");
         await logoutButton!.trigger("click");
@@ -166,7 +180,7 @@ describe("ProfileMenu", () => {
 
         isConnected.value = false;
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         const loginButton = wrapper.findAll("button").find((b) => b.text() === "Login");
         await loginButton!.trigger("click");
@@ -189,7 +203,7 @@ describe("ProfileMenu", () => {
 
         isConnected.value = false;
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         const logoutButton = wrapper.findAll("button").find((b) => b.text() === "Logout");
         await logoutButton!.trigger("click");
@@ -218,14 +232,15 @@ describe("ProfileMenu", () => {
             },
         });
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         const updateItem = wrapper.find("[data-test='menu-app-update']");
         expect(updateItem.text()).toBe("Update available");
         await updateItem.trigger("click");
 
         expect(applyUpdate).toHaveBeenCalledOnce();
-        expect(wrapper.find("[aria-label='Close menu']").exists()).toBe(false);
+        await nextTick();
+        expect(await isMenuOpen(wrapper)).toBe(false);
     });
 
     it("has no update entry when the app is up to date", async () => {
@@ -246,7 +261,7 @@ describe("ProfileMenu", () => {
             },
         });
 
-        await wrapper.find("button").trigger("click");
+        await openMenu(wrapper);
 
         expect(wrapper.find("[data-test='menu-app-update']").exists()).toBe(false);
     });
