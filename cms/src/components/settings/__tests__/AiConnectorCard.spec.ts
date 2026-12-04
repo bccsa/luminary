@@ -66,7 +66,9 @@ describe("AiConnectorCard.vue", () => {
         const wrapper = mount(AiConnectorCard);
 
         expect(wrapper.find("[data-test='ai-connector-url']").exists()).toBe(false);
-        expect(wrapper.find("[data-test='ai-connector-no-access']").text()).toContain("McpView");
+        expect(wrapper.find("[data-test='ai-connector-no-access']").text()).toContain(
+            "Ask an admin to give you mcp access.",
+        );
     });
 
     it("uses the provider the user is signed in with", () => {
