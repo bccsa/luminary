@@ -60,4 +60,24 @@ describe("translation identity policy (no database)", () => {
         expect(result.validated).toBe(false);
         expect(result.error).toContain("language");
     });
+
+    it("checks the language document when creating a new translation", async () => {
+        db.getDoc.mockImplementation(async (id: string) => ({
+            docs:
+                id === "new-translation"
+                    ? []
+                    : [{ _id: id, type: DocType.Post, memberOf: ["g1"], linkDates: false }],
+        }));
+        db.getDocs.mockResolvedValue({ docs: [] });
+
+        const result = await validateChangeRequestAccess(
+            { doc: { ...original, _id: "new-translation", language: "missing-language" } },
+            ["g1"],
+            db,
+        );
+
+        expect(result.validated).toBe(false);
+        expect(result.error).toBe("Language document not found");
+        expect(db.getDocs).toHaveBeenCalledWith(["missing-language"], [DocType.Language]);
+    });
 });
