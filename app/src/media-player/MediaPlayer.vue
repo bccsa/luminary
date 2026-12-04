@@ -1215,6 +1215,8 @@ function confirmStrictVideo() {
     void showVideo();
 }
 
+/** Video was asked for from the sound angle and has not landed yet. */
+const videoPending = ref(false);
 async function showVideo() {
     chosenAudio.value = false;
     startingAsAudio.value = false;
@@ -1247,7 +1249,15 @@ async function showVideo() {
         videoAngles.value.find((angle) => angle.id === state.value?.videoAngleId)?.id ??
         videoAngles.value.find((angle) => angle.isDefault)?.id ??
         videoAngles.value[0]?.id;
-    if ((audioMode.value || audioPending) && target) await controller.value?.setAngle(target);
+    if ((audioMode.value || audioPending) && target) {
+        // The sound plays on, under the cover, until the picture lands (#2702).
+        videoPending.value = true;
+        try {
+            await controller.value?.setAngle(target);
+        } finally {
+            videoPending.value = false;
+        }
+    }
     // Where the platform cannot draw the video in the page, the app shows it in its native
     // full-screen; the web shows it in the player.
     if (isNativeApp() && !inlineVideo.value) await handle.value?.enterFullscreen();
@@ -1600,7 +1610,9 @@ const barHash = computed(() => thumbHashOf(content.value));
 /** Under the wash (and the strip under the bar, which it does not reach), the wash's average colour. */
 const barFill = computed(() => (barTint.value ? { backgroundColor: barTint.value } : {}));
 /** The player busy, shown alike in the bar and the full player: the spinner standing in for play. */
-const playerBusy = computed(() => starting.value || swapping.value || stalled.value);
+const playerBusy = computed(
+    () => starting.value || swapping.value || stalled.value || videoPending.value,
+);
 const barCoverFailed = ref(false);
 /** The cover at the bar's left end, for sound and video alike: the post's own, else the app's stand-in, else a note. */
 const barCover = computed(() => {
