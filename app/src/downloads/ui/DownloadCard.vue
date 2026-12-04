@@ -230,11 +230,11 @@ const ACTIONS: Record<CardAction, { key: string; icon: Component }> = {
 const ICON_ONLY = new Set<CardAction>(["pause", "resume"]);
 
 const NEUTRAL =
-    "bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25";
+    "bg-zinc-500/10 text-zinc-700 [@media(hover:hover)]:hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:bg-slate-400/25";
 const PRIMARY =
-    "bg-yellow-500 text-yellow-950 hover:bg-yellow-400 dark:bg-yellow-500 dark:hover:bg-yellow-400";
+    "bg-yellow-500 text-yellow-950 [@media(hover:hover)]:hover:bg-yellow-400 dark:bg-yellow-500 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:bg-yellow-400";
 const DESTRUCTIVE =
-    "bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25";
+    "bg-red-500/10 text-red-700 [@media(hover:hover)]:hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:bg-red-400/25";
 
 /** Going on is the main choice and stopping is final; holding is neutral. */
 const ACTION_STYLE: Record<CardAction, string> = {
@@ -249,13 +249,13 @@ const ACTION_STYLE: Record<CardAction, string> = {
 
 <template>
     <article
-        class="relative flex min-h-24 flex-col overflow-hidden rounded-lg bg-white shadow transition-shadow hover:shadow-lg dark:bg-slate-800"
+        class="relative flex min-h-24 flex-col overflow-hidden rounded-lg bg-white shadow transition-shadow dark:bg-slate-800 [@media(hover:hover)]:hover:shadow-lg"
         :class="[
             selecting && selected
                 ? 'ring-2 ring-yellow-500 dark:ring-yellow-400'
                 : 'ring-1 ring-zinc-950/10 dark:ring-white/10',
             // On the card, not the tap target, so the tint also covers the footer row.
-            { 'hover:bg-zinc-500/5': !selecting },
+            { '[@media(hover:hover)]:hover:bg-zinc-500/5': !selecting },
         ]"
         :aria-label="title"
         :data-download-id="entry.downloadId"
@@ -396,8 +396,8 @@ const ACTION_STYLE: Record<CardAction, string> = {
                         class="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors"
                         :class="
                             view.neutral
-                                ? 'bg-zinc-500/10 text-zinc-700 hover:bg-zinc-500/20 dark:bg-slate-400/15 dark:text-slate-200 dark:hover:bg-slate-400/25'
-                                : 'bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:bg-red-400/15 dark:text-red-300 dark:hover:bg-red-400/25'
+                                ? 'bg-zinc-500/10 text-zinc-700 dark:bg-slate-400/15 dark:text-slate-200 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:bg-slate-400/25 [@media(hover:hover)]:hover:bg-zinc-500/20'
+                                : 'bg-red-500/10 text-red-700 dark:bg-red-400/15 dark:text-red-300 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:bg-red-400/25 [@media(hover:hover)]:hover:bg-red-500/20'
                         "
                         data-test="download-card-attention-toggle"
                     >
@@ -464,7 +464,7 @@ const ACTION_STYLE: Record<CardAction, string> = {
         <button
             v-if="!selecting"
             type="button"
-            class="absolute right-1 top-0 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-500/10 hover:text-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 dark:text-slate-400 dark:hover:text-slate-100"
+            class="absolute right-1 top-0 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-500 active:bg-zinc-500/10 dark:text-slate-400 dark:[@media([@media(hover:hover)]:hover:hover)]:hover:text-slate-100 [@media(hover:hover)]:hover:bg-zinc-500/10 [@media(hover:hover)]:hover:text-zinc-800"
             :aria-label="t('downloads.page.manage', { title })"
             :title="t('downloads.page.manage', { title })"
             data-test="download-card-manage"
