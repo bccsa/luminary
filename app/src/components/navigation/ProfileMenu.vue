@@ -11,7 +11,7 @@ import {
 import { Bars3Icon as Bars3IconSolid } from "@heroicons/vue/24/solid";
 import ThemeSelectorModal from "./ThemeSelectorModal.vue";
 import { useRouter } from "vue-router";
-import { computed, onMounted, ref, type ComputedRef } from "vue";
+import { computed, onMounted, ref, useId, type ComputedRef } from "vue";
 import {
     ArrowDownTrayIcon,
     ShieldCheckIcon,
@@ -33,7 +33,6 @@ import { isConnected } from "luminary-shared";
 import { useNotificationStore, type Notification } from "@/stores/notification";
 import LDialog from "../common/LDialog.vue";
 import LToggle from "../form/LToggle.vue";
-import LSidePanel from "../common/LSidePanel.vue";
 import DropdownMenu from "../common/DropdownMenu.vue";
 import { getNavigationItems } from "./navigationItems";
 import { useSearchOverlay } from "@/composables/useSearchOverlay";
@@ -57,6 +56,11 @@ const showLogoutDialog = ref(false);
 const forceReauthOnNextLogin = ref(true);
 const menuOpen = ref(false);
 const isMounted = ref(false);
+
+// The side panel opens and closes with CSS only:  `menuOpen` is just kept in sync with the
+// checkbox (v-model) so the trigger icon and the existing `close()` calls keep working.
+const toggleId = `profile-menu-${useId()}`;
+const close = () => (menuOpen.value = false);
 
 onMounted(() => {
     isMounted.value = true;
@@ -219,13 +223,15 @@ const sidebarNavigation = computed(() =>
 
 <template>
     <!-- Trigger: avatar in the top-right (desktop account-menu convention) -->
-    <button
+    <label
         v-if="trigger === 'avatar'"
-        type="button"
+        :for="toggleId"
+        role="button"
+        tabindex="0"
         name="profile-menu-btn"
         aria-label="Open user menu"
-        class="-m-1.5 flex items-center gap-1 rounded-md px-2 py-1.5 hover:bg-zinc-200 dark:hover:bg-slate-600"
-        @click="menuOpen = !menuOpen"
+        class="-m-1.5 flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 hover:bg-zinc-200 dark:hover:bg-slate-600"
+        @keydown.enter.space.prevent="menuOpen = !menuOpen"
     >
         <img
             v-if="isAuthenticated && user?.picture"
@@ -244,7 +250,7 @@ const sidebarNavigation = computed(() =>
             class="h-5 w-5 text-zinc-400 dark:text-slate-100"
             aria-hidden="true"
         />
-    </button>
+    </label>
 
     <!-- Trigger: sidebar row — avatar + name, full width, for the desktop left sidebar -->
     <DropdownMenu
@@ -314,13 +320,15 @@ const sidebarNavigation = computed(() =>
     </DropdownMenu>
 
     <!-- Trigger: bars + "Menu" tab on the mobile bottom bar (matches the other tabs) -->
-    <button
+    <label
         v-else
-        type="button"
+        :for="toggleId"
+        role="button"
+        tabindex="0"
         name="profile-menu-btn"
         aria-label="Open user menu"
-        class="flex min-w-0 flex-1 basis-0 flex-col items-center gap-0.5 rounded-md px-0.5 py-1"
-        @click="menuOpen = !menuOpen"
+        class="flex min-w-0 flex-1 basis-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-0.5 py-1"
+        @keydown.enter.space.prevent="menuOpen = !menuOpen"
     >
         <component
             :is="menuOpen ? Bars3IconSolid : Bars3Icon"
@@ -341,241 +349,290 @@ const sidebarNavigation = computed(() =>
         >
             {{ menuLabel }}
         </span>
-    </button>
+    </label>
 
-    <!-- Shared slide-in panel (avatar + bars triggers only) -->
-    <LSidePanel v-if="trigger !== 'sidebar'" v-model:open="menuOpen">
-        <template #header="{ close }">
-            <!-- Close toggle — mirrors the desktop sidebar's collapse button, on the
-                 left edge since this panel slides in from the right -->
-            <button
-                type="button"
-                aria-label="Close menu"
-                class="absolute left-0 top-1/2 z-20 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-300 bg-white text-zinc-600 shadow-md transition-colors hover:bg-zinc-50 hover:text-zinc-800 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600 dark:hover:text-slate-100"
-                @click="close()"
+    <!-- Slide-in panel (avatar + bars triggers only), pure CSS. Teleported to <body> because the
+         mobile menu sits inside a transformed wrapper (App.vue), which would otherwise trap a
+         `fixed` panel inside the bottom bar. The wrapper div keeps `peer` from reaching other
+         instances' panels. -->
+    <Teleport v-if="isMounted && trigger !== 'sidebar'" to="body">
+        <div :class="trigger === 'bars' ? 'lg:hidden' : ''">
+            <input
+                :id="toggleId"
+                v-model="menuOpen"
+                type="checkbox"
+                class="peer sr-only"
+                tabindex="-1"
+                aria-hidden="true"
+            />
+
+            <!-- Backdrop — tapping it unchecks the box and closes the panel -->
+            <label
+                :for="toggleId"
+                aria-hidden="true"
+                class="invisible fixed inset-0 z-[60] cursor-pointer bg-black/40 opacity-0 transition-[opacity,visibility] duration-300 peer-checked:visible peer-checked:opacity-100"
+            />
+
+            <!-- Panel -->
+            <div
+                class="invisible fixed inset-y-0 right-0 z-[61] flex w-56 max-w-[70vw] translate-x-full flex-col border-l border-zinc-200 bg-zinc-100 transition-[transform,visibility] duration-300 ease-out peer-checked:visible peer-checked:translate-x-0 dark:border-slate-700 dark:bg-slate-800"
             >
-                <ChevronRightIcon class="h-4 w-4 translate-x-0.5" aria-hidden="true" />
-            </button>
-        </template>
-
-        <template #default="{ close }">
-            <div class="flex flex-col gap-1 p-3">
-                <!-- Primary nav items -->
-                <RouterLink
-                    v-for="item in navigationItems.slice(0, -1)"
-                    :key="item.name"
-                    :to="item.to"
-                    v-slot="{ isActive, navigate }"
-                    custom
+                <!-- Close toggle — mirrors the desktop sidebar's collapse button, on the
+                     left edge since this panel slides in from the right -->
+                <label
+                    :for="toggleId"
+                    role="button"
+                    aria-label="Close menu"
+                    class="absolute left-0 top-1/2 z-20 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-white text-zinc-600 shadow-md transition-colors hover:bg-zinc-50 hover:text-zinc-800 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600 dark:hover:text-slate-100"
                 >
-                    <span
-                        class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
-                        :class="
-                            isItemActive(isActive)
-                                ? 'text-yellow-700 dark:text-yellow-400'
-                                : 'text-zinc-600 dark:text-slate-100'
-                        "
-                        @click="
-                            navigate();
-                            close();
-                        "
-                    >
-                        <component
-                            :is="isItemActive(isActive) ? item.selectedIcon : item.defaultIcon"
-                            class="h-5 w-5 flex-shrink-0"
-                            aria-hidden="true"
-                        />
-                        <span class="text-sm font-medium">{{ item.name }}</span>
-                    </span>
-                </RouterLink>
+                    <ChevronRightIcon class="h-4 w-4 translate-x-0.5" aria-hidden="true" />
+                </label>
 
-                <!-- Search -->
-                <span
-                    class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
-                    :class="
-                        isSearchOpen
-                            ? 'text-yellow-700 dark:text-yellow-400'
-                            : 'text-zinc-600 dark:text-slate-100'
-                    "
-                    @click="
-                        onSearchClick();
-                        close();
-                    "
-                >
-                    <component
-                        :is="
-                            isSearchOpen
-                                ? navigationItems[navigationItems.length - 1].selectedIcon
-                                : navigationItems[navigationItems.length - 1].defaultIcon
-                        "
-                        class="h-5 w-5 flex-shrink-0"
-                        aria-hidden="true"
-                    />
-                    <span class="text-sm font-medium">{{ t("menu.search") }}</span>
-                </span>
-
-                <!-- My Activity -->
-                <RouterLink :to="{ name: 'activity' }" v-slot="{ isActive, navigate }" custom>
-                    <span
-                        class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
-                        :class="
-                            isActive
-                                ? 'text-yellow-700 dark:text-yellow-400'
-                                : 'text-zinc-600 dark:text-slate-100'
-                        "
-                        @click="
-                            navigate();
-                            close();
-                        "
-                    >
-                        <component
-                            :is="isActive ? FilledHeartIcon : HeartIcon"
-                            class="h-5 w-5 flex-shrink-0"
-                            aria-hidden="true"
-                        />
-                        <span class="text-sm font-medium">{{ t("profile_menu.activity") }}</span>
-                    </span>
-                </RouterLink>
-
-                <div class="mt-2 border-t border-zinc-200 pt-3 dark:border-slate-700">
-                    <!-- App update -->
-                    <span
-                        v-if="isUpdateAvailable"
-                        class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-yellow-700 hover:bg-zinc-200 dark:text-yellow-400 dark:hover:bg-slate-700"
-                        data-test="menu-app-update"
-                        @click="
-                            applyUpdate();
-                            close();
-                        "
-                    >
-                        <ArrowDownTrayIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                        <span class="text-sm font-medium">{{
-                            t("profile_menu.update_available")
-                        }}</span>
-                    </span>
-
-                    <!-- Theme -->
-                    <span
-                        class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
-                        @click="
-                            showThemeSelector = true;
-                            close();
-                        "
-                    >
-                        <SunIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                        <span class="text-sm font-medium">{{ t("profile_menu.theme") }}</span>
-                    </span>
-
-                    <!-- Language -->
-                    <span
-                        class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
-                        @click="
-                            showLanguageModal = true;
-                            close();
-                        "
-                    >
-                        <LanguageIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                        <div class="flex flex-col leading-none">
-                            <span class="text-sm font-medium">{{
-                                t("profile_menu.language")
-                            }}</span>
+                <div class="flex-1 overflow-y-auto overflow-x-hidden scrollbar-hide">
+                    <div class="flex flex-col gap-1 p-3">
+                        <!-- Primary nav items -->
+                        <RouterLink
+                            v-for="item in navigationItems.slice(0, -1)"
+                            :key="item.name"
+                            :to="item.to"
+                            v-slot="{ isActive, navigate }"
+                            custom
+                        >
                             <span
-                                v-if="appLanguageAsRef?.name"
-                                class="mt-0.5 text-xs text-zinc-500 dark:text-slate-300"
-                                >{{ appLanguageAsRef.name }}</span
+                                class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
+                                :class="
+                                    isItemActive(isActive)
+                                        ? 'text-yellow-700 dark:text-yellow-400'
+                                        : 'text-zinc-600 dark:text-slate-100'
+                                "
+                                @click="
+                                    navigate();
+                                    close();
+                                "
                             >
-                        </div>
-                    </span>
+                                <component
+                                    :is="
+                                        isItemActive(isActive)
+                                            ? item.selectedIcon
+                                            : item.defaultIcon
+                                    "
+                                    class="h-5 w-5 flex-shrink-0"
+                                    aria-hidden="true"
+                                />
+                                <span class="text-sm font-medium">{{ item.name }}</span>
+                            </span>
+                        </RouterLink>
 
-                    <!-- Settings -->
-                    <RouterLink :to="{ name: 'settings' }" v-slot="{ isActive, navigate }" custom>
+                        <!-- Search -->
                         <span
                             class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
                             :class="
-                                isActive
+                                isSearchOpen
                                     ? 'text-yellow-700 dark:text-yellow-400'
                                     : 'text-zinc-600 dark:text-slate-100'
                             "
                             @click="
-                                navigate();
+                                onSearchClick();
                                 close();
                             "
                         >
                             <component
-                                :is="isActive ? FilledCog6ToothIcon : Cog6ToothIcon"
+                                :is="
+                                    isSearchOpen
+                                        ? navigationItems[navigationItems.length - 1].selectedIcon
+                                        : navigationItems[navigationItems.length - 1].defaultIcon
+                                "
                                 class="h-5 w-5 flex-shrink-0"
                                 aria-hidden="true"
                             />
-                            <span class="text-sm font-medium">{{
-                                t("profile_menu.settings")
-                            }}</span>
+                            <span class="text-sm font-medium">{{ t("menu.search") }}</span>
                         </span>
-                    </RouterLink>
-                </div>
-            </div>
-        </template>
 
-        <template #footer="{ close }">
-            <div class="border-t border-zinc-200 px-3 py-3 dark:border-slate-700">
-                <!-- Privacy Policy -->
-                <button
-                    type="button"
-                    class="mb-1 flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
-                    @click="
-                        showPrivacyPolicyModal = true;
-                        close();
-                    "
-                >
-                    <ShieldCheckIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-                    <span class="text-sm font-medium">{{ t("profile_menu.privacy_policy") }}</span>
-                </button>
+                        <!-- My Activity -->
+                        <RouterLink
+                            :to="{ name: 'activity' }"
+                            v-slot="{ isActive, navigate }"
+                            custom
+                        >
+                            <span
+                                class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
+                                :class="
+                                    isActive
+                                        ? 'text-yellow-700 dark:text-yellow-400'
+                                        : 'text-zinc-600 dark:text-slate-100'
+                                "
+                                @click="
+                                    navigate();
+                                    close();
+                                "
+                            >
+                                <component
+                                    :is="isActive ? FilledHeartIcon : HeartIcon"
+                                    class="h-5 w-5 flex-shrink-0"
+                                    aria-hidden="true"
+                                />
+                                <span class="text-sm font-medium">{{
+                                    t("profile_menu.activity")
+                                }}</span>
+                            </span>
+                        </RouterLink>
 
-                <!-- Logout / Login -->
-                <button
-                    type="button"
-                    class="mb-2 flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
-                    @click="
-                        isAuthenticated ? handleLogout() : handleLogin();
-                        close();
-                    "
-                >
-                    <component
-                        :is="
-                            isAuthenticated
-                                ? ArrowRightEndOnRectangleIcon
-                                : ArrowLeftEndOnRectangleIcon
-                        "
-                        class="h-5 w-5 flex-shrink-0"
-                        aria-hidden="true"
-                    />
-                    <span class="text-sm font-medium">
-                        {{ isAuthenticated ? t("profile_menu.logout") : t("profile_menu.login") }}
-                    </span>
-                </button>
+                        <div class="mt-2 border-t border-zinc-200 pt-3 dark:border-slate-700">
+                            <!-- App update -->
+                            <span
+                                v-if="isUpdateAvailable"
+                                class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-yellow-700 hover:bg-zinc-200 dark:text-yellow-400 dark:hover:bg-slate-700"
+                                data-test="menu-app-update"
+                                @click="
+                                    applyUpdate();
+                                    close();
+                                "
+                            >
+                                <ArrowDownTrayIcon
+                                    class="h-5 w-5 flex-shrink-0"
+                                    aria-hidden="true"
+                                />
+                                <span class="text-sm font-medium">{{
+                                    t("profile_menu.update_available")
+                                }}</span>
+                            </span>
 
-                <!-- Profile display -->
-                <div v-if="isAuthenticated" class="flex items-center gap-3 rounded-md px-3 py-1.5">
-                    <img
-                        v-if="user?.picture"
-                        class="h-8 w-8 flex-shrink-0 rounded-full bg-slate-50"
-                        :src="user.picture"
-                        alt=""
-                    />
-                    <div
-                        v-else
-                        class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-zinc-300 dark:bg-slate-600"
-                    >
-                        <UserIcon class="h-5 w-5 text-zinc-600 dark:text-slate-100" />
+                            <!-- Theme -->
+                            <span
+                                class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
+                                @click="
+                                    showThemeSelector = true;
+                                    close();
+                                "
+                            >
+                                <SunIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                                <span class="text-sm font-medium">{{
+                                    t("profile_menu.theme")
+                                }}</span>
+                            </span>
+
+                            <!-- Language -->
+                            <span
+                                class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
+                                @click="
+                                    showLanguageModal = true;
+                                    close();
+                                "
+                            >
+                                <LanguageIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                                <div class="flex flex-col leading-none">
+                                    <span class="text-sm font-medium">{{
+                                        t("profile_menu.language")
+                                    }}</span>
+                                    <span
+                                        v-if="appLanguageAsRef?.name"
+                                        class="mt-0.5 text-xs text-zinc-500 dark:text-slate-300"
+                                        >{{ appLanguageAsRef.name }}</span
+                                    >
+                                </div>
+                            </span>
+
+                            <!-- Settings -->
+                            <RouterLink
+                                :to="{ name: 'settings' }"
+                                v-slot="{ isActive, navigate }"
+                                custom
+                            >
+                                <span
+                                    class="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-zinc-200 dark:hover:bg-slate-700"
+                                    :class="
+                                        isActive
+                                            ? 'text-yellow-700 dark:text-yellow-400'
+                                            : 'text-zinc-600 dark:text-slate-100'
+                                    "
+                                    @click="
+                                        navigate();
+                                        close();
+                                    "
+                                >
+                                    <component
+                                        :is="isActive ? FilledCog6ToothIcon : Cog6ToothIcon"
+                                        class="h-5 w-5 flex-shrink-0"
+                                        aria-hidden="true"
+                                    />
+                                    <span class="text-sm font-medium">{{
+                                        t("profile_menu.settings")
+                                    }}</span>
+                                </span>
+                            </RouterLink>
+                        </div>
                     </div>
-                    <span
-                        class="flex-1 truncate text-sm font-medium text-zinc-700 dark:text-slate-100"
+                </div>
+
+                <!-- Footer -->
+                <div class="border-t border-zinc-200 px-3 py-3 dark:border-slate-700">
+                    <!-- Privacy Policy -->
+                    <button
+                        type="button"
+                        class="mb-1 flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
+                        @click="
+                            showPrivacyPolicyModal = true;
+                            close();
+                        "
                     >
-                        {{ user?.name || user?.email }}
-                    </span>
+                        <ShieldCheckIcon class="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                        <span class="text-sm font-medium">{{
+                            t("profile_menu.privacy_policy")
+                        }}</span>
+                    </button>
+
+                    <!-- Logout / Login -->
+                    <button
+                        type="button"
+                        class="mb-2 flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-zinc-600 hover:bg-zinc-200 dark:text-slate-100 dark:hover:bg-slate-700"
+                        @click="
+                            isAuthenticated ? handleLogout() : handleLogin();
+                            close();
+                        "
+                    >
+                        <component
+                            :is="
+                                isAuthenticated
+                                    ? ArrowRightEndOnRectangleIcon
+                                    : ArrowLeftEndOnRectangleIcon
+                            "
+                            class="h-5 w-5 flex-shrink-0"
+                            aria-hidden="true"
+                        />
+                        <span class="text-sm font-medium">
+                            {{
+                                isAuthenticated ? t("profile_menu.logout") : t("profile_menu.login")
+                            }}
+                        </span>
+                    </button>
+
+                    <!-- Profile display -->
+                    <div
+                        v-if="isAuthenticated"
+                        class="flex items-center gap-3 rounded-md px-3 py-1.5"
+                    >
+                        <img
+                            v-if="user?.picture"
+                            class="h-8 w-8 flex-shrink-0 rounded-full bg-slate-50"
+                            :src="user.picture"
+                            alt=""
+                        />
+                        <div
+                            v-else
+                            class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-zinc-300 dark:bg-slate-600"
+                        >
+                            <UserIcon class="h-5 w-5 text-zinc-600 dark:text-slate-100" />
+                        </div>
+                        <span
+                            class="flex-1 truncate text-sm font-medium text-zinc-700 dark:text-slate-100"
+                        >
+                            {{ user?.name || user?.email }}
+                        </span>
+                    </div>
                 </div>
             </div>
-        </template>
-    </LSidePanel>
+        </div>
+    </Teleport>
 
     <template v-if="isMounted">
         <LanguageModal :isVisible="showLanguageModal" @close="showLanguageModal = false" />
