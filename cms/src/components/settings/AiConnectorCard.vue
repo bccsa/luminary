@@ -66,8 +66,7 @@ async function copyUrl() {
             class="text-sm text-zinc-600 dark:text-zinc-100"
             data-test="ai-connector-no-access"
         >
-            Your account has no access to the AI connector. Ask a Luminary admin to give your group
-            the McpView permission.
+            Your account has no access to the AI connector. Ask an admin to give you mcp access.
         </div>
     </LCard>
 </template>

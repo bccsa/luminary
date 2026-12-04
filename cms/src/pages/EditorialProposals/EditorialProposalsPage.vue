@@ -557,7 +557,7 @@ watch(
                         v-if="detail.status === 'pending' && !detail.canApply && !detail.stale"
                         class="mt-3"
                     >
-                        Your current permissions do not allow you to apply this proposal.
+                        You do not have access to apply this change.
                     </p>
                 </template>
             </section>
