@@ -60,6 +60,27 @@ describe("useContentBrowseQuery", () => {
     });
 
     describe("filtering", () => {
+        it.each(["all", "draft"] as const)(
+            "shows a downloaded MCP draft without a publication date with status filter %s",
+            async (publishStatus) => {
+                await db.bulkPut([
+                    contentDoc({
+                        _id: "mcp-draft",
+                        title: "MCP Test Draft",
+                        status: PublishStatus.Draft,
+                        publishDate: undefined,
+                        availableTranslations: [],
+                    }),
+                ]);
+
+                const { api, scope } = await run(baseOptions({ publishStatus }));
+                await waitForExpect(() => {
+                    expect(api.docs.value.map((d) => d._id)).toEqual(["mcp-draft"]);
+                });
+                scope.stop();
+            },
+        );
+
         it("filters by tag ($elemMatch on parentTags)", async () => {
             await db.bulkPut([
                 contentDoc({ _id: "with-tag", parentTags: ["tag-a"] }),

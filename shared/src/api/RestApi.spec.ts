@@ -40,6 +40,57 @@ vi.mock("../config", async () => {
 import { getRest } from "./RestApi";
 
 describe("RestApi", () => {
+    it("uses dedicated proposal endpoints with immediate error reporting and conditional decisions", async () => {
+        mockConfig = { cms: true, docsIndex: "type", apiUrl: "https://api.example.com" };
+        const rest = getRest({ reset: true });
+        await rest.getEditorialProposal("proposal-1");
+        expect(mockGetWithQueryParams).toHaveBeenLastCalledWith(
+            "editorial-proposals/proposal-1",
+            { apiVersion: "0.0.0", textPage: "0", fullText: "true" },
+            { throwOnError: true },
+        );
+        await rest.listEditorialProposals("cursor-1");
+        expect(mockGetWithQueryParams).toHaveBeenLastCalledWith(
+            "editorial-proposals",
+            { apiVersion: "0.0.0", limit: "20", cursor: "cursor-1" },
+            { throwOnError: true },
+        );
+        await rest.getEditorialProposal("proposal-1", 2);
+        expect(mockGetWithQueryParams).toHaveBeenLastCalledWith(
+            "editorial-proposals/proposal-1",
+            { apiVersion: "0.0.0", textPage: "2" },
+            { throwOnError: true },
+        );
+        await rest.reviewEditorialProposal("proposal-1", "version-1", "reject", "Needs more work");
+        expect(mockPost).toHaveBeenLastCalledWith(
+            "editorial-proposals/proposal-1/review",
+            {
+                apiVersion: "0.0.0",
+                version: "version-1",
+                decision: "reject",
+                comment: "Needs more work",
+            },
+            { throwOnError: true },
+        );
+        await rest.reviewEditorialProposal(
+            "proposal-1",
+            "version-1",
+            "apply",
+            "Checked both articles",
+            true,
+        );
+        expect(mockPost).toHaveBeenLastCalledWith(
+            "editorial-proposals/proposal-1/review",
+            {
+                apiVersion: "0.0.0",
+                version: "version-1",
+                decision: "apply",
+                comment: "Checked both articles",
+                confirmSourceRemoval: true,
+            },
+            { throwOnError: true },
+        );
+    });
     beforeEach(() => {
         vi.clearAllMocks();
         mockConfig = null;

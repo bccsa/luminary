@@ -583,6 +583,9 @@ source of truth** that bounds both:
 2. **Query routing.** `HybridQuery` appends `publishDate <= cutoff` to the
    remote query — the API supplies only the older tail.
 
+In CMS mode, sync also keeps undated drafts locally regardless of the cutoff. They are
+therefore available to local browsing and search without needing to match the dated API tail.
+
 Because `config` is set once at `init(...)`, the cutoff is effectively static
 for the application lifecycle (and is re-read on each load).
 

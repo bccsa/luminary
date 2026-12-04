@@ -61,9 +61,10 @@ const EXCLUSION_OPERATORS = new Set(["$ne", "$nin", "$not"]);
  *  - `memberOf` — group permission filter (injected server-side).
  *  - `availableTranslations` — language-priority filtering in hybrid queries.
  *  - `parentTags` — content-by-category filters (e.g. homepage pinned categories).
+ *  - `previousParentIds` — saved reader activity after reviewed regrouping.
  *  - `tags` — a document's own tag-membership filters.
  *
- * `$elemMatch` on any other field is rejected as a data-mining vector. These four are
+ * `$elemMatch` on any other field is rejected as a data-mining vector. These are
  * safe because `/query` results are always permission-filtered server-side
  * (query.service.ts injects the `memberOf` filter), so an array-membership test can
  * never surface a document the caller couldn't already see.
@@ -72,6 +73,7 @@ const ELEM_MATCH_ALLOWED_FIELDS = new Set([
     "memberOf",
     "availableTranslations",
     "parentTags",
+    "previousParentIds",
     "tags",
 ]);
 
@@ -97,7 +99,13 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
  * out of the logs. It is an observability label only — it never affects query
  * execution or rate limiting, which key on the request identity instead.
  */
-export const ALLOWED_IDENTIFIERS = new Set(["sync", "hybridQuery", "ssgDrain", "ssgPrerender"]);
+export const ALLOWED_IDENTIFIERS = new Set([
+    "sync",
+    "hybridQuery",
+    "ssgDrain",
+    "ssgPrerender",
+    "mcp",
+]);
 
 /**
  * Validate a `/query` request body against a single universal ruleset (the previous

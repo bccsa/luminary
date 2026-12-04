@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasArticleHistory } from "@/userActivity/articleIdentity";
 import { decay, type AffinityMap, type ContentDto, type Uuid } from "luminary-shared";
 import { computed, shallowRef, watch } from "vue";
 import { useContentQueryWithState } from "@/composables/useContentQuery";
@@ -100,7 +101,7 @@ const readMoreItems = computed(() => {
     // longer mixed in, since the section is already topical. Already-seen articles are still
     // excluded (that filter is for read articles, not topic cards).
     const candidates = relatedContent.value.filter(
-        (item) => !rankingViewedParentIds.value.has(item.parentId),
+        (item) => !hasArticleHistory(item, rankingViewedParentIds.value),
     );
     return rank(candidates, [], rankingAffinity.value, {
         topicTagIds: topicTagIds.value,

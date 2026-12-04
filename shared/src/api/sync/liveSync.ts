@@ -63,7 +63,7 @@ export async function applyLiveData(data: ApiDataResponseDto): Promise<void> {
         const content = d as ContentDto;
         if (content.parentAlwaysOffline === true) return false;
         const pd = content.publishDate;
-        return pd !== undefined && pd < cutoff;
+        return typeof pd === "number" && pd < cutoff;
     };
 
     const belowIds = syncable.filter(isBelowCutoffContent).map((d) => d._id);

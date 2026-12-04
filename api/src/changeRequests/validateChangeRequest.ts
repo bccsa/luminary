@@ -17,6 +17,7 @@ import { StorageDto } from "../dto/StorageDto";
 import { AuthProviderDto } from "../dto/AuthProviderDto";
 import { AutoGroupMappingsDto } from "../dto/AutoGroupMappingsDto";
 import { DefaultAffinityDto } from "../dto/DefaultAffinityDto";
+import { mcpProviderConfigError } from "../mcp/mcpProviderConfig";
 /**
  * DocType to DTO map
  */
@@ -44,6 +45,7 @@ export async function validateChangeRequest(
     data: any,
     groupMembership: Array<Uuid>,
     dbService: DbService,
+    options: { allowParentChange?: boolean } = {},
 ): Promise<ValidationResult> {
     const changeRequest = plainToInstance(ChangeReqDto, data, {
         enableImplicitConversion: true,
@@ -65,10 +67,9 @@ export async function validateChangeRequest(
         };
     }
 
-    // Sidecars are server-side only; deny explicitly. DocType.Sidecar is a valid
-    // enum member so the type check above won't reject it, and class-validator's
-    // forbidUnknownValues could flip silently on a dependency bump.
-    if (changeRequest.doc.type === DocType.Sidecar) {
+    // Private payloads and proposals have dedicated services. Their enum values
+    // are valid, but they must never enter the ordinary change-request pipeline.
+    if ([DocType.Sidecar, DocType.EditorialProposal].includes(changeRequest.doc.type)) {
         return {
             validated: false,
             error: `Submitted "${changeRequest.doc.type}" document validation failed:\nInvalid document type`,
@@ -132,6 +133,16 @@ export async function validateChangeRequest(
         return validationResult;
     }
 
+    if (changeRequest.doc.type === DocType.AuthProvider) {
+        const mcpError = mcpProviderConfigError(doc as unknown as AuthProviderDto);
+        if (mcpError) {
+            return {
+                validated: false,
+                error: `Submitted "${changeRequest.doc.type}" document validation failed:\n${mcpError}`,
+            };
+        }
+    }
+
     // Replace the included document in the change request with the validated document
     changeRequest.doc = doc;
 
@@ -140,6 +151,7 @@ export async function validateChangeRequest(
         changeRequest,
         groupMembership,
         dbService,
+        options,
     );
     if (!accessValidationResult.validated) {
         return accessValidationResult;

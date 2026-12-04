@@ -21,7 +21,7 @@ import {
 import { trim } from "./trim";
 import { syncActive, syncList, syncTolerance } from "./state";
 import { merge } from "./merge";
-import { getContentPublishDateCutoff, hasContentPublishDateCutoff } from "../../config";
+import { config, getContentPublishDateCutoff, hasContentPublishDateCutoff } from "../../config";
 import { evictStaleBelowCutoff } from "../../db/retention";
 import { reportBreadcrumb } from "../../diagnostics";
 
@@ -136,6 +136,21 @@ export async function initSync(httpService: HttpReq<any>) {
         // accumulating a second column alongside the newly-pushed unscoped one.
         if (type === DocType.DeleteCmd && entry.languages !== undefined)
             entry.languages = undefined;
+    }
+
+    // Older bounded CMS pulls skipped undated drafts. Re-walk those Content columns
+    // once, preserving documents, queued edits, and unrelated sync progress. Persist
+    // the reset before the marker so an interrupted upgrade retries safely.
+    const undatedDraftsKey = "cmsUndatedDraftsSync";
+    if (config?.cms && !(await db.getLuminaryInternals(undatedDraftsKey))) {
+        const previousLength = syncList.value.length;
+        syncList.value = syncList.value.filter(
+            (entry) =>
+                splitChunkTypeString(entry.chunkType).type !== DocType.Content ||
+                (entry.publishDateMin === OPEN_MIN && entry.publishDateMax === OPEN_MAX),
+        );
+        if (syncList.value.length !== previousLength) await db.setSyncList();
+        await db.setLuminaryInternals(undatedDraftsKey, true);
     }
 
     // Drop subset columns whose superset (same chunkType + languages + publishDate) is already
