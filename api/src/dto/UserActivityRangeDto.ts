@@ -1,7 +1,6 @@
 import { Expose } from "class-transformer";
-import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
+import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from "class-validator";
 import { UserActivityColor } from "../enums";
-import { MAX_HIGHLIGHT_TEXT_LENGTH } from "./userActivity.constants";
 
 export class UserActivityRangeDto {
     /** Zero-based character offset at the start of the passage. */
@@ -24,10 +23,9 @@ export class UserActivityRangeDto {
     @Expose()
     color?: UserActivityColor;
 
-    /** Quoted passage used to relocate a highlight after edits; omitted on removal. */
+    /** Quoted passage for relocation; optional on removal, with a configured length limit. */
     @IsOptional()
     @IsString()
-    @MaxLength(MAX_HIGHLIGHT_TEXT_LENGTH)
     @Expose()
     text?: string;
 }

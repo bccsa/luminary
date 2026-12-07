@@ -90,9 +90,14 @@ separate index allowlist and accept the sync engine's `updatedTimeUtc` bounds
 including zero and `Number.MAX_SAFE_INTEGER`.
 Change requests validate separate viewed, liked and highlighted DTOs, all extending a common
 base. The `type` field is the discriminator; current documents have no `activityType`.
-Ids are deterministic UUID v5 values (36 characters). Parent/content references retain a
-512-character limit because existing content also has non-UUID ids. Highlight text is bounded
-at 10,000 characters and its color is enum-validated. A live highlight has a content id and a
+Ids are deterministic UUID v5 values (36 characters); their format is not configurable.
+Parent/content references allow legacy non-UUID ids. Their default maximum length is 512;
+highlight text defaults to a maximum of 10,000 characters. Set
+`USER_ACTIVITY_MAX_REFERENCE_LENGTH` and `USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH` to
+positive whole numbers to override these limits, then restart the API. Missing or invalid
+values use the defaults. Configuration is loaded through `configuration.ts` and cached by
+the singleton user-change service; it checks new uploads without changing stored activities.
+Highlight color is enum-validated. A live highlight has a content id and a
 root `range` containing offsets, color and quoted text; its tombstone retains offsets only.
 Client `_rev`, `updatedTimeUtc` and unknown fields are stripped.
 Future activity times are capped at the server clock. A later stored activity wins, including

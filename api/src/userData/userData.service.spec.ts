@@ -4,7 +4,8 @@ import { UserDataService } from "./userData.service";
 import { UserQueryService } from "./userQuery.service";
 import { UserChangeRequestService } from "./userChangeRequest.service";
 import { UserDataDbService } from "./userDataDb.service";
-import { MAX_ACTIVITY_ID_LENGTH, MAX_HIGHLIGHT_TEXT_LENGTH } from "../dto/userActivity.constants";
+import { MAX_ACTIVITY_ID_LENGTH } from "../dto/userActivity.constants";
+import configuration, { DEFAULT_USER_ACTIVITY_LIMITS } from "../configuration";
 import { UserActivityType } from "../enums";
 import { USER_ACTIVITY_SOURCE, userActivityDocumentId } from "./activityIdentity";
 import { ownerKey } from "../auth/ownerKey";
@@ -49,7 +50,11 @@ describe("User-data services", () => {
         };
         const config = new ConfigService({ userData: { idSecret: "secret" } });
         const documents = new UserDataService(db as unknown as UserDataDbService);
-        service = new UserChangeRequestService(db as unknown as UserDataDbService, documents);
+        service = new UserChangeRequestService(
+            db as unknown as UserDataDbService,
+            documents,
+            config,
+        );
         queries = new UserQueryService(db as unknown as UserDataDbService, config, documents);
     });
 
@@ -212,7 +217,10 @@ describe("User-data services", () => {
         { ...highlight, range: { ...highlight.range, end: 0 } },
         {
             ...highlight,
-            range: { ...highlight.range, text: "x".repeat(MAX_HIGHLIGHT_TEXT_LENGTH + 1) },
+            range: {
+                ...highlight.range,
+                text: "x".repeat(DEFAULT_USER_ACTIVITY_LIMITS.maxHighlightTextLength + 1),
+            },
         },
         { ...activity, range: highlight.range },
     ])("returns a final rejected ack for invalid activity without writing", async (doc) => {
@@ -237,6 +245,90 @@ describe("User-data services", () => {
         } finally {
             clock.mockRestore();
         }
+    });
+
+    describe("configured validation limits", () => {
+        let originalEnv: NodeJS.ProcessEnv;
+        beforeEach(() => {
+            originalEnv = { ...process.env };
+        });
+        afterEach(() => {
+            process.env = originalEnv;
+        });
+
+        function configuredService() {
+            const database = db as unknown as UserDataDbService;
+            return new UserChangeRequestService(
+                database,
+                new UserDataService(database),
+                new ConfigService({ userData: configuration().userData }),
+            );
+        }
+
+        function passageWith(patch: Partial<typeof highlight>) {
+            const doc = { ...highlight, ...patch };
+            return { ...doc, _id: userActivityDocumentId(doc) };
+        }
+
+        it("enforces configured parent, translation and quoted-text limits after DTO imports", async () => {
+            process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH = "8";
+            process.env.USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH = "4";
+            const configured = configuredService();
+            const atLimit = passageWith({
+                parentId: "post-123",
+                contentId: "text-123",
+                // Match MaxLength's Unicode character counting, rather than UTF-16 length.
+                range: { ...passage, end: 8, text: "😀😀😀😀" },
+            });
+            expect((await configured.changeRequest(atLimit, owner)).ack).toBe("accepted");
+
+            for (const invalid of [
+                passageWith({ ...atLimit, parentId: "post-1234" }),
+                passageWith({ ...atLimit, contentId: "text-1234" }),
+                passageWith({ ...atLimit, range: { ...atLimit.range, text: "tests", end: 5 } }),
+            ]) {
+                expect(await configured.changeRequest(invalid, owner)).toMatchObject({
+                    ack: "rejected",
+                    message: "Invalid user activity document",
+                });
+            }
+            expect(db.upsert).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([UserActivityType.Viewed, UserActivityType.Liked])(
+            "applies the reference limit to %s activities too",
+            async (type) => {
+                process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH = "8";
+                const configured = configuredService();
+                const parentId = "post-1234";
+                expect(
+                    (
+                        await configured.changeRequest(
+                            {
+                                ...activity,
+                                type,
+                                parentId,
+                                _id: userActivityDocumentId({ type, parentId }),
+                            },
+                            owner,
+                        )
+                    ).ack,
+                ).toBe("rejected");
+                expect(db.upsert).not.toHaveBeenCalled();
+            },
+        );
+
+        it("accepts values above the former fixed limits when the environment allows them", async () => {
+            process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH = "1024";
+            process.env.USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH = "12000";
+            const doc = passageWith({
+                parentId: "p".repeat(600),
+                contentId: "c".repeat(600),
+                range: { ...passage, end: 10001, text: "x".repeat(10001) },
+            });
+            expect((await configuredService().changeRequest(doc, owner)).ack).toBe("accepted");
+            expect(db.upsert).toHaveBeenCalledWith(owner, doc);
+        });
     });
 
     it("returns the stripped stored copy when an older upload loses", async () => {

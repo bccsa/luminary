@@ -13,7 +13,7 @@ import {
 } from "class-validator";
 import { UserActivityType } from "../enums";
 import { _baseDocumentDto } from "./_baseDocumentDto";
-import { MAX_ACTIVITY_ID_LENGTH, MAX_ACTIVITY_REFERENCE_LENGTH } from "./userActivity.constants";
+import { MAX_ACTIVITY_ID_LENGTH } from "./userActivity.constants";
 
 export class BaseUserActivityDto extends _baseDocumentDto<UserActivityType> {
     /** Deterministic UUID identifying a post activity or a specific highlighted passage. */
@@ -27,10 +27,9 @@ export class BaseUserActivityDto extends _baseDocumentDto<UserActivityType> {
     @Expose()
     type: UserActivityType;
 
-    /** Identifier of the post this activity belongs to. */
+    /** Post identifier; its configured length limit is checked by the user-change service. */
     @IsString()
     @IsNotEmpty()
-    @MaxLength(MAX_ACTIVITY_REFERENCE_LENGTH)
     @Expose()
     parentId: string;
 
