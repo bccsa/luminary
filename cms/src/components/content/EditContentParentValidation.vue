@@ -40,6 +40,12 @@ const props = defineProps<Props>();
 const editableParent = defineModel<ContentParentDto>("editableParent");
 const editableContent = defineModel<ContentDto[]>("editableContent");
 
+const hasLinkedPublishDate = computed(
+    () =>
+        !!editableParent.value?.linkDates &&
+        !!editableContent.value?.some((c) => !c.deleteReq && c.publishDate != null),
+);
+
 // Overall validation checking
 const overallValidations = ref([] as Validation[]);
 const overallIsValid = ref(true);
@@ -235,7 +241,7 @@ watch(
     <div ref="languageSelector" @pointerdown="onSelectorPointerDown">
         <LCard
             :class="[
-                bare ? '' : 'bg-white',
+                bare ? '' : 'bg-white dark:bg-slate-800',
                 // In the sticky/collapsed state, drop the 2px y-borders and the
                 // card shadow so adjacent cards don't stack visible dividers.
                 isLanguageSelectorCollapsed && '!shadow-none',
@@ -289,6 +295,7 @@ watch(
                         :existingContent="existingContent?.find((c) => c._id == content._id)"
                         :dirty="isContentItemDirty(content._id)"
                         :can-delete="canDelete"
+                        :has-linked-publish-date="hasLinkedPublishDate"
                         :isCardCollapsed="isLanguageSelectorCollapsed"
                     />
                 </div>
@@ -297,7 +304,7 @@ watch(
             <div class="flex flex-col">
                 <div
                     v-if="!(canTranslate || canPublish) || !canEdit"
-                    class="mb-1 rounded-md bg-zinc-50 p-2 shadow"
+                    class="mb-1 rounded-md bg-zinc-50 p-2 shadow dark:bg-slate-900"
                 >
                     <span
                         v-if="!canTranslate"
@@ -306,11 +313,17 @@ watch(
                         <ExclamationCircleIcon class="h-4 min-h-4 w-4 min-w-4 text-red-400" />No
                         translate permission</span
                     >
-                    <span v-if="!canPublish" class="mb-1 flex gap-1 text-xs text-zinc-600">
+                    <span
+                        v-if="!canPublish"
+                        class="mb-1 flex gap-1 text-xs text-zinc-600 dark:text-zinc-400"
+                    >
                         <ExclamationCircleIcon class="h-4 w-4 text-red-400" />No publish
                         permission</span
                     >
-                    <span v-if="!canEdit" class="flex gap-1 text-xs text-zinc-600">
+                    <span
+                        v-if="!canEdit"
+                        class="flex gap-1 text-xs text-zinc-600 dark:text-zinc-400"
+                    >
                         <ExclamationCircleIcon class="h-4 min-h-4 w-4 min-w-4 text-red-400" />No
                         edit permission</span
                     >

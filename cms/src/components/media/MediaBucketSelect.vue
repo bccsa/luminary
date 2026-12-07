@@ -79,12 +79,13 @@ const problem = computed(() => {
             :options="bucketOptions"
             :disabled="disabled"
             label="Storage bucket"
+            placeholder="Select storage bucket"
             data-test="bucket-select"
         />
 
         <p
             v-else-if="effectiveMediaBucketId"
-            class="text-xs text-zinc-500"
+            class="text-xs text-zinc-500 dark:text-zinc-400"
             data-test="bucket-single"
         >
             Encoding into

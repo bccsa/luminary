@@ -27,6 +27,8 @@ const props = defineProps<{
     desktopTopBar?: boolean;
     /** The centre slot is occupied before any scrolling; keep the row below the chrome clear for it. */
     reserveTopBarCenter?: boolean;
+    /** Lines the desktop banner up with the article column instead of the full page width. */
+    articleWidthBanner?: boolean;
 }>();
 
 const { onBackClick } = useBackNavigation();
@@ -46,9 +48,12 @@ let topBarResizeObserver: ResizeObserver | undefined;
 // Scoped to this page's root: cached pages keep their own observer, and a global
 // value would let whichever one reports last dictate every page's padding.
 const publishTopBarHeight = (height: number) => {
-    if (height > 0) {
-        pageRoot.value?.style.setProperty("--top-bar-h", `${height}px`);
-    }
+    const root = pageRoot.value;
+    if (!root || height <= 0) return;
+    // A native status bar that hides with the chrome takes its inset out of the top bar: following
+    // that would move the content mid-scroll, so a page keeps the height it has until the bars return.
+    if (mobileChrome.hidden.value && root.style.getPropertyValue("--top-bar-h")) return;
+    root.style.setProperty("--top-bar-h", `${height}px`);
 };
 // The pill's sticky top stays constant at the tucked position; while the top
 // bar is visible the pill is *translated* down below it instead. A transform
@@ -270,7 +275,7 @@ onUnmounted(() => {
 
                     <!-- Desktop notification: normal flow below the pinned chrome; pushes article down when present.
                      [&>div]:mb-2 trims the banner's default mb-4 so the gap above the title matches the page-top gap. -->
-                    <div v-if="desktopTopBar" class="hidden justify-center lg:flex">
+                    <div v-if="articleWidthBanner" class="hidden justify-center lg:flex">
                         <div class="w-full lg:w-3/4 lg:max-w-3xl">
                             <NotificationBannerManager
                                 v-if="showNotifications && notificationsReady"
@@ -279,10 +284,10 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <!-- Notification for mobile (desktopTopBar pages) and all non-desktopTopBar pages. -->
+                    <!-- Notification for mobile (article pages) and all other pages. -->
                     <NotificationBannerManager
                         v-if="showNotifications && notificationsReady"
-                        :class="desktopTopBar ? 'lg:hidden' : 'px-2'"
+                        :class="articleWidthBanner ? 'lg:hidden' : 'px-2'"
                     />
 
                     <slot />

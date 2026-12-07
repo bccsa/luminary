@@ -1,4 +1,5 @@
 import type { PlayerControlsOptions } from "../controls";
+import { SPEED_OPTIONS } from "./audioFullscreen";
 import { chapterIcon } from "./chapterSkip";
 
 /**
@@ -11,7 +12,7 @@ import { chapterIcon } from "./chapterSkip";
  * `styles.css`.
  *
  * The layout: pause/play in the middle with the skips either side and the chapter skips outside those, and under it the timeline, then one
- * row — volume and the four settings (quality, language, speed, captions) on the left, each its own
+ * row — volume and the four settings (speed, quality, language, captions, in the now-playing screen's order) on the left, each its own
  * button opening its own card, and casting, picture-in-picture and fullscreen on the right.
  */
 
@@ -50,10 +51,9 @@ function skipButton(seconds: number, direction: "back" | "forward"): string {
 
 const radioItem = (inner: string): string =>
     '<template><media-menu-radio-item class="media-menu-radio-item">' +
+    '<span class="lmpl-radio" aria-hidden="true"></span>' +
     inner +
-    '<media-menu-item-indicator force-mount class="media-menu-item-indicator">' +
-    '<media-icon name="check" class="media-menu-radio-item-icon"></media-icon>' +
-    "</media-menu-item-indicator></media-menu-radio-item></template>";
+    "</media-menu-radio-item></template>";
 
 const labelled = '<span data-part="label"></span>';
 
@@ -66,11 +66,30 @@ const GROUPS = {
         ) +
         "</media-quality-radio-group>",
     audio: `<media-audio-track-radio-group class="media-menu-radio-group">${radioItem(labelled)}</media-audio-track-radio-group>`,
-    speed: `<media-playback-rate-radio-group class="media-menu-radio-group">${radioItem(labelled)}</media-playback-rate-radio-group>`,
+    // The player's own group offers its library's rates; these are the now-playing screen's, set by the component.
+    speed:
+        '<div class="media-menu-radio-group lmpl-speed-group" role="group">' +
+        SPEED_OPTIONS.map(
+            (rate) =>
+                `<button type="button" role="menuitemradio" aria-checked="${rate === 1}" class="lmpl-card-item" data-rate="${rate}">` +
+                '<span class="lmpl-radio" aria-hidden="true"></span>' +
+                `<span>${rate}×</span></button>`,
+        ).join("") +
+        "</div>",
     captions: `<media-captions-radio-group class="media-menu-radio-group">${radioItem(labelled)}</media-captions-radio-group>`,
 } as const;
 
 type Setting = keyof typeof GROUPS;
+
+/**
+ * The quality card's Data Saver switch, under the qualities. Hidden until the host gives a level; the component
+ * writes its state and words, which follow the host's settings rather than the markup.
+ */
+const DATA_SAVER_TOGGLE =
+    '<button type="button" role="menuitemcheckbox" aria-checked="false" class="lmpl-card-toggle" data-data-saver hidden>' +
+    '<span class="lmpl-card-toggle-text"><span data-part="label"></span><span class="lmpl-card-toggle-sub" data-part="default"></span></span>' +
+    '<span class="lmpl-afs-switch" aria-hidden="true"></span>' +
+    "</button>";
 
 const SETTING_ICONS: Record<Setting, string> = {
     quality: "switches",
@@ -100,6 +119,7 @@ function setting(kind: Setting, id: string, title: string): string {
         '<media-menu-content class="media-menu-content">' +
         `<span class="lmpl-card-title">${escapeHtml(title)}</span>` +
         GROUPS[kind] +
+        (kind === "quality" ? DATA_SAVER_TOGGLE : "") +
         "</media-menu-content></media-menu>"
     );
 }
@@ -164,15 +184,59 @@ function browseButton(id: string, label: string): string {
     );
 }
 
-/** The settings. Language and captions are left out when the host asks; the two always offered are quality and speed. */
+/** A camera, as the now-playing screen's View tool draws it. */
+const VIEW_ICON =
+    '<svg class="lmpl-browse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="6.5" width="12.5" height="11" rx="2"/><path d="M15.5 10.5l5-3v9l-5-3z"/>' +
+    "</svg>";
+
+/** The camera card: its rows are the video's angles, which the component writes as they become known. */
+function viewSetting(id: string, title: string): string {
+    const menuId = `${id}-view`;
+    return (
+        `<button commandfor="${menuId}" class="media-button lmpl-icon-btn lmpl-opt lmpl-opt-view" type="button">` +
+        VIEW_ICON +
+        `<span class="media-settings-menu-trigger-label">${escapeHtml(title)}</span>` +
+        "</button>" +
+        `<media-menu side="top" align="center" class="media-popup media-popup-surface media-menu-popup media-menu-resizable-popup lmpl-menu lmpl-card lmpl-card-view" id="${menuId}">` +
+        '<media-menu-content class="media-menu-content">' +
+        `<span class="lmpl-card-title">${escapeHtml(title)}</span>` +
+        '<div class="media-menu-radio-group" role="group" data-view-group></div>' +
+        "</media-menu-content></media-menu>"
+    );
+}
+
+/** A circling arrow round a play mark, struck through while autoplay is off (the player marks which on its root). */
+const AUTOPLAY_ICON =
+    '<svg class="lmpl-browse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/>' +
+    '<path class="lmpl-autoplay-strike" d="M4 4l16 16"/>' +
+    "</svg>";
+
+/** Opens the Autoplay drawer; shown in fullscreen while the host gives an autoplay state. */
+function autoplayButton(label: string): string {
+    return (
+        '<button type="button" class="media-button lmpl-icon-btn lmpl-opt-autoplay" data-autoplay-toggle ' +
+        'aria-haspopup="dialog" aria-expanded="false">' +
+        AUTOPLAY_ICON +
+        `<span class="media-settings-menu-trigger-label">${escapeHtml(label)}</span>` +
+        "</button>"
+    );
+}
+
+/** The settings, in the now-playing screen's order. Language and captions are left out when the host asks. */
 function settings(options: ControlsHtmlOptions, id: string, labels: ControlsHtmlLabels): string {
     return (
         '<div class="lmpl-group lmpl-options">' +
-        setting("quality", id, labels.quality) +
-        (options.audioMenu ? setting("audio", id, labels.audio) : "") +
         setting("speed", id, labels.speed) +
+        setting("quality", id, labels.quality) +
+        viewSetting(id, labels.view) +
+        (options.audioMenu ? setting("audio", id, labels.audio) : "") +
         (options.subtitlesMenu ? setting("captions", id, labels.captions) : "") +
         browseButton(id, labels.browse) +
+        autoplayButton(labels.autoplay) +
         "</div>"
     );
 }
@@ -256,6 +320,7 @@ function bottomBar(options: ControlsHtmlOptions, id: string, labels: ControlsHtm
         '<media-slider-value class="media-time-slider-value" type="pointer"></media-slider-value></div>' +
         "</media-slider-preview></media-time-slider>" +
         '<media-time class="lmpl-time" type="remaining" toggle></media-time>' +
+        `<span class="lmpl-live-label">${escapeHtml(labels.live)}</span>` +
         "</div>" +
         '<div class="lmpl-actions-row">' +
         volume(id, labels) +
@@ -271,6 +336,10 @@ function bottomBar(options: ControlsHtmlOptions, id: string, labels: ControlsHtm
 export interface ControlsHtmlLabels {
     /** Name of the button that opens the chapters / up next panel. */
     browse: string;
+    /** Name of the button that opens the Autoplay drawer. */
+    autoplay: string;
+    /** Name of the camera card, offered with more than one camera. */
+    view: string;
     /** Names of the four settings, each shown on its button's tooltip and as its card's title. */
     quality: string;
     audio: string;
@@ -282,10 +351,14 @@ export interface ControlsHtmlLabels {
     /** Names of the previous and next chapter buttons. */
     previousChapter: string;
     nextChapter: string;
+    /** Where the timeline would be, on a live stream. */
+    live: string;
 }
 
 const DEFAULT_LABELS: ControlsHtmlLabels = {
     browse: "Chapters and More",
+    autoplay: "Autoplay",
+    view: "View",
     quality: "Quality",
     audio: "Language",
     speed: "Speed",
@@ -294,6 +367,7 @@ const DEFAULT_LABELS: ControlsHtmlLabels = {
     volumeDown: "Volume down",
     previousChapter: "Previous chapter",
     nextChapter: "Next chapter",
+    live: "Live",
 };
 
 /** Everything that sits inside `<media-controls>`, ids made unique with `id`. */

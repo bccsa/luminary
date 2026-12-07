@@ -3,8 +3,13 @@ import { toRaw, computed, ref, onMounted } from "vue";
 import EditAclEntry from "./EditAclEntry.vue";
 import DuplicateGroupAclButton from "./DuplicateGroupAclButton.vue";
 import { type GroupDto, AclPermission, type GroupAclEntryDto } from "luminary-shared";
-import { capitaliseFirstLetter, getTheFirstLetter } from "@/util/string";
-import { validDocTypes, isPermissionAvailable, toggleAclEntry } from "./permissions";
+import { capitaliseFirstLetter } from "@/util/string";
+import {
+    validDocTypes,
+    isPermissionAvailable,
+    toggleAclEntry,
+    permissionAbbreviations,
+} from "./permissions";
 import _ from "lodash";
 import { isMobileScreen } from "@/globalConfig";
 import DisplayCard from "@/components/common/DisplayCard.vue";
@@ -131,7 +136,7 @@ onMounted(() => {
                         title="Remove group access"
                         class="gap-x-0"
                         @click.stop="removeAssignedGroup"
-                        mainDynamicCss="text-zinc-400 hover:text-red-500"
+                        mainDynamicCss="text-zinc-400 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
                         v-if="!disabled"
                     />
                 </div>
@@ -141,7 +146,7 @@ onMounted(() => {
                     v-if="canScrollLeft"
                     class="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-12 items-center justify-start bg-gradient-to-r from-white to-transparent pl-1 dark:from-slate-800"
                 >
-                    <ChevronLeftIcon class="h-3 w-3 text-zinc-400" />
+                    <ChevronLeftIcon class="h-3 w-3 text-zinc-400 dark:text-zinc-400" />
                 </div>
                 <div
                     ref="scrollContainer"
@@ -158,8 +163,9 @@ onMounted(() => {
                             (<span
                                 v-for="permission in activePermissions(aclEntry)"
                                 :key="permission"
+                                data-test="permissionAbbreviation"
                             >
-                                {{ getTheFirstLetter(capitaliseFirstLetter(permission)) }} </span
+                                {{ permissionAbbreviations[permission] }} </span
                             >)
                         </span>
                     </div>

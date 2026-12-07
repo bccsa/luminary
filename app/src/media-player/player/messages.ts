@@ -131,6 +131,8 @@ export interface PlayerMessages {
     sleepOff: string;
     /** The Data Saver switch at the foot of the quality menu. */
     dataSaver: string;
+    /** Under the Data Saver switch: the level Settings gives, which the switch overrides for this playback only. */
+    dataSaverDefault: string;
     /** Name of the autoplay switch beside the picture tools. */
     autoplay: string;
     /** Name of the camera button and its menu. */
@@ -145,8 +147,12 @@ export interface PlayerMessages {
     speedShort: string;
     /** The word under the sleep tool; its name for a screen reader stays `sleepTimer`. */
     sleepShort: string;
-    /** The word under the browse tool when the item has no chapters. */
+    /** The word under the browse tool when the item has no chapters, and the drawer's tab beside Chapters. */
     more: string;
+    /** The drawer's only tab, when the item has no chapters. */
+    moreHeading: string;
+    /** How many items the More tab lists, at the drawer header's end; `{count}` is the number. */
+    moreCount: string;
     /** Name of the arrow that takes the lyrics back to the line being said. */
     backToLine: string;
 }
@@ -210,14 +216,17 @@ export const DEFAULT_MESSAGES: PlayerMessages = {
     sleepTimer: "Sleep timer",
     sleepOff: "Off",
     dataSaver: "Data saver",
+    dataSaverDefault: "Default from Settings",
     autoplay: "Autoplay",
-    cameraLabel: "Camera",
+    cameraLabel: "View",
     sleepMinutes: "{minutes} minutes",
     sleepEndOfChapter: "End of chapter",
     sleepLeft: "{minutes} min left",
     speedShort: "Speed",
     sleepShort: "Sleep",
     more: "More",
+    moreHeading: "More in this category",
+    moreCount: "{count} items",
     backToLine: "Back to the current line",
 };
 

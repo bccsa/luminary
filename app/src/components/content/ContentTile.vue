@@ -10,8 +10,11 @@ import { useI18n } from "vue-i18n";
 import { cmsLanguages, cmsDefaultLanguage } from "@/globalConfig";
 import { sessionNow } from "@/util/sessionNow";
 import { hasMediaSource, mediaSourceFor } from "@/util/mediaSource";
+import { useDownloads } from "@/build-time/contracts/downloads/token";
 
 const { t } = useI18n();
+// The badge reads its own state, so a progress tick re-renders the badge alone, never the tile.
+const downloads = useDownloads();
 
 // The locale of the content's own language, not the visitor's browser locale — matches
 // the article page's `formatPublishDate` so a tile and the article it opens agree. The
@@ -130,7 +133,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
              LImage's box to the card's height without gaps. -->
         <template v-if="layout === 'card'">
             <div
-                class="relative w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
+                class="relative isolate w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
             >
                 <LImage
                     :image="content.parentImageData"
@@ -158,6 +161,9 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                     <PlayIcon class="absolute h-9 w-9 text-white blur-sm" />
                     <PlayIcon class="relative h-9 w-9 text-white" />
                 </div>
+                <span v-if="downloads" class="absolute right-1 top-1 z-30">
+                    <component :is="downloads.ui.DownloadBadge" :parent-id="content.parentId" />
+                </span>
             </div>
 
             <div data-card-text class="flex min-w-0 flex-1 flex-col justify-start gap-1 py-2 pr-3">
@@ -198,7 +204,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
         </template>
 
         <div v-else class="avoid-inside ease-out-expo -m-2 p-2 active:shadow-inner">
-            <div class="relative">
+            <div class="relative isolate">
                 <LImage
                     :image="content.parentImageData"
                     :content-parent-id="content.parentId"
@@ -307,6 +313,12 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                                 :style="{ width: `${displayProgress}%` }"
                             ></div>
                         </div>
+                        <span v-if="downloads" class="absolute right-1.5 top-1.5 z-30">
+                            <component
+                                :is="downloads.ui.DownloadBadge"
+                                :parent-id="content.parentId"
+                            />
+                        </span>
                     </template>
                 </LImage>
             </div>

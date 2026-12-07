@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import type { ContentDto } from "luminary-shared";
 import type { SleepTimerOption } from "@luminary-media-converter/player-web";
-import { effectiveDataSaverLevel } from "@/globalConfig";
+import { effectiveDataSaverLevel, type DataSaverLevel } from "@/globalConfig";
 
 const CHOSEN_MODE_KEY = "mediaPlayerMode";
 
@@ -20,6 +20,49 @@ export type MediaPlayerView = "expanded" | "mini";
 export const mediaPlayerItem = shallowRef<MediaPlayerItem | null>(null);
 
 export const mediaPlayerView = ref<MediaPlayerView>("expanded");
+
+/** The content whose Play was pressed while its player is still being set up; its button shows a spinner meanwhile. */
+export const mediaPlayerOpening = ref<string | null>(null);
+
+/**
+ * Data Saver as the quality menu set it for the item playing (true: on, as Light), overriding Settings; null follows
+ * Settings. Cleared whenever another item starts, so the choice lasts for that playback only.
+ */
+export const dataSaverOverride = ref<boolean | null>(null);
+watch(
+    () => mediaPlayerItem.value?.content._id,
+    () => (dataSaverOverride.value = null),
+    // Before the player's own watchers read the level for the new item.
+    { flush: "sync" },
+);
+
+/**
+ * The copy the viewer last picked on the Downloaded / Online switch (true: online), carried to the items after it:
+ * whoever chose Online stays online, whoever chose Downloaded plays downloads where there are any. null until a pick.
+ */
+export const preferredSource = ref<boolean | null>(null);
+
+/**
+ * The copy the viewer picked for the item playing (true: online, false: the download), from the download sheet's
+ * source switch or a chapter's "Play online"; null follows the downloads' own pick. Each item starts from the viewer's
+ * last pick on the switch ({@link preferredSource}).
+ */
+export const playOnlineOverride = ref<boolean | null>(null);
+watch(
+    () => mediaPlayerItem.value?.content._id,
+    () => (playOnlineOverride.value = preferredSource.value),
+    { flush: "sync" },
+);
+
+/** The Data Saver level playback follows: the quality menu's override, else Settings'. */
+export const playbackDataSaverLevel = computed<DataSaverLevel>(() => {
+    const override = dataSaverOverride.value;
+    if (override === null) return effectiveDataSaverLevel.value;
+    return override ? "light" : "off";
+});
+
+/** Playback saves data (light or strict). */
+export const playbackDataSaverOn = computed(() => playbackDataSaverLevel.value !== "off");
 
 /** Whether play starts with the sound only: strict data saving, since a video's picture is most of what it costs. */
 export const startsAsAudio = computed(() => effectiveDataSaverLevel.value === "strict");
@@ -91,6 +134,7 @@ export function openMediaPlayer(
     options: { audio?: boolean } = {},
 ): void {
     const current = mediaPlayerItem.value;
+    if (mediaPlayerOpening.value !== content._id) mediaPlayerOpening.value = null;
     if (current?.content._id !== content._id) {
         mediaPlayerItem.value = { content, language, audio: options.audio };
     } else if (options.audio !== undefined) {
@@ -109,6 +153,7 @@ export function expandMediaPlayer(): void {
 
 /** Stops playback and removes the player. */
 export function closeMediaPlayer(): void {
+    mediaPlayerOpening.value = null;
     mediaPlayerItem.value = null;
     mediaPlayerView.value = "expanded";
 }

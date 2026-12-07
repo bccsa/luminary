@@ -55,6 +55,7 @@ import VerticalTagViewer from "@/components/tags/VerticalTagViewer.vue";
 
 import LImage from "@/components/images/LImage.vue";
 import ShareMenu from "@/components/content/ShareMenu.vue";
+import { articleShareUrl } from "@/composables/useSocialShare";
 
 import IgnorePagePadding from "@/components/IgnorePagePadding.vue";
 import LModal from "@/components/form/LModal.vue";
@@ -82,7 +83,7 @@ import {
 import { useContentHead, type PublicTaxonomy } from "@/seo/contentHead";
 import { useTranslationSwitcher } from "@/composables/useTranslationSwitcher";
 import { useKeepScreenAwake } from "@/composables/useKeepScreenAwake";
-import { recoverSsrArticleText, takeSsrArticleTextSnapshot } from "@/util/ssrTextRecovery";
+import { recoverSsgArticleText, takeSsgArticleTextSnapshot } from "@/util/ssgTextRecovery";
 import { isPrerender } from "@/ssg/isPrerender";
 
 const router = useRouter();
@@ -126,10 +127,10 @@ const { output: contentArr, isFetching: isContentFetching } = useContentQueryWit
         stripFields: [],
         persistOffline: true,
         // `text` is the heaviest field on the page and already sits in the prerendered
-        // `[data-ssr-article-text]` node — omit it (and the FTS/rev fields, which the
-        // live/persisted copy above now keeps) from the SSR-authored cache write so it
+        // `[data-ssg-article-text]` node — omit it (and the FTS/rev fields, which the
+        // live/persisted copy above now keeps) from the prerender-authored cache write so it
         // isn't shipped twice; the hydration patch below recovers `text` from that node.
-        ssrCacheStripFields: ["text", "fts", "ftsTokenCount", "_rev"],
+        ssgCacheStripFields: ["text", "fts", "ftsTokenCount", "_rev"],
     },
 );
 
@@ -152,19 +153,19 @@ watch(
     },
 );
 
-// One-time hydration patch (client only): recover `text` (omitted from the cache seed via `ssrCacheStripFields`) from the snapshot `main.web.ts` captured before `app.mount` cleared the prerendered DOM, so `v-html` matches the prerendered HTML. Runs in setup (not a watcher) so it lands before the template's first evaluation. Guarded on `!isPrerender` so it runs in the browser after the web build hydrates but skips the Node prerender pass; the normal SPA always passes. No-op when the seed already carries `text` or there's nothing to recover.
+// One-time hydration patch (client only): recover `text` (omitted from the cache seed via `ssgCacheStripFields`) from the snapshot `main.web.ts` captured before `app.mount` cleared the prerendered DOM, so `v-html` matches the prerendered HTML. Runs in setup (not a watcher) so it lands before the template's first evaluation. Guarded on `!isPrerender` so it runs in the browser after the web build hydrates but skips the Node prerender pass; the normal SPA always passes. No-op when the seed already carries `text` or there's nothing to recover.
 if (!isPrerender()) {
-    const recovered = recoverSsrArticleText(contentArr.value[0], takeSsrArticleTextSnapshot());
+    const recovered = recoverSsgArticleText(contentArr.value[0], takeSsgArticleTextSnapshot());
     if (recovered) contentOverride.value = recovered;
 }
 
 const liveUrl = () => {
-    if (!content.value || !selectedLanguageCode.value) return "";
+    const lang = contentLanguage.value?.languageCode;
+    if (!content.value || !lang) return "";
 
     const docType = content.value.parentType;
     const subType = content.value.parentPostType || content.value.parentTagType;
     const id = content.value.parentId;
-    const lang = selectedLanguageCode.value;
     const baseUrl = cmsUrl.value;
     const url = baseUrl
         ? `${baseUrl}/${docType}/edit/${subType}/${id}/${lang}`
@@ -261,7 +262,7 @@ const resolveNotFound = async () => {
     // Cold-start backstop: the prerender seeds `:anon` only, so a logged-in
     // client (reads `:auth`) or cleared/quota-hit localStorage has no seed, and
     // Dexie is empty until sync runs. Before declaring not-found, confirm the
-    // slug exists via the same REST path the SSR prerender used — mirrors the
+    // slug exists via the same REST path the SSG prerender used — mirrors the
     // composable's query shape for the `languageFilter: false` case (the
     // publishDate sort is required for the slug-led index to engage). If the
     // API confirms absence or is unreachable, fall through to the real 404.
@@ -401,7 +402,7 @@ const translationsArr = useContentQuery(
         // scoped to isSSG so normal SPA use doesn't accumulate one entry per slug
         // ever visited for no benefit.
         cacheId: isSSG ? `translations:${props.slug}` : undefined,
-        // These are sibling metadata for the dropdown/hreflang, not the article itself, so don't persist them offline. `cache: true` stays so the SSR-rendered translations list matches the client's first paint.
+        // These are sibling metadata for the dropdown/hreflang, not the article itself, so don't persist them offline. `cache: true` stays so the prerendered translations list matches the client's first paint.
         persistOffline: false,
         // Seek siblings by parentId rather than scanning the publishDate index.
         useIndex: "content-parentId-publishDate-index",
@@ -493,7 +494,7 @@ const languages = computed<LanguageDto[]>(() =>
         .filter((l): l is LanguageDto => !!l),
 );
 
-// Tags drive the category chips and RelatedContent. In the prerender the seam fetches them chained after `content` (via `ssrChain`, so the selector reads a resolved parent) and primes a per-slug cache for no-flash hydration.
+// Tags drive the category chips and RelatedContent. In the prerender the seam fetches them chained after `content` (via `ssgChain`, so the selector reads a resolved parent) and primes a per-slug cache for no-flash hydration.
 const tags = useContentQuery(
     () => {
         // Before `content` resolves, match nothing via a provably-empty `$in` rather
@@ -683,7 +684,11 @@ const resumeOffered = computed(
     () => hasResumableProgressOnOpen.value && !continuePromptHandled.value,
 );
 
-watch(contentId, () => {
+// The article drops out and back while its query rebuilds; only a different article is a new visit.
+let promptContentId = contentId.value;
+watch(contentId, (id) => {
+    if (!id || id === promptContentId) return;
+    promptContentId = id;
     continuePromptHandled.value = false;
 });
 
@@ -748,7 +753,8 @@ watch([isLoading, content, is404], async () => {
     <BasePage
         :showBackButton="true"
         desktopTopBar
-        :reserveTopBarCenter="resumeOffered && readingProgressPercent < 99"
+        articleWidthBanner
+        :reserveTopBarCenter="!hasHeroImage && resumeOffered && readingProgressPercent < 99"
     >
         <!-- Reading pill: offers to resume on open, then stands in for the title as a chapter
              dropdown once it scrolls out of view. -->
@@ -930,7 +936,6 @@ watch([isLoading, content, is404], async () => {
                                         <div
                                             class="absolute inset-x-0 bottom-0 flex flex-col gap-1.5 p-4 lg:gap-2 lg:p-6"
                                             :class="hasMediaSource(content) && 'pr-24 lg:pr-32'"
-                                            @click.stop
                                         >
                                             <div class="flex items-start gap-2">
                                                 <h1
@@ -940,7 +945,7 @@ watch([isLoading, content, is404], async () => {
                                                 </h1>
                                                 <button
                                                     v-if="canEdit() && cmsUrl"
-                                                    @click="openCmsEditor"
+                                                    @click.stop="openCmsEditor"
                                                     class="mt-1 flex flex-shrink-0 cursor-pointer items-center text-white/70 hover:text-yellow-400"
                                                     data-test="editButton"
                                                 >
@@ -1078,6 +1083,7 @@ watch([isLoading, content, is404], async () => {
                             :revision="text"
                             :copyright="shareCopyright"
                             :can-share="canShare()"
+                            :share-url="articleShareUrl(content.slug)"
                             @highlighted="
                                 recordAffinity(
                                     content?.parentTags,
@@ -1094,7 +1100,7 @@ watch([isLoading, content, is404], async () => {
                         >
                             <div
                                 ref="articleProseRef"
-                                :data-ssr-article-text="isPrerender() ? true : undefined"
+                                :data-ssg-article-text="isPrerender() ? true : undefined"
                                 v-html="text"
                                 class="prose prose-zinc mt-8 max-w-full dark:prose-invert lg:prose-lg prose-headings:font-bold prose-a:text-yellow-600 dark:prose-a:text-yellow-400"
                                 :class="{

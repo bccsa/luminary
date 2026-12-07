@@ -23,6 +23,7 @@ import type { ContentDto, FtsSearchResult } from "luminary-shared";
 import { useI18n } from "vue-i18n";
 import { recordAffinity } from "@/recommendation/affinityStore";
 import { affinityConfig } from "@/recommendation/defaultAffinityStore";
+import { useDownloads } from "@/build-time/contracts/downloads/token";
 import {
     recordSearchQuery,
     loadRecentSearches,
@@ -120,6 +121,7 @@ const showPartialHint = computed(
 );
 
 const searchResultsContainerRef = ref<HTMLElement | null>(null);
+const downloads = useDownloads();
 
 // In page mode the results flow in BasePage's scrolling <main> (provided below), so infinite
 // scroll watches that; in modal mode the results scroll inside the overlay's own container.
@@ -624,13 +626,14 @@ defineExpose({
 <template>
     <div :class="isPage ? '' : 'flex h-full min-h-0 w-full flex-col'" @keydown="handleKeydown">
         <!-- Page mode on mobile: pinned under the top bar. The sticky offset is measured inside
-             <main>'s 0.5rem top padding, hence the subtraction. -->
+             <main>'s 0.5rem top padding, hence the subtraction. The backing above it reaches under
+             the bar, whose translucent bottom border would otherwise show results scrolling past. -->
         <div
             data-keeps-keyboard
             class="flex min-w-0 items-center gap-3 border-b border-zinc-200 px-3 py-4 dark:border-slate-700 md:p-4"
             :class="
                 isPage &&
-                'bg-white dark:bg-slate-900 max-lg:sticky max-lg:top-[calc(var(--top-bar-h,74px)-0.5rem)] max-lg:z-20'
+                'bg-white dark:bg-slate-900 max-lg:sticky max-lg:top-[calc(var(--top-bar-h,74px)-0.5rem)] max-lg:z-20 max-lg:before:absolute max-lg:before:inset-x-0 max-lg:before:bottom-full max-lg:before:h-2 max-lg:before:bg-inherit'
             "
         >
             <MagnifyingGlassIcon class="h-5 w-5 flex-shrink-0 text-zinc-400 md:h-6 md:w-6" />
@@ -774,8 +777,8 @@ defineExpose({
                                     :image="result.parentImageData"
                                     :content-parent-id="result.parentId"
                                     :parent-image-bucket-id="result.parentImageBucketId"
-                                    size="small"
-                                    aspect-ratio="video"
+                                    size="searchThumbnail"
+                                    aspect-ratio="square"
                                 />
                             </div>
                             <div class="min-w-0 flex-1">
@@ -835,6 +838,13 @@ defineExpose({
                                     >
                                 </div>
                             </div>
+                            <component
+                                v-if="downloads"
+                                :is="downloads.ui.DownloadBadge"
+                                :parent-id="result.parentId"
+                                :size="20"
+                                class="self-center"
+                            />
                             <div
                                 class="flex flex-shrink-0 items-center pt-0.5 text-zinc-400 dark:text-slate-500"
                                 :class="{
