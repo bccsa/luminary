@@ -365,9 +365,6 @@ export type AutoGroupMappingsDto = ContentBaseDto & {
     conditions: AuthProviderCondition[];
 };
 
-/** What a {@link UserActivityEntry} records the user as having done. */
-export type UserActivityKind = `${UserActivityType}`;
-
 /** The names a highlight can be coloured with, as persisted. */
 export type HighlightColor = `${UserActivityColor}`;
 
@@ -397,7 +394,7 @@ export type HighlightRange = {
  */
 export type UserActivityEntry = {
     _id: string;
-    type: UserActivityKind;
+    type: `${UserActivityType}`;
     /** The post the activity belongs to. */
     parentId: Uuid;
     /** The translation, for activity that applies to one translation rather than the post. */

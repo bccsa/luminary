@@ -3,7 +3,6 @@ import {
     type HighlightRange,
     type UserActivityDto,
     type UserActivityEntry,
-    type UserActivityKind,
     type Uuid,
 } from "luminary-shared";
 import {
@@ -109,7 +108,7 @@ export async function removeHighlightRange(
 }
 
 export async function getUserActivity(
-    type: UserActivityKind,
+    type: ActivityEntry["type"],
     limit?: number,
 ): Promise<ActivityEntry[]> {
     const rows = (await getAllUserActivity()).filter((row) => row.type === type);
