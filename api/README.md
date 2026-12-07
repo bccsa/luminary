@@ -159,7 +159,7 @@ its named source database before transport starts. There is no server startup fo
 migration or adapter for intermediate formats introduced during development of this feature.
 
 This phase supports pull-based convergence. Owner live updates, per-account quotas and server
-tombstone cleanup remain separate follow-up work (ADR 0020). CouchDB/S3 integration tests and
+tombstone cleanup remain separate follow-up work (ADR 0021). CouchDB/S3 integration tests and
 the two-browser account-sync checks are run by the repository owner.
 
 ### S3 storage (MinIO)

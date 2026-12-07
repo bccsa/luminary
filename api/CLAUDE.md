@@ -66,7 +66,7 @@ does not include `UserActivity`. `AuthGuard` resolves owner identity through
 shared dataset. Writes use activity-time comparison, server-set cursor timestamps and
 conflict retries. Validation rejects are HTTP 200 acks; source/storage failures are retryable
 HTTP errors. Keep owner keys and CouchDB bookmarks out of client responses. See `README.md`
-and ADR 0020 for provisioning and wire contracts. The `user` source uses separate
+and ADR 0021 for provisioning and wire contracts. The `user` source uses separate
 activity types and UUID ids. Initialization installs indexes without scanning or migrating
 activity documents. `UserQueryController` serves `/user/query`; shared `/query` rejects
 named sources. Both use `QueryRequestService` for validation, account rate limits,

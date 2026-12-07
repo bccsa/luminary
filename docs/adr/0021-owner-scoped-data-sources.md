@@ -1,4 +1,4 @@
-# 20. Owner-scoped data sources for user activity
+# 21. Owner-scoped data sources for user activity
 
 Date: 2026-11-17
 

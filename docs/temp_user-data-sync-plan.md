@@ -1,11 +1,11 @@
 # User data sync — implementation plan
 
-> **Temporary working doc** (`temp_` prefix, see "Development docs" in the root `CLAUDE.md`). Do not reference it from code, comments or tests. Before merge, incorporate any remaining durable information into ADR 0020 or package documentation and remove this file.
+> **Temporary working doc** (`temp_` prefix, see "Development docs" in the root `CLAUDE.md`). Do not reference it from code, comments or tests. Before merge, incorporate any remaining durable information into ADR 0021 or package documentation and remove this file.
 >
 > Written against `main` at `d4fce7cc` (12 November 2026). Code is referenced by file and symbol; line numbers are deliberately left out because they drift.
 
 This plan includes historical implementation steps, superseded formats and earlier test
-counts. The current contract is documented in [ADR 0020](adr/0020-owner-scoped-data-sources.md)
+counts. The current contract is documented in [ADR 0021](adr/0021-owner-scoped-data-sources.md)
 and the [API README](../api/README.md): one `user` source, dedicated `/user/query` reads,
 UUID activity documents, and auth-resolved owner and rate-limit identities. The unshipped
 format adapters and migrations were removed during review; the migration from main's local
@@ -39,7 +39,7 @@ cleanup remain deferred work.
   retain data, different owners clear first, and explicit logout flushes/warns/clears with
   an offline guard. Signed-in clearing queues tombstones; signed-out clearing wipes locally.
   Progress backfill runs once per device to avoid recreating cleared or signed-out history.
-- The durable architecture decision is recorded in ADR 0020.
+- The durable architecture decision is recorded in ADR 0021.
 
 Verification of these corrections: all 1,502 shared tests and 133 focused app tests
 passed; the shared build, app type-check, and lint of changed TypeScript files passed.
