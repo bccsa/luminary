@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { activeLyric, lyricArrow, type LyricCue } from "../ui/lyrics";
+import { activeLyric, lyricArrow, speakerAbove, type LyricCue } from "../ui/lyrics";
 import { arrowDown, arrowUp } from "../ui/nowPlayingGlyphs";
 import NowPlayingGlyph from "./NowPlayingGlyph.vue";
+import LyricWords from "./LyricWords.vue";
 import { DEFAULT_MESSAGES } from "../messages";
 
 /**
@@ -202,6 +203,13 @@ onBeforeUnmount(() => sizeObserver?.disconnect());
             @keydown="onKeydown"
         >
             <li v-for="(line, i) in lines" :key="`${line.start}-${i}`">
+                <!-- Outside the line's button, so the rows the list follows are the lines alone. -->
+                <span
+                    v-if="speakerAbove(lines, i)"
+                    class="lmpl-afs-lyric-speaker"
+                    data-test="afsLyricSpeaker"
+                    >{{ speakerAbove(lines, i) }}</span
+                >
                 <button
                     type="button"
                     class="lmpl-afs-lyric"
@@ -210,7 +218,7 @@ onBeforeUnmount(() => sizeObserver?.disconnect());
                     data-lyric
                     @click="pick(line)"
                 >
-                    {{ line.text }}
+                    <LyricWords :line="line" :time="i === active ? clock : undefined" />
                 </button>
             </li>
         </ol>

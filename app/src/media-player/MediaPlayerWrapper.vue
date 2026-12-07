@@ -8,8 +8,10 @@
  * to play, where the decryption key comes from, resume position, and the
  * engagement signals a finished video sends.
  */
+import { hasVideo } from "@/media-player/videoParents";
 import {
     computed,
+    defineAsyncComponent,
     inject,
     nextTick,
     onBeforeUnmount,
@@ -18,13 +20,10 @@ import {
     shallowRef,
     watch,
 } from "vue";
-import {
-    AUDIO_ONLY_ANGLE_ID,
-    findPreferredTrack,
-    isYouTubeUrl,
-    type PlayerSource,
-} from "@luminary-media-converter/player-web";
-import { LuminaryPlayer, type PlayerUpNextItem } from "@/media-player/player";
+import { AUDIO_ONLY_ANGLE_ID, findPreferredTrack } from "@luminary-media-converter/player-core";
+import type { PlayerSource } from "@luminary-media-converter/player-web";
+import { isYouTubeLink as isYouTubeUrl } from "@/util/youtube";
+import type { PlayerUpNextItem } from "@/media-player/player/upNext";
 import { type ContentDto, fetchHlsKey, reportError } from "luminary-shared";
 import { ensureFreshToken } from "@/auth";
 import LImage from "@/components/images/LImage.vue";
@@ -33,7 +32,13 @@ import YouTubeWrapper from "./YouTubeWrapper.vue";
 import { warmFetch, warmPlaylists } from "./playlistWarm";
 import { isYouTubeLink } from "@/util/youtube";
 import { appLanguagesPreferredAsRef, isDarkTheme, queryParams } from "@/globalConfig";
-import { playbackDataSaverLevel, playbackDataSaverOn, playOnlineOverride } from "./mediaPlayer";
+import {
+    closeMediaPlayer,
+    playbackDataSaverLevel,
+    playbackDataSaverOn,
+    playOnlineOverride,
+    preferredSource,
+} from "./mediaPlayer";
 import {
     connectionSpeed,
     hasMeasuredConnectionSpeed,
@@ -90,6 +95,10 @@ type Props = {
     language: string | null | undefined;
     /** Start with the sound only, fetching no video; read when the content changes. */
     startAudio?: boolean;
+    /** The page turns the picture off in place for {@link startAudio}: the stream loads as it is, not as sound alone. */
+    soundInPlace?: boolean;
+    /** The player is minimised: nothing on the page shows the picture. */
+    minimised?: boolean;
     autoplay?: boolean;
     /** Go full-screen when autoplay starts the video, for a player that shows video only there. */
     fullscreenOnPlay?: boolean;
@@ -109,6 +118,8 @@ type Props = {
     upNext?: PlayerUpNextItem[];
     /** The videos offered near the end of full-screen; the player raises `nextupselect` with the one chosen. */
     nextUp?: PlayerUpNextItem[];
+    /** Whether the next item plays on its own, for the browser player's full-screen Autoplay button. */
+    autoplayNext?: boolean;
 };
 
 const props = defineProps<Props>();
@@ -136,6 +147,10 @@ function passNowPlayingAction(action: VideoNowPlayingAction, value?: string) {
 }
 
 // The browser's player when no service is provided: a component mounted on its own.
+// Loaded only when used, so it stays out of a build whose player is provided.
+const LuminaryPlayer = defineAsyncComponent(
+    () => import("@/media-player/player/components/LuminaryPlayer.vue"),
+);
 const videoPlayer = inject(VideoPlayerKey, {
     component: LuminaryPlayer,
     acceptsNowPlaying: false,
@@ -152,6 +167,8 @@ const downloads = useDownloads();
 const downloadsPlayer = () => (videoPlayer.playsDownloads ? downloads.value?.player : undefined);
 /** The download the content plays from; null while it streams. */
 const playback = shallowRef<DownloadPlayback | null>(null);
+/** The item's download is opening: until it has, the switch shows the copy about to play, not the stream. */
+const opening = ref(false);
 /** The session the engine closed itself: its load is stopped, and nothing more of it is booked. */
 let closedPlaybackId: string | null = null;
 /** A start in a part the download does not hold: the saved position stays until playback moves off this point. */
@@ -285,6 +302,7 @@ const playerExtras = computed(() => ({
               nowPlaying: webNowPlaying.value,
               appearance: isDarkTheme.value ? "dark" : "light",
               dataSaver: playbackDataSaverLevel.value,
+              ...(props.autoplayNext !== undefined ? { autoplayNext: props.autoplayNext } : {}),
           }),
     // Withheld until this content's own video is loaded, or the previous video's last frame shows under it.
     ...(props.inline && videoPlayer.acceptsInline && playingThisContent()
@@ -302,7 +320,22 @@ const playerExtras = computed(() => ({
     ...(videoPlayer.acceptsNextUp && props.nextUp?.length ? { nextUp: props.nextUp } : {}),
     // A download's built master names only what it holds; the list shows every chapter, those it lacks unavailable.
     ...(shownChapters.value ? { chapters: shownChapters.value } : {}),
+    ...(heldChapters.value ? { downloadedChapters: heldChapters.value } : {}),
 }));
+
+/** While the item streams, which of its chapters are on the device, for the native list's marks (#2690). */
+const heldChapters = computed(() => {
+    if (shownChapters.value || !downloadsPlayer()) return undefined;
+    const entry = downloads.value?.entryFor(props.content.parentId);
+    if (!entry?.chapters.length) return undefined;
+    const done = new Set(
+        entry.units.filter((unit) => unit.state === "done").map((unit) => unit.unitId),
+    );
+    const held = entry.chapters.flatMap((chapter, i) =>
+        chapter.unitIds.length && chapter.unitIds.every((id) => done.has(id)) ? [i] : [],
+    );
+    return held.length ? held : undefined;
+});
 
 const shownChapters = computed(() => {
     const local = playback.value;
@@ -395,12 +428,65 @@ const youtubeUrl = computed(() =>
 
 /** The angle the load starts on, fixed per content so a later change of mind does not reload. */
 const startAngleId = ref<string | undefined>(undefined);
+/**
+ * The languages `preferredLanguage` will choose the audio by, for the player to start on the picture made for it
+ * (burnt-in titles, lip sync) rather than switch to it once the audio is selected. Whether the stream has the
+ * remembered language is not known before it loads, so both of that rule's candidates go, in its order, and the
+ * player takes the first the stream has; nothing beyond them, or the load could start on a picture whose audio is
+ * never selected. Fixed per content like `startAngleId`: the remembered language moves with every audio pick, and
+ * every new source reloads the stream. The cap's reload in place keeps it, as the player ignores it on a reload of the
+ * same video and goes on following the language it was following, on the angle `startAngleId` names.
+ */
+const preferredAudioLanguages = shallowRef<string[]>([]);
+function audioLanguagesToStartWith(): string[] {
+    const candidates = [
+        audioLanguagePreference.value,
+        props.language || appLanguagesPreferredAsRef.value[0]?.languageCode,
+    ];
+    return [...new Set(candidates.filter((lang): lang is string => !!lang))];
+}
 
 /**
  * What Data Saver allows a picture: nothing above this height is offered to the player, so it can
  * be neither chosen by ABR nor picked by hand. Low enough to be cheap, high enough to be watchable.
  */
 const DATA_SAVER_MAX_HEIGHT = 360;
+
+/**
+ * Minimised in a browser, nothing shows the picture: it drops to the lowest rendition in place (a browser's engine
+ * cannot turn the picture off without a reload, which would break the sound), and goes back under the cap in force when
+ * the player opens. A platform that turns the picture off itself, and a download, are left alone.
+ */
+let cappedWhileMinimised = false;
+// Full screen shows the picture even with the now-playing screen closed.
+const browserFullscreen = ref(false);
+const onFullscreenChange = () => {
+    browserFullscreen.value = !!document.fullscreenElement;
+};
+onMounted(() => document.addEventListener("fullscreenchange", onFullscreenChange));
+onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscreenChange));
+watch(
+    () =>
+        [
+            props.minimised && !browserFullscreen.value,
+            player.value?.state?.qualities,
+            playback.value,
+        ] as const,
+    ([minimised]) => {
+        const controller = player.value?.controller;
+        if (!controller?.canCapInPlace || player.value?.canTurnVideoOff || playback.value) return;
+        if (minimised && !cappedWhileMinimised) {
+            const heights = (player.value?.state?.qualities ?? [])
+                .map((quality) => quality.height ?? 0)
+                .filter((height) => height > 0);
+            if (!heights.length) return;
+            cappedWhileMinimised = controller.setMaxHeight(Math.min(...heights));
+        } else if (!minimised && cappedWhileMinimised) {
+            cappedWhileMinimised = false;
+            controller.setMaxHeight(playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : null);
+        }
+    },
+);
 const MIN_RESUME_SECONDS = MIN_MEDIA_PROGRESS_SECONDS;
 /** Resuming lands slightly before where the viewer left, to re-establish context. */
 const RESUME_REWIND_SECONDS = 30;
@@ -476,6 +562,14 @@ function thumbnailSidecar(masterUrl: string): { url: string } | undefined {
     return { url: `${path.slice(0, slash)}/thumbnails/thumbnails.vtt` };
 }
 
+/** Where a video's loudness curve would be: `waveform.json` beside its master playlist; none there draws no waveform. */
+function waveformSidecar(masterUrl: string): { url: string } | undefined {
+    const path = masterUrl.split(/[?#]/)[0] ?? masterUrl;
+    const slash = path.lastIndexOf("/");
+    if (slash < 0) return undefined;
+    return { url: `${path.slice(0, slash)}/waveform.json` };
+}
+
 /**
  * Whether the key question has been answered for this document. An encrypted
  * stream must not be handed to the player before its key is in hand, or it is
@@ -528,14 +622,22 @@ watch(
 
 /**
  * Where the engine cannot hold the cap in place (AVPlayer): Data Saver turned on or off mid-play sets or lifts it by
- * loading the same content again in place, on the angle it is on. False when the cap already matches.
+ * loading the same content again in place, on the angle the player is heading for. That is not always the one playing:
+ * during an automatic switch the playing angle is the one on its way out, while the player already follows the new
+ * audio language, and a reload onto it would keep that audio and lose the switch. Audio only stays Audio only (its
+ * `videoAngleId` is only where "Video" returns to). False when the cap already matches.
  */
 function syncDataSaverCap(): boolean {
     // A download holds the one quality it was saved in.
     if (player.value?.controller?.canCapInPlace || !props.content || playback.value) return false;
     const cap = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
     if (maxHeight.value === cap) return false;
-    startAngleId.value = player.value?.state?.activeAngleId ?? startAngleId.value;
+    const state = player.value?.state;
+    const headingFor =
+        state?.activeAngleId === AUDIO_ONLY_ANGLE_ID
+            ? state?.activeAngleId
+            : (state?.videoAngleId ?? state?.activeAngleId);
+    startAngleId.value = headingFor ?? startAngleId.value;
     preservePosition.value = true;
     maxHeight.value = cap;
     return true;
@@ -552,7 +654,10 @@ const source = computed<PlayerSource | null>(() => {
             ...(preservePosition.value ? { preservePosition: true } : {}),
             ...(resumeAt.value !== undefined ? { startPosition: resumeAt.value } : {}),
             bandwidthEstimate: bandwidthEstimate.value,
-            sidecars: local.thumbnailsUrl ? { thumbnails: { url: local.thumbnailsUrl } } : {},
+            sidecars: {
+                ...(local.thumbnailsUrl ? { thumbnails: { url: local.thumbnailsUrl } } : {}),
+                ...(local.waveformUrl ? { waveform: { url: local.waveformUrl } } : {}),
+            },
         };
     }
     const url = mediaSource.value;
@@ -561,13 +666,20 @@ const source = computed<PlayerSource | null>(() => {
         masterUrl: url,
         keyHex: keyHex.value,
         startAngleId: startAngleId.value,
+        ...(preferredAudioLanguages.value.length
+            ? { preferredAudioLanguages: preferredAudioLanguages.value }
+            : {}),
         maxHeight: maxHeight.value,
         // Held in place where the engine can, so the setting moves it with no reload.
         maxHeightInPlace: true,
         ...(preservePosition.value ? { preservePosition: true } : {}),
         ...(resumeAt.value !== undefined ? { startPosition: resumeAt.value } : {}),
         bandwidthEstimate: bandwidthEstimate.value,
-        sidecars: { chapters: chapterSidecars(url), thumbnails: thumbnailSidecar(url) },
+        sidecars: {
+            chapters: chapterSidecars(url),
+            thumbnails: thumbnailSidecar(url),
+            waveform: waveformSidecar(url),
+        },
     };
 });
 
@@ -592,10 +704,14 @@ watch(
         const opens = !!hooks && !!content && !isYouTubeLink(masterUrl);
         if (masterUrl && !isYouTubeUrl(masterUrl) && !(opens && likelyPlaysDownload(content)))
             warmPlaylists(masterUrl);
-        startAngleId.value = props.startAudio ? AUDIO_ONLY_ANGLE_ID : undefined;
+        startAngleId.value =
+            props.startAudio && !props.soundInPlace ? AUDIO_ONLY_ANGLE_ID : undefined;
+        preferredAudioLanguages.value = audioLanguagesToStartWith();
         maxHeight.value = playbackDataSaverOn.value ? DATA_SAVER_MAX_HEIGHT : undefined;
         preservePosition.value = false;
+        opening.value = opens;
         const opened = opens && hooks && content ? await openDownload(hooks, content) : null;
+        if (props.content?._id === contentId) opening.value = false;
         if (unmounted || (opens && props.content?._id !== contentId)) {
             // Another item took the player while this one opened, or the player went: it never loads the session.
             void opened?.close().catch(() => undefined);
@@ -767,7 +883,8 @@ const playerWrapper = ref<HTMLElement | null>(null);
  * techs, and a title the CMS edits while the same video plays has to follow.
  */
 watch(
-    [source, () => props.content.title],
+    // The player too: one loaded on demand puts its element in place after the source is set.
+    [source, () => props.content.title, player],
     async ([current]) => {
         if (!current) return;
         await nextTick();
@@ -838,9 +955,12 @@ function onLoadedMetadata() {
 }
 
 /** Which copy plays now, for the download tool; undefined without downloads. */
-const playingSource = computed<"downloaded" | "online" | undefined>(() =>
-    downloadsPlayer() ? (playback.value ? "downloaded" : "online") : undefined,
-);
+const playingSource = computed<"downloaded" | "online" | undefined>(() => {
+    if (!downloadsPlayer()) return undefined;
+    if (opening.value)
+        return props.content && likelyPlaysDownload(props.content) ? "downloaded" : "online";
+    return playback.value ? "downloaded" : "online";
+});
 
 defineExpose({
     player,
@@ -848,7 +968,9 @@ defineExpose({
     syncDataSaverCap,
     playback,
     playingSource,
+    waveformUrl: computed(() => source.value?.sidecars?.waveform?.url),
     streamOffersVideo: computed(() => streamOffersVideo.value),
+    videoNeedsStream: computed(() => videoNeedsStream.value),
     streamForVideo: () => streamForVideo(),
     downloadForSound: () => downloadForSound(),
     keyUnavailable: computed(() => keyUnavailable.value),
@@ -1215,6 +1337,16 @@ function streamInstead(position: number | undefined, play?: boolean) {
     reloadAt(null, position, play);
 }
 
+/** A download of the sound alone plays: its picture is not on the device, only in the stream. */
+const videoNeedsStream = computed(
+    () =>
+        !!playback.value &&
+        !!mediaSource.value &&
+        downloads.value?.entryFor(props.content.parentId)?.selection.kind === "audio" &&
+        // Sound-only content has no Video to offer at all.
+        hasVideo(props.content.parentId),
+);
+
 /** A download of the sound alone plays and the stream can be reached: the picture can come from the stream. */
 const streamOffersVideo = computed(
     () =>
@@ -1263,9 +1395,9 @@ watch(online, (isOnline, wasOnline) => {
 });
 
 /**
- * More of the item became playable: not playing, it switches at once and stays paused; playing, the viewer is asked,
- * and it switches at the next pause either way. Nothing is offered while Online is chosen or the position is in a
- * part the download does not hold.
+ * Chapters of the item were downloaded or removed: the download loads again at once at the same word, playing or not,
+ * so the timeline shows what is on the device now. Nothing changes while Online is chosen. A chapter removed under the
+ * playhead streams on from the same word where it can; offline, the download plays on from the nearest part it holds.
  */
 function onMoreReady(parentId: string) {
     if (!downloadsPlayer() || parentId !== props.content.parentId) return;
@@ -1273,18 +1405,44 @@ function onMoreReady(parentId: string) {
         readyDuringChoice = parentId;
         return;
     }
-    if (closedPlaybackId || !playingThisContent() || !switchable()) return;
-    // A switch still loading shows nothing to interrupt: the next one takes over what that one was to do.
-    if (reloading || !playingNow()) {
-        void switchToDownload();
+    if (closedPlaybackId || !playingThisContent() || prefersOnline()) return;
+    if (switchable()) {
+        // Already on the download, it takes in the new chapters; while streaming, the viewer chooses.
+        if (playback.value) void switchToDownload();
+        else offerDownload();
         return;
     }
-    if (switchAsked) return;
-    switchAsked = showPlayerNotice({
-        text: textOr("downloads.notice.more_chapters", "More chapters are ready."),
+    // The part playing is no longer on the device.
+    if (!playback.value) return;
+    if (online() && mediaSource.value) streamInstead(streamPosition());
+    else void switchToDownload(true);
+}
+
+/** The item whose download was offered while it streamed: asked once, whatever the answer. */
+let offeredFor: string | undefined;
+let downloadOffer: string | undefined;
+watch(
+    () => props.content.parentId,
+    () => {
+        offeredFor = undefined;
+        if (downloadOffer) clearPlayerNotice(downloadOffer);
+        downloadOffer = undefined;
+    },
+);
+
+/** Streaming, and the chapter playing is now downloaded in full: offer to play that copy instead. */
+function offerDownload() {
+    const parentId = props.content.parentId;
+    if (offeredFor === parentId) return;
+    offeredFor = parentId;
+    downloadOffer = showPlayerNotice({
+        text: textOr(
+            "downloads.now_playing.switch_offer",
+            "This is downloaded now. Play the downloaded copy to save data?",
+        ),
         action: {
-            label: textOr("downloads.notice.switch_now", "Switch now"),
-            run: () => void switchToDownload(),
+            label: textOr("downloads.now_playing.switch_offer_action", "Play downloaded"),
+            run: () => void switchToDownload(true),
         },
     });
 }
@@ -1316,6 +1474,8 @@ watch(
 async function switchToDownload(chosen = false): Promise<boolean> {
     if (switchAsked) clearPlayerNotice(switchAsked);
     switchAsked = undefined;
+    if (downloadOffer) clearPlayerNotice(downloadOffer);
+    downloadOffer = undefined;
     const content = props.content;
     const hooks = downloadsPlayer();
     if (!hooks || (!chosen && (closedPlaybackId || !switchable()))) return false;
@@ -1368,6 +1528,13 @@ async function chooseDownload(): Promise<boolean> {
         }
     }
     return loaded;
+}
+
+/** The viewer is removing the download that plays: the player closes, which releases its session. */
+function onStopRequested(downloadId: string) {
+    if (playback.value?.downloadId !== downloadId) return;
+    flushProgress();
+    closeMediaPlayer();
 }
 
 /** The engine stopped the session itself: playback of it ends, and the viewer is told why. */
@@ -1425,6 +1592,8 @@ async function onSourceChosen(parentId: string, value: "downloaded" | "online"):
         if (playOnlineOverride.value === false) playOnlineOverride.value = before;
         return false;
     }
+    // The next items start in the copy picked here.
+    preferredSource.value = value === "online";
     return true;
 }
 
@@ -1526,6 +1695,11 @@ function onDownloadAction(action: VideoDownloadAction) {
         });
     else if (action.action === "chapterOnline" && chapter && online() && mediaSource.value)
         streamInstead(chapter.startTime, true);
+    else if (
+        action.action === "source" &&
+        (action.value === "downloaded" || action.value === "online")
+    )
+        void onSourceChosen(props.content.parentId, action.value);
     else emit("downloadaction", action);
 }
 
@@ -1538,6 +1712,7 @@ watch(
             service.player.onMoreReady(onMoreReady),
             service.player.onClosed(onClosed),
             service.player.onSourceChosen(onSourceChosen),
+            service.player.onStopRequested(onStopRequested),
         ];
         onCleanup(() => stops.forEach((stop) => stop()));
     },

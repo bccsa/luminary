@@ -9,9 +9,10 @@ import { withSectionHeadings, type PlayerUpNextItem } from "../upNext";
 import NextUpThumb from "./NextUpThumb.vue";
 
 /**
- * Chapters and up next, in a panel over the picture: tabs for what there is, a list under them, a close button.
- * Wide, it is a panel from the right; the web player and the now-playing screen both show it, so it looks and
- * behaves the same in both: Escape closes it, the arrow keys move between tabs, and a tap outside closes it.
+ * Chapters and More, in a drawer that rises from the foot over a scrim: tabs for what there is, the open list's count,
+ * a close button, the list under them. The web player's full screen and the now-playing screen both show it, so it
+ * looks and behaves the same in both: Escape, a tap on the scrim or a drag down on its grip closes it, and the arrow
+ * keys move between tabs.
  *
  * It holds nothing of its own beyond which tab is showing: what is picked goes out as an event, and the host
  * decides what follows (and closes the panel).
@@ -42,15 +43,32 @@ type Tab = "chapters" | "upnext";
 
 const upNextRows = computed(() => withSectionHeadings(props.upNext ?? []));
 
-/** A tab with nothing in it is not offered. */
+/** A tab with nothing in it is not offered; More alone is named for what it holds. */
 const tabs = computed<{ id: Tab; label: string }[]>(() => [
     ...(props.chapters.length ? [{ id: "chapters" as const, label: props.messages.chapters }] : []),
-    ...(upNextRows.value.length ? [{ id: "upnext" as const, label: props.messages.upNext }] : []),
+    ...(upNextRows.value.length
+        ? [
+              {
+                  id: "upnext" as const,
+                  label: props.chapters.length ? props.messages.more : props.messages.moreHeading,
+              },
+          ]
+        : []),
 ]);
 
 const requested = ref<Tab>(props.initialTab ?? "chapters");
 const active = computed<Tab | null>(
     () => tabs.value.find((tab) => tab.id === requested.value)?.id ?? tabs.value[0]?.id ?? null,
+);
+
+/** The open list's size: the chapters, or the items besides the one playing. */
+const count = computed(() =>
+    active.value === "chapters"
+        ? String(props.chapters.length)
+        : props.messages.moreCount.replace(
+              "{count}",
+              String((props.upNext ?? []).filter((item) => !item.current).length),
+          ),
 );
 
 const el = ref<HTMLElement | null>(null);
@@ -122,14 +140,41 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 // Opened: the chapter playing is in view, and the tab that is showing has the focus.
+// Only the list scrolls: scrollIntoView and a plain focus() would also scroll the screen under the drawer.
 onMounted(async () => {
     requested.value = active.value ?? "chapters";
     await nextTick();
+    const body = el.value?.querySelector<HTMLElement>(".lmpl-browse-body");
+    const row = body?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (body && row) {
+        const rowTop = row.getBoundingClientRect().top - body.getBoundingClientRect().top;
+        body.scrollTop = Math.max(0, rowTop + row.offsetHeight / 2 - body.clientHeight / 2);
+    }
     el.value
-        ?.querySelector<HTMLElement>('[aria-current="true"]')
-        ?.scrollIntoView?.({ block: "center" });
-    el.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.focus({ preventScroll: true });
 });
+
+/** How far a drag down on the grip goes before it lets the drawer go. */
+const DRAG_CLOSE_PX = 64;
+const dragFrom = ref<{ id: number; y: number } | null>(null);
+const dragBy = ref(0);
+function onGripDown(event: PointerEvent): void {
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    dragFrom.value = { id: event.pointerId, y: event.clientY };
+    dragBy.value = 0;
+}
+function onGripMove(event: PointerEvent): void {
+    if (dragFrom.value?.id !== event.pointerId) return;
+    dragBy.value = Math.max(0, event.clientY - dragFrom.value.y);
+}
+function onGripUp(event: PointerEvent): void {
+    if (dragFrom.value?.id !== event.pointerId) return;
+    const far = dragBy.value >= DRAG_CLOSE_PX;
+    dragFrom.value = null;
+    dragBy.value = 0;
+    if (far && event.type === "pointerup") emit("close");
+}
 
 /** Whether the focus is in the panel, so the host knows to give it back to its button. */
 function hasFocus(): boolean {
@@ -152,6 +197,8 @@ defineExpose({ hasFocus });
         :id="baseId"
         ref="el"
         class="lmpl-browse"
+        :class="{ 'lmpl-browse-dragging': dragFrom !== null }"
+        :style="dragBy ? { transform: `translateY(${dragBy}px)` } : undefined"
         role="dialog"
         :aria-label="messages.browse"
         data-test="browsePanel"
@@ -161,6 +208,17 @@ defineExpose({ hasFocus });
         @dblclick.stop
         @click.stop
     >
+        <div
+            class="lmpl-browse-grip"
+            aria-hidden="true"
+            data-test="browseGrip"
+            @pointerdown="onGripDown"
+            @pointermove="onGripMove"
+            @pointerup="onGripUp"
+            @pointercancel="onGripUp"
+        >
+            <span></span>
+        </div>
         <div class="lmpl-browse-head">
             <div class="lmpl-browse-tabs" role="tablist" :aria-label="messages.browse">
                 <button
@@ -178,9 +236,10 @@ defineExpose({ hasFocus });
                     {{ tab.label }}
                 </button>
             </div>
+            <span v-if="active" class="lmpl-browse-count" data-test="browseCount">{{ count }}</span>
             <button
                 type="button"
-                class="media-button lmpl-icon-btn lmpl-browse-close"
+                class="lmpl-browse-close"
                 :aria-label="messages.closeBrowse"
                 @click="emit('close')"
             >

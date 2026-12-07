@@ -141,6 +141,8 @@ export type PlayerHooksStub = {
     /** Tells the listeners of a pick on the sheet; resolves with what each answered. */
     sourceChosen(parentId: string, value: "downloaded" | "online"): Promise<unknown[]>;
     notice(text: string): boolean;
+    /** Asks the player to stop the download it plays, as removing it does. */
+    stopRequested(downloadId: string): void;
     override: Ref<"downloaded" | "online" | undefined>;
 };
 
@@ -164,6 +166,7 @@ export function downloadsServiceStub(
         closed: new Set<(playbackId: string, reason: DownloadPlaybackCloseReason) => void>(),
         sourceChosen: new Set<(parentId: string, value: "downloaded" | "online") => unknown>(),
         notice: new Set<(text: string) => boolean>(),
+        stopRequested: new Set<(downloadId: string) => void>(),
     };
     const listen =
         <T>(set: Set<T>) =>
@@ -182,6 +185,7 @@ export function downloadsServiceStub(
         sourceChosen: (id, value) =>
             Promise.all(Array.from(listeners.sourceChosen).map((l) => l(id, value))),
         notice: (text) => Array.from(listeners.notice).some((l) => l(text)),
+        stopRequested: (id) => listeners.stopRequested.forEach((l) => l(id)),
         override,
     };
     return {
@@ -201,6 +205,7 @@ export function downloadsServiceStub(
         entryFor: (parentId) => entriesRef.value.find((entry) => entry.parentId === parentId),
         eligibility: () => ref(init.eligible ?? false),
         openSheet: vi.fn(async () => {}),
+        playDownload: vi.fn(async () => {}),
         pause: vi.fn(async () => {}),
         resume: vi.fn(async () => {}),
         resumeAll: vi.fn(async () => {}),
@@ -209,6 +214,7 @@ export function downloadsServiceStub(
         cleanUp: vi.fn(async () => 0),
         refreshStorage: vi.fn(async () => {}),
         setPreferredVolume: vi.fn(async () => {}),
+        move: vi.fn(async () => true),
         artwork: vi.fn(async () => undefined),
         player: {
             open: (content, options) => hooks.open(content, options),
@@ -217,6 +223,7 @@ export function downloadsServiceStub(
             onSourceChosen: listen(listeners.sourceChosen),
             sourceOverride: () => override.value,
             onNotice: listen(listeners.notice),
+            onStopRequested: listen(listeners.stopRequested),
         },
         ui: {
             DownloadBadge: {},

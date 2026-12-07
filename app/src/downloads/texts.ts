@@ -29,9 +29,11 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     allChapters: "downloads.sheet.all_chapters",
     chapterDone: "downloads.sheet.chapter_done",
     chapterPending: "downloads.sheet.chapter_pending",
+    chapterAdd: "downloads.sheet.chapter_add",
     approximate: "downloads.sheet.approximate",
     total: "downloads.sheet.total",
     freeSpace: "downloads.sheet.free_space",
+    needSpace: "downloads.sheet.need_space",
     shortfall: "downloads.sheet.shortfall",
     start: "downloads.sheet.start",
     startMore: "downloads.sheet.start_more",
@@ -65,6 +67,45 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     statusComplete: "downloads.status.complete",
     statusFailed: "downloads.status.failed",
     statusRevoked: "downloads.status.revoked",
+    stepOf: "downloads.sheet.step_of",
+    kindStep: "downloads.sheet.kind_step",
+    videoQuality: "downloads.sheet.video_quality",
+    audioQuality: "downloads.sheet.audio_quality",
+    audioOnly: "downloads.sheet.audio_only",
+    whatToDownload: "downloads.sheet.what_to_download",
+    wholeVideo: "downloads.sheet.whole_video",
+    wholeAudio: "downloads.sheet.whole_audio",
+    allChaptersCount: "downloads.sheet.all_chapters_count",
+    languageStep: "downloads.sheet.language_step",
+    angleStep: "downloads.sheet.angle_step",
+    saveToStep: "downloads.sheet.save_to_step",
+    kindHint: "downloads.sheet.kind_hint",
+    angleHint: "downloads.sheet.angle_hint",
+    qualityHint: "downloads.sheet.quality_hint",
+    audioQualityHint: "downloads.sheet.audio_quality_hint",
+    languageHint: "downloads.sheet.language_hint",
+    chaptersHint: "downloads.sheet.chapters_hint",
+    saveToHint: "downloads.sheet.save_to_hint",
+    summaryHint: "downloads.sheet.summary_hint",
+    next: "downloads.sheet.next",
+    saveTo: "downloads.sheet.save_to",
+    phone: "downloads.sheet.phone",
+    sdCard: "downloads.sheet.sd_card",
+    lastUsed: "downloads.sheet.last_used",
+    appLanguage: "downloads.sheet.app_language",
+    update: "downloads.sheet.update",
+    reopenedHeader: "downloads.sheet.reopened_header",
+    reopenedHeaderCard: "downloads.sheet.reopened_header_card",
+    changeDownload: "downloads.sheet.change_download",
+    noChapters: "downloads.sheet.no_chapters",
+    redownloadTitle: "downloads.sheet.redownload_title",
+    redownloadMessage: "downloads.sheet.redownload_message",
+    redownloadConfirm: "downloads.sheet.redownload_confirm",
+    move: "downloads.sheet.move",
+    moveTitle: "downloads.sheet.move_title",
+    currentVolume: "downloads.sheet.current_volume",
+    statusMoving: "downloads.status.moving",
+    statusMoveWaiting: "downloads.status.move_waiting",
 };
 
 const NOTIFICATION_KEYS: Record<NotificationKey, string> = {
@@ -100,6 +141,23 @@ export const NOW_PLAYING_DOWNLOAD_KEYS = {
     autoplayModeAll: "downloads.now_playing.autoplay_mode_all",
     autoplayModeDownloaded: "downloads.now_playing.autoplay_mode_downloaded",
     closeNotice: "downloads.now_playing.close_notice",
+    offlinePlaying: "downloads.now_playing.offline_playing",
+    autoplayLineAll: "downloads.now_playing.autoplay_line_all",
+    autoplayLineDownloaded: "downloads.now_playing.autoplay_line_downloaded",
+    autoplayLineOffline: "downloads.now_playing.autoplay_line_offline",
+    autoplayNothing: "downloads.now_playing.autoplay_nothing",
+    autoplayNothingOffline: "downloads.now_playing.autoplay_nothing_offline",
+    autoplayEverything: "downloads.now_playing.autoplay_everything",
+    autoplayEverythingDetail: "downloads.now_playing.autoplay_everything_detail",
+    autoplayDownloadedCount: "downloads.now_playing.autoplay_downloaded_count",
+    qualityAutoDetail: "downloads.now_playing.quality_auto_detail",
+    qualityBest: "downloads.now_playing.quality_best",
+    qualityGood: "downloads.now_playing.quality_good",
+    qualityLeast: "downloads.now_playing.quality_least",
+    dataSaverPicks: "downloads.now_playing.data_saver_picks",
+    moreHeading: "downloads.now_playing.more_heading",
+    moreCount: "downloads.now_playing.more_count",
+    moreDownloading: "downloads.now_playing.more_downloading",
 } as const;
 
 /**
@@ -111,6 +169,9 @@ const PLACEHOLDERS = {
     percent: "{percent}",
     done: "{done}",
     total: "{total}",
+    n: "{n}",
+    count: "{count}",
+    quality: "{quality}",
 };
 
 function collect<K extends string>(
@@ -129,6 +190,23 @@ function collect<K extends string>(
 /** The sheet's words in the app's language. */
 export function sheetTexts(translator: Translator | undefined): DownloadSheetTexts {
     return translator ? collect(translator, SHEET_KEYS) : {};
+}
+
+/** The sheet's Remove question for a download that plays; English where the language document is older. */
+export function playingRemoveTexts(
+    translator: Translator | undefined,
+): Pick<DownloadSheetTexts, "removeMessage" | "removeConfirm"> {
+    const text = (key: string, english: string) => {
+        const found = translator?.t(key, PLACEHOLDERS);
+        return found && found !== key ? found : english;
+    };
+    return {
+        removeMessage: text(
+            "downloads.sheet.remove_playing_message",
+            "“{title}” is playing right now. Removing it stops playback and deletes it from this device.",
+        ),
+        removeConfirm: text("downloads.sheet.remove_playing_confirm", "Stop and remove"),
+    };
 }
 
 /** The notification words for a download of the item called `title`. */

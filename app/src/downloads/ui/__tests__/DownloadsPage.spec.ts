@@ -66,7 +66,7 @@ describe("DownloadsPage", () => {
         await threeDownloads(ctx);
         const refresh = vi.spyOn(ctx.service, "refreshStorage");
         const wrapper = mountPage(ctx);
-        expect(wrapper.get("h1").text()).toBe("My Downloads");
+        expect(wrapper.find("h1").exists()).toBe(false);
         expect(titles(wrapper)).toEqual(["Item 3", "Item 2", "Item 1"]);
         expect(wrapper.find("[data-test='activity-group-today']").exists()).toBe(true);
         expect(wrapper.find("[data-test='activity-group-yesterday']").exists()).toBe(true);
@@ -150,12 +150,59 @@ describe("DownloadsPage", () => {
         );
     });
 
-    it("skips a download being played, says so, and leaves it out of the total", async () => {
+    it("moves the selection to the place picked, skipping those already there", async () => {
+        const ctx = await setupUi({ card: true });
+        await threeDownloads(ctx);
+        const move = vi.spyOn(ctx.service, "move");
+        const notify = vi.spyOn(ctx.notifications, "addNotification");
+        const wrapper = mountPage(ctx);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        const box = (title: string) =>
+            wrapper
+                .findAll("[data-test='download-card']")
+                .find((c) => c.get("h3").text() === title)!
+                .get("[data-test='download-card-select']");
+        expect(
+            wrapper.find("[data-test='downloads-move-selected']").attributes("disabled"),
+        ).toBeDefined();
+        await box("Item 1").setValue(true);
+        await box("Item 2").setValue(true);
+        await wrapper.get("[data-test='downloads-move-selected']").trigger("click");
+        expect(
+            wrapper.get("[data-test='downloads-move-to-internal']").attributes("disabled"),
+        ).toBeDefined();
+        expect(wrapper.get("[data-test='downloads-move-to-internal']").text()).toContain(
+            "Already there",
+        );
+        const card = wrapper.get("[data-test='downloads-move-to-card-1']");
+        expect(card.text()).toContain("SD card");
+        expect(card.text()).toContain("2 to move");
+        await card.trigger("click");
+        await settle();
+        expect(move.mock.calls.map((c) => c[0]).sort()).toEqual(["d1", "d2"]);
+        expect(move.mock.calls.every((c) => c[1] === "card-1")).toBe(true);
+        expect(wrapper.find("[data-test='downloads-selection-bar']").exists()).toBe(false);
+        expect(notify).toHaveBeenCalledWith(
+            expect.objectContaining({ title: expect.stringContaining("Moving 2 to SD card") }),
+        );
+    });
+
+    it("offers no Move without a second place to keep downloads", async () => {
         const ctx = await setupUi();
         await threeDownloads(ctx);
-        await ctx.service.player.open(makeContent({ parentId: "post-2" }), {
+        const wrapper = mountPage(ctx);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-move-selected']").exists()).toBe(false);
+    });
+
+    it("deletes a download being played with the rest, saying first that playback stops", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const playback = await ctx.service.player.open(makeContent({ parentId: "post-2" }), {
             preferOnline: false,
         });
+        const stopped = vi.fn(() => void playback?.close());
+        ctx.service.player.onStopRequested(stopped);
         const remove = vi.spyOn(ctx.service, "remove");
         const notify = vi.spyOn(ctx.notifications, "addNotification");
         const wrapper = mountPage(ctx);
@@ -163,26 +210,28 @@ describe("DownloadsPage", () => {
         const boxes = wrapper.findAll("[data-test='download-card-select']");
         for (const box of boxes) await box.setValue(true);
         const state = ctx.service.internals.state;
-        const total = storedBytes(state.byId("d1")!) + storedBytes(state.byId("d3")!);
+        const total = ["d1", "d2", "d3"].reduce((sum, id) => sum + storedBytes(state.byId(id)!), 0);
         const bar = wrapper.get("[data-test='downloads-selection-bar']");
         expect(bar.text()).toContain("3 selected");
         expect(bar.get("[data-test='downloads-selection-frees']").text()).toContain(
             formatBytes(total, "eng"),
         );
-        expect(bar.get("[data-test='downloads-selection-skips']").text()).toBe(
-            "The download being played is kept.",
+        expect(bar.get("[data-test='downloads-selection-stops']").text()).toBe(
+            "The download that is playing will stop and be removed.",
         );
         await wrapper.get("[data-test='downloads-delete-selected']").trigger("click");
         await wrapper.get("[data-test='modal-primary-button']").trigger("click");
         await settle();
-        expect(remove.mock.calls[0][0].sort()).toEqual(["d1", "d3"]);
-        expect(titles(wrapper)).toEqual(["Item 2"]);
-        expect(notify).toHaveBeenCalledWith(
+        expect(remove.mock.calls[0][0].sort()).toEqual(["d1", "d2", "d3"]);
+        expect(remove.mock.calls[0][1]).toEqual({ stopPlaying: true });
+        expect(stopped).toHaveBeenCalledWith("d2");
+        expect(titles(wrapper)).toEqual([]);
+        expect(notify).not.toHaveBeenCalledWith(
             expect.objectContaining({ title: "“Item 2” is playing and was kept." }),
         );
     });
 
-    it("still marks and skips the download that plays while another open of its item is in flight", async () => {
+    it("still marks the download that plays while another open of its item is in flight", async () => {
         const ctx = await setupUi();
         await threeDownloads(ctx);
         await ctx.service.player.open(makeContent({ parentId: "post-2" }), {
@@ -200,7 +249,6 @@ describe("DownloadsPage", () => {
             preferOnline: false,
         });
         await settle();
-        const remove = vi.spyOn(ctx.service, "remove");
         const wrapper = mountPage(ctx);
         const card = (title: string) =>
             wrapper
@@ -211,17 +259,8 @@ describe("DownloadsPage", () => {
         await wrapper.get("[data-test='downloads-select']").trigger("click");
         for (const box of wrapper.findAll("[data-test='download-card-select']"))
             await box.setValue(true);
-        const state = ctx.service.internals.state;
-        const total = storedBytes(state.byId("d1")!) + storedBytes(state.byId("d3")!);
         const bar = wrapper.get("[data-test='downloads-selection-bar']");
-        expect(bar.get("[data-test='downloads-selection-frees']").text()).toContain(
-            formatBytes(total, "eng"),
-        );
-        expect(bar.find("[data-test='downloads-selection-skips']").exists()).toBe(true);
-        await wrapper.get("[data-test='downloads-delete-selected']").trigger("click");
-        await wrapper.get("[data-test='modal-primary-button']").trigger("click");
-        await settle();
-        expect(remove.mock.calls[0][0].sort()).toEqual(["d1", "d3"]);
+        expect(bar.find("[data-test='downloads-selection-stops']").exists()).toBe(true);
 
         release();
         expect(await reopen).not.toBeNull();
@@ -242,7 +281,7 @@ describe("DownloadsPage", () => {
         await wrapper.get("[data-test='downloads-delete-selected']").trigger("click");
         await wrapper.get("[data-test='modal-primary-button']").trigger("click");
         await settle();
-        expect(remove).toHaveBeenCalledWith(["d1"]);
+        expect(remove).toHaveBeenCalledWith(["d1"], { stopPlaying: true });
         expect(notify).toHaveBeenCalledWith(
             expect.objectContaining({ title: "“Item 1” could not be deleted.", state: "error" }),
         );
@@ -261,6 +300,77 @@ describe("DownloadsPage", () => {
             }),
         );
         expect(wrapper.find("[data-test='downloads-selection-bar']").exists()).toBe(false);
+    });
+
+    it("keeps the sort chips and Select in one strip that steps aside with the chrome", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
+        const strip = () => wrapper.get("[data-test='downloads-toolbar']");
+        const style = () => strip().attributes("style");
+        expect(strip().find("[data-test='downloads-sort-newest']").exists()).toBe(true);
+        expect(strip().find("[data-test='downloads-select']").exists()).toBe(true);
+        expect(style()).toContain("translateY(var(--top-bar-h, 74px))");
+        // jsdom has no `inert` property, so the bound value lands on the attribute as text.
+        const inert = () => strip().attributes("inert");
+        expect(inert()).toBe("false");
+
+        useMobileChromeAutoHide().hidden.value = true;
+        await settle();
+        expect(style()).toContain("translateY(-100%)");
+        expect(inert()).toBe("true");
+
+        useMobileChromeAutoHide().hidden.value = false;
+        await settle();
+        expect(style()).toContain("translateY(var(--top-bar-h, 74px))");
+        expect(inert()).toBe("false");
+    });
+
+    it("adds no height to a list, so one that fits the screen does not scroll", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
+        await settle();
+        const classes = wrapper.get("[data-test='downloads-page']").classes();
+        expect(classes.filter((name) => name.includes("min-h-"))).toEqual([]);
+    });
+
+    it("pins the storage card above the bottom chrome, and gives its place to the selection bar", async () => {
+        const ctx = await setupUi();
+        await threeDownloads(ctx);
+        const wrapper = mountPage(ctx);
+        const dock = () => wrapper.get("[data-test='downloads-storage-dock']");
+        expect(dock().find("[data-test='downloads-storage']").exists()).toBe(true);
+        // Outside the scrolling list.
+        expect(
+            wrapper
+                .get("[data-test='downloads-page']")
+                .find("[data-test='downloads-storage']")
+                .exists(),
+        ).toBe(false);
+        expect(dock().classes()).toContain("fixed");
+        expect(dock().classes()).toContain(
+            "bottom-[calc(var(--mobile-menu-h,0px)+var(--media-bar-h,0px))]",
+        );
+        expect(dock().classes()).toContain("translate-y-0");
+
+        useMobileChromeAutoHide().hidden.value = true;
+        await settle();
+        expect(dock().classes()).toContain(
+            "translate-y-[calc(var(--mobile-menu-h,0px)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))]",
+        );
+
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-storage-dock']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='downloads-selection-bar']").exists()).toBe(true);
+        await wrapper.get("[data-test='downloads-select']").trigger("click");
+        expect(wrapper.find("[data-test='downloads-storage-dock']").exists()).toBe(true);
+    });
+
+    it("pins no storage card on an empty page", async () => {
+        const ctx = await setupUi();
+        const wrapper = mountPage(ctx);
+        expect(wrapper.find("[data-test='downloads-storage']").exists()).toBe(false);
     });
 
     it("keeps the selection bar above the bottom chrome and moves it with the chrome", async () => {

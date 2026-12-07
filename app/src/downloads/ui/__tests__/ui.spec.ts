@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
+import { nextTick, ref } from "vue";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadStartRequest } from "@/build-time/contracts/downloads/contract";
 import { createFakeEngine, type FakeEngineOptions } from "../../fakeEngine";
@@ -82,6 +83,39 @@ describe("DownloadBadge", () => {
         await wrapper.vm.$nextTick();
         expect(badge().attributes("data-state")).toBe("attention");
         expect(badge().attributes("aria-label")).toBe("Download needs attention");
+    });
+
+    it("draws one shape for every state, only the colour and the ring telling them apart", async () => {
+        const { fake, global } = await setup();
+        await fake.start(request(1));
+        const wrapper = mount(DownloadBadge, { props: { parentId: "post-1" }, global });
+        const arrow = () => wrapper.get("path").attributes("d");
+        const disc = () => wrapper.get("circle").classes();
+        const ring = () => wrapper.find("[data-test='download-badge-ring']").exists();
+        const drawn = arrow();
+        expect(ring()).toBe(true);
+        for (let i = 0; i < 4; i++) fake.tick();
+        await wrapper.vm.$nextTick();
+        expect(arrow()).toBe(drawn);
+        expect(disc()).toContain("fill-yellow-500");
+        expect(ring()).toBe(false);
+        fake.fail("d1", "http");
+        await wrapper.vm.$nextTick();
+        expect(arrow()).toBe(drawn);
+        expect(disc()).toContain("fill-red-600");
+    });
+
+    it("takes the size of its place, a picture's with a shadow by default", async () => {
+        const { fake, global } = await setup();
+        await fake.start(request(1));
+        const classes = (props: { parentId: string; size?: 16 | 20 }) =>
+            mount(DownloadBadge, { props, global }).classes();
+        expect(classes({ parentId: "post-1" })).toEqual(
+            expect.arrayContaining(["h-[18px]", "w-[18px]", "shadow"]),
+        );
+        expect(classes({ parentId: "post-1", size: 16 })).toContain("h-4");
+        expect(classes({ parentId: "post-1", size: 20 })).toContain("h-5");
+        expect(classes({ parentId: "post-1", size: 16 })).not.toContain("shadow");
     });
 
     it("re-renders only the tile whose badge changed", async () => {
@@ -193,12 +227,25 @@ describe("WatchFilterSwitch", () => {
     it("switches between downloaded and all", async () => {
         const wrapper = mount(WatchFilterSwitch, { props: { modelValue: true } });
         expect(wrapper.get("[role='radiogroup']").attributes("aria-label")).toBe("Videos to show");
+        expect(
+            wrapper.findAll("[role='radio']").map((chip) => chip.attributes("data-test")),
+        ).toEqual(["watch-filter-all", "watch-filter-downloaded"]);
         expect(wrapper.get("[data-test='watch-filter-downloaded']").text()).toBe("Downloaded");
         expect(
             wrapper.get("[data-test='watch-filter-downloaded']").attributes("aria-checked"),
         ).toBe("true");
         await wrapper.get("[data-test='watch-filter-all']").trigger("click");
         expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([false]);
+    });
+
+    it("counts what can play from downloads, and shows no count for none", async () => {
+        const playable = ref<ReadonlySet<string>>(new Set(["post-1", "post-2"]));
+        const global = { provide: { [DownloadsKey as symbol]: { playableParentIds: playable } } };
+        const wrapper = mount(WatchFilterSwitch, { props: { modelValue: false }, global });
+        expect(wrapper.get("[data-test='watch-filter-count']").text()).toBe("2");
+        playable.value = new Set();
+        await nextTick();
+        expect(wrapper.find("[data-test='watch-filter-count']").exists()).toBe(false);
     });
 });
 

@@ -133,7 +133,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
              LImage's box to the card's height without gaps. -->
         <template v-if="layout === 'card'">
             <div
-                class="relative w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
+                class="relative isolate w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
             >
                 <LImage
                     :image="content.parentImageData"
@@ -161,7 +161,6 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                     <PlayIcon class="absolute h-9 w-9 text-white blur-sm" />
                     <PlayIcon class="relative h-9 w-9 text-white" />
                 </div>
-                <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                 <span v-if="downloads" class="absolute right-1 top-1 z-30">
                     <component :is="downloads.ui.DownloadBadge" :parent-id="content.parentId" />
                 </span>
@@ -205,7 +204,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
         </template>
 
         <div v-else class="avoid-inside ease-out-expo -m-2 p-2 active:shadow-inner">
-            <div class="relative">
+            <div class="relative isolate">
                 <LImage
                     :image="content.parentImageData"
                     :content-parent-id="content.parentId"
@@ -314,7 +313,6 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
                                 :style="{ width: `${displayProgress}%` }"
                             ></div>
                         </div>
-                        <!-- The wrapper is placed: the badge positions its own ring inside itself. -->
                         <span v-if="downloads" class="absolute right-1.5 top-1.5 z-30">
                             <component
                                 :is="downloads.ui.DownloadBadge"

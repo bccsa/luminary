@@ -26,6 +26,7 @@ import { useNotificationStore } from "@/stores/notification";
 import { shareImageUrl } from "@/composables/useSocialShare";
 import type { DownloadsDeps } from "./deps";
 import { hasDownloadableMedia } from "./content";
+import { openMediaPlayer, playOnlineOverride } from "@/media-player/mediaPlayer";
 import type { Translator } from "./texts";
 
 /** The encoder writes chapters in this one language, beside the master playlist. */
@@ -93,6 +94,7 @@ async function resolveSource(content: ContentDto): Promise<DownloadSource | unde
         ...(keyHex ? { keyHex } : {}),
         chaptersUrl: `${folder}/chapters/${CHAPTERS_LANGUAGE}.vtt`,
         thumbnailsUrl: `${folder}/thumbnails/thumbnails.vtt`,
+        waveformUrl: `${folder}/waveform.json`,
         artworkUrls: artwork ? [artwork] : [],
     };
 }
@@ -188,6 +190,11 @@ export function createAppDeps(options: { app: App; router: Router }): DownloadsD
         },
         navigate(path) {
             void router.push(path);
+        },
+        play(content, { audio }) {
+            openMediaPlayer(content, content.language, { audio });
+            // Set after opening: a new item starts from the last source picked, which may be online.
+            playOnlineOverride.value = false;
         },
         reportError(error, op) {
             reportError(error, { area: "downloads", op });

@@ -198,9 +198,20 @@ describe("the now-playing view for a host", () => {
             // Open, the words leave the cover's place to the list, and the same button puts them away.
             expect(find(wrapper, "afsCue").exists()).toBe(false);
             expect(find(wrapper, "afsLyricsExpand").attributes("aria-pressed")).toBe("true");
+            // Open, the title gives its room to the lyrics, and their button moves up to the top line.
+            expect(find(wrapper, "afsTitle").exists()).toBe(false);
+            expect(find(wrapper, "afsTopEnd").find("[data-test='afsLyricsExpand']").exists()).toBe(
+                true,
+            );
 
             await find(wrapper, "afsLyrics").findAll("[data-lyric]")[0]!.trigger("click");
             expect(wrapper.emitted("seek")).toEqual([[10]]);
+
+            await find(wrapper, "afsLyricsExpand").trigger("click");
+            expect(find(wrapper, "afsTitle").exists()).toBe(true);
+            expect(find(wrapper, "afsStage").find("[data-test='afsLyricsExpand']").exists()).toBe(
+                true,
+            );
         });
 
         it("puts the lyrics in the cover's place on a phone on its side", async () => {

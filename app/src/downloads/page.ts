@@ -1,9 +1,10 @@
 import type {
     DownloadEntry,
     DownloadReason,
+    DownloadStorage,
     DownloadVolume,
 } from "@/build-time/contracts/downloads/contract";
-import { isPartial, isRefreshing, isVolumeUnmounted } from "./badges";
+import { isRefreshing, isVolumeUnmounted } from "./badges";
 import { chapterState, doneUnitIds, plannedBytes, storedBytes } from "./entries";
 
 /** How My Downloads orders its list. */
@@ -11,20 +12,14 @@ export const DOWNLOAD_SORTS = ["newest", "oldest", "largest"] as const;
 export type DownloadSort = (typeof DOWNLOAD_SORTS)[number];
 
 /** What a download's card offers, in the order it shows them. */
-export type CardAction =
-    | "fetchKey"
-    | "useMobileData"
-    | "resume"
-    | "retry"
-    | "pause"
-    | "cancel"
-    | "addChapters"
-    | "remove";
+export type CardAction = "fetchKey" | "useMobileData" | "resume" | "retry" | "pause" | "cancel";
 
 /** What a card says beside its status line, and the buttons it offers. */
 export type CardView = {
     /** The i18n key of why the download needs the viewer, or why it cannot play; null when all is well. */
     attention: string | null;
+    /** The line only explains a wait, so it is not drawn as a problem. */
+    neutral?: boolean;
     actions: CardAction[];
 };
 
@@ -68,6 +63,45 @@ export function freedBytes(
         .reduce((sum, entry) => sum + storedBytes(entry), 0);
 }
 
+/** A place the selected downloads can be moved to, with those of them that would go there. */
+export type MoveChoice = {
+    volumeId: string;
+    kind: DownloadVolume["kind"];
+    freeBytes: number;
+    downloadIds: string[];
+    /** What those downloads hold. */
+    bytes: number;
+    /** It holds them beside the reserve; false with nothing to move there. */
+    fits: boolean;
+};
+
+/**
+ * Every mounted volume, when there are two or more, with the selected downloads that would move there: those on
+ * another mounted volume, not revoked and not moving already.
+ */
+export function moveChoices(
+    entries: readonly DownloadEntry[],
+    storage: DownloadStorage | null,
+): MoveChoice[] {
+    const mounted = (storage?.volumes ?? []).filter((v) => v.mounted);
+    if (mounted.length < 2) return [];
+    const movable = entries.filter(
+        (e) => e.status !== "revoked" && !e.move && mounted.some((v) => v.id === e.volumeId),
+    );
+    return mounted.map((volume) => {
+        const going = movable.filter((e) => e.volumeId !== volume.id);
+        const bytes = going.reduce((sum, e) => sum + storedBytes(e), 0);
+        return {
+            volumeId: volume.id,
+            kind: volume.kind,
+            freeBytes: volume.freeBytes,
+            downloadIds: going.map((e) => e.downloadId),
+            bytes,
+            fits: going.length > 0 && volume.freeBytes >= bytes + (storage?.reserveBytes ?? 0),
+        };
+    });
+}
+
 /** Chapters downloaded, of all the item's chapters; undefined for an item without chapters. */
 export function chapterCount(entry: DownloadEntry): { done: number; total: number } | undefined {
     if (entry.chapters.length === 0) return undefined;
@@ -80,33 +114,28 @@ export function chapterCount(entry: DownloadEntry): { done: number; total: numbe
 
 /**
  * The card's attention text and actions, from the download's status, reason, key and volume. A card on a card that
- * is not inserted, or of a revoked download, can only be removed: nothing else would work until that changes.
+ * is not inserted, or of a revoked download, offers none: nothing would work until that changes.
  */
-export function cardView(
-    entry: DownloadEntry,
-    volumes: readonly DownloadVolume[],
-    options: { canAddChapters: boolean },
-): CardView {
+export function cardView(entry: DownloadEntry, volumes: readonly DownloadVolume[]): CardView {
     if (entry.status === "revoked") {
         return {
             attention:
                 entry.reason === "access"
                     ? "downloads.page.attention.revoked_access"
                     : "downloads.page.attention.revoked",
-            actions: ["remove"],
+            actions: [],
         };
     }
     if (isVolumeUnmounted(entry, volumes)) {
-        return { attention: "downloads.page.attention.card_unmounted", actions: ["remove"] };
+        return { attention: "downloads.page.attention.card_unmounted", actions: [] };
     }
     const keyMissing = entry.key === "missing";
     const head: CardAction[] = keyMissing ? ["fetchKey"] : [];
-    const add: CardAction[] = options.canAddChapters && isPartial(entry) ? ["addChapters"] : [];
     const keyAttention = keyMissing ? "downloads.page.attention.key_missing" : null;
 
     // A refreshing download fetches only what the viewer never asked for, so it is shown as downloaded.
     if (entry.status === "complete" || isRefreshing(entry)) {
-        return { attention: keyAttention, actions: [...head, ...add, "remove"] };
+        return { attention: keyAttention, actions: head };
     }
     switch (entry.status) {
         case "failed":
@@ -115,7 +144,7 @@ export function cardView(
                     keyAttention ??
                     (entry.reason && FAILED_KEYS[entry.reason]) ??
                     "downloads.page.attention.failed",
-                actions: [...head, "retry", "cancel", ...add, "remove"],
+                actions: [...head, "retry", "cancel"],
             };
         case "paused":
             return {
@@ -124,23 +153,24 @@ export function cardView(
                     (entry.reason && entry.reason !== "user"
                         ? (FAILED_KEYS[entry.reason] ?? "downloads.page.attention.interrupted")
                         : null),
-                actions: [...head, "resume", "cancel", ...add, "remove"],
+                actions: [...head, "resume", "cancel"],
             };
         case "waiting":
             if (entry.reason === "metered") {
                 return {
                     attention: keyAttention ?? "downloads.page.attention.metered",
-                    actions: [...head, "useMobileData", "pause", "cancel", ...add, "remove"],
+                    neutral: !keyAttention,
+                    actions: [...head, "useMobileData", "pause", "cancel"],
                 };
             }
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", ...add, "remove"],
+                actions: [...head, "pause", "cancel"],
             };
         default:
             return {
                 attention: keyAttention,
-                actions: [...head, "pause", "cancel", ...add, "remove"],
+                actions: [...head, "pause", "cancel"],
             };
     }
 }

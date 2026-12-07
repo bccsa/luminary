@@ -24,6 +24,9 @@ export type DownloadsState = {
     load(entries: readonly DownloadEntry[], progress: readonly DownloadProgress[]): void;
     applyEntry(entry: DownloadEntry): void;
     applyProgress(progress: DownloadProgress): void;
+    /** How far each copying move has got, 0 to 1, by download. */
+    moveProgress: ShallowRef<ReadonlyMap<string, number>>;
+    applyMoveProgress(update: { downloadId: string; bytesDone: number; bytesTotal: number }): void;
     /** Drops a download; returns what was held of it. */
     remove(downloadId: string): DownloadEntry | undefined;
 };
@@ -37,6 +40,7 @@ export function createDownloadsState(): DownloadsState {
     const progress = shallowRef<ReadonlyMap<string, DownloadProgress>>(new Map());
     const storage = shallowRef<DownloadStorage | null>(null);
     const network = ref<DownloadNetwork>({ online: true, metered: false });
+    const moveProgress = shallowRef<ReadonlyMap<string, number>>(new Map());
 
     const byParent = computed(() => new Map(entries.value.map((e) => [e.parentId, e])));
 
@@ -63,6 +67,13 @@ export function createDownloadsState(): DownloadsState {
 
     const attentionCount = computed(() => entries.value.filter(needsAttention).length);
 
+    function dropMoveProgress(downloadId: string) {
+        if (!moveProgress.value.has(downloadId)) return;
+        const next = new Map(moveProgress.value);
+        next.delete(downloadId);
+        moveProgress.value = next;
+    }
+
     function dropProgress(downloadId: string) {
         if (!progress.value.has(downloadId)) return;
         const next = new Map(progress.value);
@@ -76,6 +87,7 @@ export function createDownloadsState(): DownloadsState {
         progress,
         storage,
         network,
+        moveProgress,
         byParent,
         badges,
         playableParentIds,
@@ -92,6 +104,7 @@ export function createDownloadsState(): DownloadsState {
             else next.push(entry);
             entries.value = next;
             if (SETTLED.has(entry.status)) dropProgress(entry.downloadId);
+            if (!entry.move) dropMoveProgress(entry.downloadId);
         },
         applyProgress(update) {
             const entry = entries.value.find((e) => e.downloadId === update.downloadId);
@@ -100,10 +113,17 @@ export function createDownloadsState(): DownloadsState {
             next.set(update.downloadId, update);
             progress.value = next;
         },
+        applyMoveProgress({ downloadId, bytesDone, bytesTotal }) {
+            if (!entries.value.find((e) => e.downloadId === downloadId)?.move) return;
+            const next = new Map(moveProgress.value);
+            next.set(downloadId, bytesTotal > 0 ? Math.min(1, bytesDone / bytesTotal) : 0);
+            moveProgress.value = next;
+        },
         remove(downloadId) {
             const entry = entries.value.find((e) => e.downloadId === downloadId);
             if (entry) entries.value = entries.value.filter((e) => e.downloadId !== downloadId);
             dropProgress(downloadId);
+            dropMoveProgress(downloadId);
             return entry;
         },
     };

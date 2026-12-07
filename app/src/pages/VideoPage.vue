@@ -54,7 +54,7 @@ const showNoDownloads = computed(
 <template>
     <BasePage>
         <IgnorePagePadding ignoreTop>
-            <div v-if="downloads" class="flex justify-end px-4 pt-3">
+            <div v-if="downloads" class="px-4 py-3">
                 <component :is="downloads.ui.WatchFilterSwitch" v-model="downloadedOnly" />
             </div>
             <p

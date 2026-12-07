@@ -1,9 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
-import { SparklesIcon } from "@heroicons/vue/20/solid";
-import LButton from "@/components/button/LButton.vue";
-import { useNotificationStore } from "@/stores/notification";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 import type { DownloadVolume } from "@/build-time/contracts/downloads/contract";
 import { formatBytes } from "../texts";
@@ -12,163 +9,72 @@ const service = inject(DownloadsKey, undefined);
 const { t, locale } = useI18n();
 
 const storage = computed(() => service?.storage.value ?? null);
-const mounted = computed(() => storage.value?.volumes.filter((v) => v.mounted) ?? []);
-
-/** Where new downloads go: the preferred volume while it is mounted, else internal storage. */
-const target = computed(() => {
-    const volumes = storage.value?.volumes ?? [];
-    const preferred = volumes.find((v) => v.id === storage.value?.preferredVolumeId);
-    return preferred?.mounted ? preferred : volumes.find((v) => v.id === "internal");
-});
-
-const sum = (pick: (v: DownloadVolume) => number) =>
-    mounted.value.reduce((total, volume) => total + pick(volume), 0);
-const used = computed(() => sum((v) => v.downloadsBytes));
-const reclaimable = computed(() =>
-    sum(
-        (v) =>
-            v.reclaimable.orphans +
-            v.reclaimable.staging +
-            v.reclaimable.unreferenced +
-            v.reclaimable.expired,
-    ),
-);
-
-/** The switch appears only when there is a card to choose. */
-const showLocation = computed(
-    () => Boolean(service?.capabilities.volumes) && mounted.value.some((v) => v.kind === "card"),
-);
+const hasCard = computed(() => Boolean(storage.value?.volumes.some((v) => v.kind === "card")));
 
 const size = (bytes: number) => formatBytes(bytes, locale.value);
-const volumeName = (volume: DownloadVolume) =>
-    volume.kind === "internal"
-        ? t("downloads.storage.internal")
-        : volume.label || t("downloads.storage.card");
 
-const cleaning = ref(false);
-async function cleanUp() {
-    if (!service || cleaning.value) return;
-    cleaning.value = true;
-    try {
-        const freed = await service.cleanUp();
-        useNotificationStore().addNotification({
-            title: t("downloads.storage.cleaned", { size: size(freed) }),
-            state: "success",
-            type: "toast",
-            timeout: 4000,
-        });
-    } catch {
-        useNotificationStore().addNotification({
-            title: t("downloads.storage.clean_up_failed"),
-            state: "error",
-            type: "toast",
-            timeout: 6000,
-        });
-    } finally {
-        cleaning.value = false;
-    }
+/** The share of the volume that downloads take, as a percentage; anything stored stays visible. */
+function share(volume: DownloadVolume): number {
+    if (volume.downloadsBytes <= 0 || volume.totalBytes <= 0) return 0;
+    return Math.min(100, Math.max(1, (100 * volume.downloadsBytes) / volume.totalBytes));
 }
 
-function choose(volumeId: string) {
-    if (volumeId !== target.value?.id) void service?.setPreferredVolume(volumeId);
-}
+/** One line per volume. A card that is out has a line only while it keeps downloads. */
+const lines = computed(() =>
+    (storage.value?.volumes ?? []).flatMap((volume) => {
+        const held = volume.mounted
+            ? 0
+            : (service?.entries.value.filter((e) => e.volumeId === volume.id).length ?? 0);
+        if (!volume.mounted && held === 0) return [];
+        const name =
+            volume.kind === "card"
+                ? t("downloads.storage.sd_card")
+                : t(hasCard.value ? "downloads.storage.phone" : "downloads.storage.internal");
+        return [{ volume, name, held }];
+    }),
+);
 </script>
 
 <template>
     <section
         v-if="service && storage"
-        class="rounded-lg bg-white p-4 shadow ring-1 ring-zinc-950/10 dark:bg-slate-800 dark:ring-white/10"
+        class="mx-auto flex max-w-5xl flex-col gap-2.5 px-4 py-3 text-xs"
         :aria-label="t('downloads.storage.title')"
         data-test="downloads-storage"
     >
-        <h2
-            class="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-slate-400"
+        <div
+            v-for="{ volume, name, held } in lines"
+            :key="volume.id"
+            :data-test="`downloads-storage-${volume.id}`"
         >
-            {{ t("downloads.storage.title") }}
-        </h2>
-        <dl class="grid grid-cols-3 gap-2 text-sm">
-            <div>
-                <dt class="text-xs text-zinc-500 dark:text-slate-400">
-                    {{ t("downloads.storage.used") }}
-                </dt>
-                <dd
-                    class="font-medium tabular-nums text-zinc-900 dark:text-slate-100"
-                    data-test="downloads-storage-used"
-                >
-                    {{ size(used) }}
-                </dd>
-            </div>
-            <div>
-                <dt class="text-xs text-zinc-500 dark:text-slate-400">
-                    {{ t("downloads.storage.free") }}
-                </dt>
-                <dd
-                    class="font-medium tabular-nums text-zinc-900 dark:text-slate-100"
-                    data-test="downloads-storage-free"
-                >
-                    {{ size(target?.freeBytes ?? 0) }}
-                </dd>
-            </div>
-            <div>
-                <dt class="text-xs text-zinc-500 dark:text-slate-400">
-                    {{ t("downloads.storage.reclaimable") }}
-                </dt>
-                <dd
-                    class="font-medium tabular-nums text-zinc-900 dark:text-slate-100"
-                    data-test="downloads-storage-reclaimable"
-                >
-                    {{ size(reclaimable) }}
-                </dd>
-            </div>
-        </dl>
-        <LButton
-            class="mt-3"
-            size="sm"
-            :icon="SparklesIcon"
-            :disabled="reclaimable === 0 || cleaning"
-            data-test="downloads-clean-up"
-            @click="cleanUp"
-        >
-            {{ t("downloads.storage.clean_up") }}
-        </LButton>
-
-        <fieldset
-            v-if="showLocation"
-            class="mt-4 border-t border-zinc-200 pt-3 dark:border-slate-600"
-            data-test="downloads-location"
-        >
-            <legend class="pt-3 text-sm font-medium text-zinc-900 dark:text-slate-100">
-                {{ t("downloads.storage.location") }}
-            </legend>
-            <div class="mt-2 flex flex-wrap gap-2" role="radiogroup">
-                <label
-                    v-for="volume in mounted"
-                    :key="volume.id"
-                    class="flex cursor-pointer items-center gap-2 rounded-full px-3 py-1 text-sm ring-1 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-yellow-500"
-                    :class="
-                        volume.id === target?.id
-                            ? 'bg-zinc-100 text-yellow-700 ring-yellow-700/50 dark:bg-slate-700 dark:text-yellow-400 dark:ring-yellow-400/50'
-                            : 'bg-zinc-100 text-zinc-700 ring-transparent hover:bg-zinc-200 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600'
-                    "
-                    :data-test="`downloads-location-${volume.id}`"
-                >
-                    <input
-                        type="radio"
-                        class="sr-only"
-                        name="downloads-location"
-                        :value="volume.id"
-                        :checked="volume.id === target?.id"
-                        @change="choose(volume.id)"
-                    />
-                    {{ volumeName(volume) }}
-                    <span class="text-xs text-zinc-500 dark:text-slate-400">
-                        {{ t("downloads.storage.free_on", { size: size(volume.freeBytes) }) }}
-                    </span>
-                </label>
-            </div>
-            <p class="mt-2 text-xs text-zinc-500 dark:text-slate-400">
-                {{ t("downloads.storage.location_hint") }}
+            <p v-if="!volume.mounted" class="text-zinc-600 dark:text-slate-400">
+                {{ t("downloads.storage.card_out", { count: held }) }}
             </p>
-        </fieldset>
+            <template v-else>
+                <p class="flex flex-wrap justify-between gap-x-3">
+                    <span class="font-semibold text-zinc-900 dark:text-slate-100">
+                        {{ name }}
+                    </span>
+                    <span class="tabular-nums text-zinc-600 dark:text-slate-400">
+                        {{
+                            t("downloads.storage.summary", {
+                                used: size(volume.downloadsBytes),
+                                free: size(volume.freeBytes),
+                            })
+                        }}
+                    </span>
+                </p>
+                <div
+                    class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-300 dark:bg-slate-700"
+                    aria-hidden="true"
+                >
+                    <div
+                        class="h-full bg-yellow-500"
+                        :style="{ width: `${share(volume)}%` }"
+                        data-test="downloads-storage-bar"
+                    />
+                </div>
+            </template>
+        </div>
     </section>
 </template>

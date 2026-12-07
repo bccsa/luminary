@@ -11,7 +11,7 @@ import { useI18n } from "vue-i18n";
 import type { ContentDto } from "luminary-shared";
 import { getMediaDuration, getMediaProgress } from "@/contentProgress";
 import { mediaSourceFor } from "@/util/mediaSource";
-import { openMediaPlayer } from "./mediaPlayer";
+import { mediaPlayerItem, mediaPlayerOpening, openMediaPlayer } from "./mediaPlayer";
 import PlayerIcon from "./PlayerIcon.vue";
 import { PLAYER_ICONS } from "./playerIcons";
 
@@ -24,7 +24,26 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-const open = () => openMediaPlayer(props.content, props.language);
+const opening = computed(() => mediaPlayerOpening.value === props.content._id);
+
+/** Resolves once the frame after this one has painted, so a change made now is on screen. */
+const afterPaint = () =>
+    new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+
+/**
+ * Setting the player up holds the page for a moment, so the spinner is painted first: the press shows at once.
+ * The content already in the player only reopens, with nothing to wait for.
+ */
+async function open() {
+    if (opening.value) return;
+    if (mediaPlayerItem.value?.content._id === props.content._id) {
+        openMediaPlayer(props.content, props.language);
+        return;
+    }
+    mediaPlayerOpening.value = props.content._id;
+    await afterPaint();
+    if (opening.value) openMediaPlayer(props.content, props.language);
+}
 
 const PLAY_PATH = PLAYER_ICONS.play[0]!.path;
 
@@ -49,6 +68,7 @@ const mediaProgress = computed(() => {
         type="button"
         class="absolute -bottom-[34px] right-3.5 flex h-[68px] w-[68px] items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 lg:-bottom-[42px] lg:right-6 lg:h-[84px] lg:w-[84px]"
         :aria-label="t('media_player.play')"
+        :aria-busy="opening"
         data-test="mediaPlay"
         @pointerdown="pressed = true"
         @pointerup="pressed = false"
@@ -130,7 +150,22 @@ const mediaProgress = computed(() => {
                 <circle cx="34" cy="34" r="25.5" class="fill-yellow-500" />
                 <!-- The play glyph (18-unit grid) at 4/3, centred by the circle that encloses it (centre 7.43, 9 on its
                      grid), so it sits in the middle of the disc as a round shape would, not by its box. -->
+                <!-- While the player is set up a spinner takes the glyph's place, turning about the disc's centre. -->
+                <g
+                    v-if="opening"
+                    class="animate-spin [transform-origin:34px_34px]"
+                    data-test="mediaPlaySpinner"
+                >
+                    <path
+                        d="M34 22a12 12 0 1 1-12 12"
+                        fill="none"
+                        stroke-width="3.5"
+                        stroke-linecap="round"
+                        class="stroke-zinc-900"
+                    />
+                </g>
                 <path
+                    v-else
                     :d="PLAY_PATH"
                     transform="translate(24.093 22) scale(1.33333)"
                     class="fill-zinc-900"
@@ -142,10 +177,24 @@ const mediaProgress = computed(() => {
         <button
             type="button"
             class="flex h-11 items-center gap-2 rounded-full bg-yellow-500 px-5 text-base font-semibold text-zinc-900 shadow-sm hover:bg-yellow-400"
+            :aria-busy="opening"
             data-test="mediaPlay"
             @click="open"
         >
-            <PlayerIcon name="play" class="h-5 w-5 translate-x-[8%]" />
+            <svg
+                v-if="opening"
+                class="h-5 w-5 animate-spin"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                aria-hidden="true"
+                data-test="mediaPlaySpinner"
+            >
+                <path d="M12 3a9 9 0 1 1-9 9" />
+            </svg>
+            <PlayerIcon v-else name="play" class="h-5 w-5 translate-x-[8%]" />
             {{ t("media_player.play") }}
         </button>
     </div>

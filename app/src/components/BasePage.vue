@@ -48,9 +48,12 @@ let topBarResizeObserver: ResizeObserver | undefined;
 // Scoped to this page's root: cached pages keep their own observer, and a global
 // value would let whichever one reports last dictate every page's padding.
 const publishTopBarHeight = (height: number) => {
-    if (height > 0) {
-        pageRoot.value?.style.setProperty("--top-bar-h", `${height}px`);
-    }
+    const root = pageRoot.value;
+    if (!root || height <= 0) return;
+    // A native status bar that hides with the chrome takes its inset out of the top bar: following
+    // that would move the content mid-scroll, so a page keeps the height it has until the bars return.
+    if (mobileChrome.hidden.value && root.style.getPropertyValue("--top-bar-h")) return;
+    root.style.setProperty("--top-bar-h", `${height}px`);
 };
 // The pill's sticky top stays constant at the tucked position; while the top
 // bar is visible the pill is *translated* down below it instead. A transform

@@ -10,7 +10,6 @@ import type {
     DownloadProgress,
     DownloadReason,
     DownloadRemoveResult,
-    DownloadSelection,
     DownloadSheetAction,
     DownloadSheetModel,
     DownloadSheetTexts,
@@ -21,11 +20,18 @@ import type {
     DownloadsEngine,
     DownloadsEngineErrorCode,
     DownloadsEngineEvents,
+    DownloadSelection,
 } from "@/build-time/contracts/downloads/contract";
 import { buildTimeline, spansFor } from "./fakeTimeline";
+import { selectionKey } from "./selection";
+
+export { selectionKey };
 
 const MB = 1_000_000;
 const GB = 1_000_000_000;
+
+/** The group the seeded cards belong to; the dev panel grants it so they are not shown as revoked. */
+export const FAKE_SEED_GROUP = "fake-seed-group";
 
 /** The choices and sizes the fake offers for every content. */
 export const FAKE_OPTIONS: DownloadOptions = (() => {
@@ -41,6 +47,10 @@ export const FAKE_OPTIONS: DownloadOptions = (() => {
     });
     const sizes: DownloadOptions["sizes"] = {};
     for (const language of ["en", "fr"]) {
+        sizes[`audio/a192/${language}`] = sized(43 * MB);
+        sizes[`audio/a128/${language}`] = sized(29 * MB);
+        sizes[`audio/a64/${language}`] = sized(15 * MB);
+        // A selection made before audio qualities were offered names none; it keeps its old size.
         sizes[`audio/${language}`] = sized(30 * MB);
         sizes[`video/main/720/${language}`] = sized(600 * MB);
         sizes[`video/main/360/${language}`] = sized(200 * MB);
@@ -54,6 +64,11 @@ export const FAKE_OPTIONS: DownloadOptions = (() => {
                 { id: "360", label: "360p" },
             ],
         },
+        audioQualities: [
+            { id: "a192", label: "192 kbps" },
+            { id: "a128", label: "128 kbps" },
+            { id: "a64", label: "64 kbps" },
+        ],
         languages: [
             { id: "en", label: "English" },
             { id: "fr", label: "Français" },
@@ -66,12 +81,6 @@ export const FAKE_OPTIONS: DownloadOptions = (() => {
 
 export const FAKE_DURATION_SECONDS = 1800;
 const RESERVE_BYTES = 500 * MB;
-
-export function selectionKey(selection: DownloadSelection): string {
-    return selection.kind === "audio"
-        ? `audio/${selection.audioLanguage}`
-        : `video/${selection.angleId}/${selection.qualityId}/${selection.audioLanguage}`;
-}
 
 function engineError(code: DownloadsEngineErrorCode, message?: string): Error {
     return Object.assign(new Error(message ?? code), { code });
@@ -94,7 +103,7 @@ export type FakeEngine = DownloadsEngine & {
     readonly texts: ReadonlyMap<string, DownloadNotificationTexts>;
     /** How often the notification permission was asked for. */
     readonly permissionRequests: number;
-    /** Moves the transfers on by one step: the item, or the next chapter. */
+    /** Moves the transfers on by one step: the item, or the next chapter; a move copies, or finishes copying. */
     tick(): void;
     /** What the viewer does in the sheet. */
     act(action: DownloadSheetAction): void;
@@ -127,6 +136,8 @@ export type FakeEngineOptions = {
     intervalMs?: number;
     /** A storage card is reported beside internal storage. */
     card?: boolean;
+    /** Starts with a few downloads in different states, so the Downloads page has cards to show. */
+    seed?: boolean;
     capabilities?: Partial<DownloadsCapabilities>;
     now?: () => number;
     network?: Partial<DownloadNetwork>;
@@ -245,7 +256,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         }
         if ([...entries.values()].some((e) => e.status === "downloading")) return;
         const next = [...entries.values()]
-            .filter((e) => e.status === "queued")
+            .filter((e) => e.status === "queued" && !e.move)
             .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))[0];
         if (next) {
             next.status = "downloading";
@@ -293,7 +304,42 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         return e;
     }
 
+    /** A move waiting for its sessions starts copying once none is open; one copying lands on its new volume. */
+    function stepMoves() {
+        for (const e of entries.values()) {
+            if (!e.move) continue;
+            if (e.move.phase === "waiting") {
+                if ([...sessions.values()].includes(e.downloadId)) continue;
+                e.move = { ...e.move, phase: "copying" };
+                touch(e);
+                emit("moveProgress", {
+                    downloadId: e.downloadId,
+                    bytesDone: 0,
+                    bytesTotal: stored(e),
+                });
+                continue;
+            }
+            const bytes = stored(e);
+            const from = volume(e.volumeId);
+            const to = volume(e.move.volumeId);
+            if (from) {
+                from.freeBytes += bytes;
+                from.downloadsBytes -= bytes;
+            }
+            if (to) {
+                to.freeBytes -= bytes;
+                to.downloadsBytes += bytes;
+            }
+            emit("moveProgress", { downloadId: e.downloadId, bytesDone: bytes, bytesTotal: bytes });
+            e.volumeId = e.move.volumeId;
+            e.move = null;
+            touch(e);
+            emit("moveEnd", { downloadId: e.downloadId, moved: true });
+        }
+    }
+
     function tick() {
+        stepMoves();
         schedule();
         const e = [...entries.values()].find((x) => x.status === "downloading");
         if (!e) return;
@@ -351,6 +397,27 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
             storage.preferredVolumeId = volumeId;
             emit("storage", storage);
             return clone(storage);
+        },
+        async move(downloadId, volumeId) {
+            if (!capabilities.volumes) throw engineError("unsupported");
+            const e = get(downloadId);
+            if (e.status === "revoked") throw engineError("revoked");
+            if (e.move) {
+                if (e.move.volumeId === volumeId) return clone(e);
+                throw engineError("locked");
+            }
+            const to = volume(volumeId);
+            if (!to || volumeId === e.volumeId) throw engineError("invalid-argument");
+            if (!to.mounted || !volume(e.volumeId)?.mounted)
+                throw engineError("volume-unavailable");
+            if (to.freeBytes < stored(e) + RESERVE_BYTES) throw engineError("no-space");
+            const playing = [...sessions.values()].includes(downloadId);
+            e.move = { volumeId, phase: playing ? "waiting" : "copying" };
+            if (e.status === "downloading") e.status = "queued";
+            touch(e);
+            if (!playing) emit("moveProgress", { downloadId, bytesDone: 0, bytesTotal: stored(e) });
+            schedule();
+            return clone(e);
         },
         async requestNotificationPermission() {
             permissionRequests += 1;
@@ -529,6 +596,30 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
             schedule();
             return clone(e);
         },
+        async removeChapters(downloadId, chapterIndices) {
+            const e = get(downloadId);
+            if ([...sessions.values()].includes(downloadId)) throw engineError("locked");
+            const dropped = new Set(chapterIndices.flatMap((i) => e.chapters[i]?.unitIds ?? []));
+            for (const unit of e.units) {
+                if (dropped.has(unit.unitId) && unit.state === "done") {
+                    const vol = volume(e.volumeId);
+                    if (vol) vol.freeBytes += unit.bytes;
+                }
+            }
+            e.units = e.units.filter((u) => !dropped.has(u.unitId));
+            for (const c of e.chapters) {
+                if (c.unitIds.some((id) => dropped.has(id))) c.unitIds = [];
+            }
+            if (e.units.length === 0) {
+                drop(e, "deleted");
+                schedule();
+                return null;
+            }
+            complete(e);
+            touch(e);
+            schedule();
+            return clone(e);
+        },
         async remove(downloadIds) {
             const results: DownloadRemoveResult[] = [];
             for (const downloadId of downloadIds) {
@@ -588,6 +679,7 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
                 masterUrl: source?.masterUrl ?? "",
                 ...(source?.keyHex ? { keyHex: source.keyHex } : {}),
                 ...(source?.thumbnailsUrl ? { thumbnailsUrl: source.thumbnailsUrl } : {}),
+                ...(source?.waveformUrl ? { waveformUrl: source.waveformUrl } : {}),
                 ...(source?.artworkUrls[0] ? { artworkUrl: source.artworkUrls[0] } : {}),
                 timeline: buildTimeline(spans, e.content.durationSeconds, done),
             };
@@ -722,5 +814,132 @@ export function createFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
             if (timer) clearInterval(timer);
         },
     };
+    if (options.seed) {
+        const at = now();
+        const seedCards: {
+            title: string;
+            author: string;
+            selection: DownloadSelection;
+            doneUnits: number;
+            status: DownloadEntry["status"];
+            reason?: DownloadReason;
+            volumeId?: string;
+        }[] = [
+            {
+                title: "Walking in Faith",
+                author: "Pastor John",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "720",
+                    audioLanguage: "en",
+                },
+                doneUnits: 3,
+                status: "complete",
+            },
+            {
+                title: "La grâce suffisante",
+                author: "Pasteur Marie",
+                selection: { kind: "audio", audioLanguage: "fr" },
+                doneUnits: 3,
+                status: "complete",
+                volumeId: options.card ? "card-1" : undefined,
+            },
+            {
+                title: "The Good Shepherd",
+                author: "Pastor John",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "360",
+                    audioLanguage: "en",
+                },
+                doneUnits: 1,
+                status: "paused",
+                reason: "user",
+            },
+            {
+                title: "Hope in Hard Times",
+                author: "Sister Ruth",
+                selection: { kind: "audio", audioLanguage: "en" },
+                doneUnits: 0,
+                status: "downloading",
+            },
+            {
+                title: "Prayer That Moves Mountains",
+                author: "Pastor David",
+                selection: {
+                    kind: "video",
+                    angleId: "main",
+                    qualityId: "720",
+                    audioLanguage: "en",
+                },
+                doneUnits: 2,
+                status: "failed",
+                reason: "no-space",
+            },
+            {
+                title: "Waiting for the Network",
+                author: "Pastor John",
+                selection: { kind: "audio", audioLanguage: "en" },
+                doneUnits: 0,
+                status: "waiting",
+                reason: "network",
+            },
+        ];
+        seedCards.forEach((card, i) => {
+            const quality = card.selection.qualityId ?? "";
+            const key =
+                card.selection.kind === "audio"
+                    ? `audio/${card.selection.audioLanguage}`
+                    : `video/main/${quality}/${card.selection.audioLanguage}`;
+            const chapterBytes = (FAKE_OPTIONS.sizes[key] ?? FAKE_OPTIONS.sizes["audio/en"])
+                .chapterBytes;
+            const downloadId = `seed${i}`;
+            const created = at - (i + 1) * 3_600_000;
+            const entry: DownloadEntry = {
+                downloadId,
+                parentId: `seed-post-${i}`,
+                parentType: "post",
+                createdAt: created,
+                updatedAt: created,
+                completedAt: card.status === "complete" ? created : null,
+                status: card.status,
+                reason: card.reason ?? null,
+                queuedAt: card.status === "complete" ? null : created,
+                selection: card.selection,
+                item: { state: "done", bytes: FAKE_OPTIONS.itemBytes },
+                units: FAKE_OPTIONS.chapters.map((_, c) => ({
+                    unitId: `u${c}`,
+                    state: c < card.doneUnits ? ("done" as const) : ("pending" as const),
+                    bytes: chapterBytes[c],
+                })),
+                chapters: FAKE_OPTIONS.chapters.map((c, n) => ({ ...c, unitIds: [`u${n}`] })),
+                volumeId: card.volumeId ?? "internal",
+                encrypted: false,
+                key: "none",
+                expiresAt: null,
+                revokedAt: null,
+                lastSourceCheckAt: created,
+                meteredConsent: false,
+                content: {
+                    title: card.title,
+                    author: card.author,
+                    contentId: `seed-content-${i}`,
+                    language: card.selection.audioLanguage,
+                    memberOf: [FAKE_SEED_GROUP],
+                    durationSeconds: FAKE_DURATION_SECONDS,
+                    artwork: "item/artwork.jpg",
+                },
+            };
+            const vol = volume(entry.volumeId);
+            if (vol) {
+                const bytes = stored(entry);
+                vol.freeBytes -= bytes;
+                vol.downloadsBytes += bytes;
+            }
+            entries.set(downloadId, entry);
+        });
+    }
     return engine;
 }

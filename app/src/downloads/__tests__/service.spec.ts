@@ -129,6 +129,30 @@ describe("state from the engine", () => {
         expect(helpers.deps.reportError).toHaveBeenCalledWith(expect.any(Error), "storage");
     });
 
+    it("turns ready on the list alone, and takes the storage report when it comes", async () => {
+        const fake = createFakeEngine();
+        await fake.start(request());
+        const helpers = makeDeps();
+        let answerStorage: () => void = () => undefined;
+        const service = createDownloadsService(
+            {
+                ...fake,
+                storage: () =>
+                    new Promise(
+                        (resolve) => (answerStorage = () => void fake.storage().then(resolve)),
+                    ),
+            },
+            helpers.deps,
+        );
+        services.push(service);
+        await service.whenReady;
+        expect(service.entries.value.map((e) => e.downloadId)).toEqual(["d1"]);
+        expect(service.storage.value).toBeNull();
+        answerStorage();
+        await flush();
+        expect(service.storage.value?.preferredVolumeId).toBe("internal");
+    });
+
     it("stays not ready, keeps every pin and asks again when the list fails", async () => {
         vi.useFakeTimers();
         const fake = createFakeEngine();
@@ -403,5 +427,38 @@ describe("actions", () => {
         await service.resume("d1");
         expect(fake.entry("d1")).toBeUndefined();
         expect(service.entries.value).toEqual([]);
+    });
+});
+
+describe("playDownload", () => {
+    it("plays from the device, as sound for an audio download", async () => {
+        const { fake, service, deps } = await setup();
+        await service.whenReady;
+        await fake.start(request());
+        const chosen = vi.fn();
+        service.player.onSourceChosen(chosen);
+        await service.playDownload(makeContent());
+        expect(deps.play).toHaveBeenCalledWith(makeContent(), { audio: true });
+        expect(chosen).not.toHaveBeenCalled();
+    });
+
+    it("tells a player that streams the item to switch to the download", async () => {
+        const { fake, service } = await setup();
+        await service.whenReady;
+        await fake.start(request());
+        for (let i = 0; i < 4; i++) fake.tick();
+        await flush();
+        await service.player.open(makeContent(), { preferOnline: true });
+        const chosen = vi.fn();
+        service.player.onSourceChosen(chosen);
+        await service.playDownload(makeContent());
+        expect(chosen).toHaveBeenCalledWith(makeContent().parentId, "downloaded");
+    });
+
+    it("does nothing for an item without a download", async () => {
+        const { service, deps } = await setup();
+        await service.whenReady;
+        await service.playDownload(makeContent());
+        expect(deps.play).not.toHaveBeenCalled();
     });
 });

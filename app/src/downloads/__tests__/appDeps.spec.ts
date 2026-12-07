@@ -4,6 +4,7 @@ import { createApp } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { db, DocType, isConnected, PublishStatus } from "luminary-shared";
 import { createAppDeps } from "../appDeps";
+import { closeMediaPlayer, playOnlineOverride, preferredSource } from "@/media-player/mediaPlayer";
 import { makeContent, makeParent } from "./helpers";
 
 const mocks = vi.hoisted(() => ({
@@ -147,6 +148,7 @@ describe("resolveSource", () => {
             keyHex: "cd".repeat(16),
             chaptersUrl: "https://cdn.example.org/post-1/chapters/en.vtt",
             thumbnailsUrl: "https://cdn.example.org/post-1/thumbnails/thumbnails.vtt",
+            waveformUrl: "https://cdn.example.org/post-1/waveform.json",
             artworkUrls: [],
         });
     });
@@ -202,5 +204,20 @@ describe("translator", () => {
             'downloads.metered.message:{"size":"5 MB"}',
         );
         expect(deps.translator()?.t("downloads.title")).toBe("downloads.title:{}");
+    });
+});
+
+describe("play", () => {
+    afterEach(() => {
+        closeMediaPlayer();
+        preferredSource.value = null;
+        playOnlineOverride.value = null;
+    });
+
+    it("plays from the device a new item after Online was picked, and keeps that pick", () => {
+        preferredSource.value = true;
+        appDeps().deps.play(makeContent(), { audio: true });
+        expect(playOnlineOverride.value).toBe(false);
+        expect(preferredSource.value).toBe(true);
     });
 });

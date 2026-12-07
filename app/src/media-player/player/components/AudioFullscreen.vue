@@ -16,10 +16,11 @@ import type {
     ThumbnailSpriteCue,
 } from "@luminary-media-converter/player-web";
 import { formatSeconds, type PlayerMessages } from "../messages";
-import type { PlayerUpNextItem } from "../upNext";
+import { moreNeighbours, type PlayerUpNextItem } from "../upNext";
 import BrowsePanel from "./BrowsePanel.vue";
 import NowPlayingLyrics from "./NowPlayingLyrics.vue";
 import { activeLyric, type LyricCue } from "../ui/lyrics";
+import LyricWords from "./LyricWords.vue";
 import { skipIcon } from "../ui/controlsHtml";
 import type { ScrubPosition } from "../ui/audioFullscreen";
 import { formatChapterOf } from "../ui/chapterBar";
@@ -28,6 +29,8 @@ import {
     hasChapterSkip,
     nextChapterTime,
     previousChapterTime,
+    previousLeavesItem,
+    inFirstChapter,
 } from "../ui/chapterSkip";
 import { TimelineScrub } from "../ui/timelineScrub";
 import {
@@ -49,8 +52,6 @@ import { nextInstanceId } from "../ui/instanceId";
 import ThumbHashWash from "../../wash/ThumbHashWash.vue";
 import NowPlayingGlyph from "./NowPlayingGlyph.vue";
 import {
-    autoplayOff,
-    autoplayOn,
     browse as browseGlyph,
     captionsOff,
     captionsOn,
@@ -169,9 +170,14 @@ const props = withDefaults(
         lyrics?: readonly LyricCue[];
         /** The preview frame at a time, once the thumbnails are in: the chapters' pictures. */
         thumbnailAt?: (seconds: number) => ThumbnailSpriteCue | null;
+        /**
+         * Whether the host has a strip for a tap on the bar to open (frames, or sound alone's waveform). Left out,
+         * the frames decide; false opens the thick bar.
+         */
+        hostStrip?: boolean;
     }>(),
     // Left out, there is no autoplay switch: not read as off, as an absent boolean would be.
-    { autoplay: undefined },
+    { autoplay: undefined, hostStrip: undefined },
 );
 
 const emit = defineEmits<{
@@ -212,7 +218,6 @@ const isVideo = computed(() => props.stage === "video");
 /** Picture in picture and full screen, whichever apply, beside the line above the seek bar. */
 const pictureTools = computed(
     () =>
-        props.autoplay !== undefined ||
         (isVideo.value && !!props.canPictureInPicture) ||
         ((isVideo.value || !!props.fullscreenTool) && !props.fullscreenActive),
 );
@@ -228,9 +233,7 @@ const lyricsExpanded = ref(false);
 const showLyrics = computed(() => lyricsOn.value && lyricsExpanded.value);
 watch(showLyrics, (shown) => emit("lyrics", shown), { immediate: true });
 onBeforeUnmount(() => emit("lyrics", false));
-const cueLine = computed(
-    () => lyricLines.value[activeLyric(lyricLines.value, props.currentTime)]?.text ?? "",
-);
+const cueLine = computed(() => lyricLines.value[activeLyric(lyricLines.value, props.currentTime)]);
 // In the cover's place, in a window of any shape, as on a phone.
 const lyricsInStage = showLyrics;
 
@@ -344,13 +347,24 @@ function announceScrub(time: number, held = false): void {
     const bar = barEl.value?.getBoundingClientRect();
     const root = rootEl.value?.getBoundingClientRect();
     if (!bar || !root || !knownDuration.value) return;
+    // On its side (as the layout's own 6/5 rule) the sound's strip stays over the column of controls, off the cover.
+    const column =
+        !isVideo.value && root.width >= (root.height * 6) / 5
+            ? barEl.value?.closest(".lmpl-afs-info")?.getBoundingClientRect()
+            : undefined;
+    const left = column ? column.left - root.left : 0;
     const markerX =
-        bar.left - root.left + Math.min(1, Math.max(0, time / knownDuration.value)) * bar.width;
+        bar.left -
+        root.left -
+        left +
+        Math.min(1, Math.max(0, time / knownDuration.value)) * bar.width;
     emit("scrub", {
         time,
         markerX,
-        width: root.width,
+        width: column ? column.width : root.width,
+        // The strip keeps a little air above the bar.
         bottom: root.bottom - bar.top + 8,
+        ...(column && { left }),
         ...(held && { held }),
     });
 }
@@ -358,7 +372,7 @@ function announceScrub(time: number, held = false): void {
  * A finger on the bar does not seek where it lands: a tap opens it for scrubbing and holds the sound; only a drag
  * moves it. With frames, opening shows the host's strip of them (the `scrub` event, as a drag does); without, the bar
  * thickens and carries a handle. It closes on a tap elsewhere, on play, or ten seconds after the last touch, as the
- * video players' timelines do. A mouse still seeks on a click.
+ * video players' timelines do. A mouse click is a tap; a mouse drag follows the pointer.
  */
 const scrubOpen = ref(false);
 /** Opened with frames: the host's strip is up, at the playhead or where a drag let go. */
@@ -395,16 +409,20 @@ onBeforeUnmount(() => timelineScrub.reset());
 
 /** How far a finger travels along the bar before a tap becomes a drag. */
 const TOUCH_DRAG_SLOP_PX = 8;
-/** A finger that came down on the bar, until it lifts; `from` is the playhead when its drag began. */
-let touchPress: { id: number; x: number; from: number; dragging: boolean } | null = null;
+/**
+ * A press on the bar, until it lifts; `from` is the playhead when its drag began. A mouse's drag follows the pointer;
+ * a finger's moves the playhead by how far it travels, so it does not jump to where it landed.
+ */
+let touchPress: { id: number; x: number; from: number; dragging: boolean; mouse: boolean } | null =
+    null;
 
 function isTouch(event: PointerEvent): boolean {
     return event.pointerType === "touch" || event.pointerType === "pen";
 }
 
-/** Whether there are frames for a host to show while the bar is scrubbed. */
+/** Whether the host has a strip to show while the bar is scrubbed. */
 function framesReady(): boolean {
-    return knownDuration.value > 0 && !!props.thumbnailAt?.(0);
+    return knownDuration.value > 0 && (props.hostStrip ?? !!props.thumbnailAt?.(0));
 }
 
 /**
@@ -412,13 +430,15 @@ function framesReady(): boolean {
  * which the host drags itself, keeps it open until ten seconds after it lifts.
  */
 function onRootDown(event: PointerEvent): void {
-    pressClosesOverlay = timelineScrub.isOpen || menu.value !== null || browseOpen.value;
+    // A press with a menu open goes on to what it lands on (the menu closes on the same press); only the strip and the
+    // drawers keep a press to putting themselves away.
+    pressClosesOverlay = timelineScrub.isOpen || browseOpen.value;
     if (!timelineScrub.isOpen || !(event.target instanceof Element)) return;
     // The host's close button for its strip sits in the roster slot but is a press that closes it.
     if (event.target.closest(".lmpl-afs-stripclose")) return timelineScrub.tappedElsewhere();
     if (event.target.closest(".lmpl-afs-roster-slot")) return timelineScrub.touchBegan();
     if (event.target.closest(".lmpl-afs-bar")) return;
-    if (event.target.closest(".lmpl-afs-playbtn")) return;
+    // Play and pause included: the strip goes and the button still does what it shows, as on the phones.
     timelineScrub.tappedElsewhere();
 }
 
@@ -509,17 +529,16 @@ function cancelOffer(): void {
 function onBarDown(event: PointerEvent): void {
     if (!knownDuration.value) return;
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-    if (isTouch(event)) {
-        touchPress = { id: event.pointerId, x: event.clientX, from: 0, dragging: false };
-        timelineScrub.touchBegan();
-        return;
-    }
-    mouseDownX = event.clientX;
-    dragTime.value = timeAt(event.clientX);
-    announceScrub(dragTime.value);
+    // A click opens the bar for scrubbing as a tap does; only a drag moves the playhead.
+    touchPress = {
+        id: event.pointerId,
+        x: event.clientX,
+        from: 0,
+        dragging: false,
+        mouse: !isTouch(event),
+    };
+    timelineScrub.touchBegan();
 }
-/** Where a mouse's press on the bar came down: one that stays put is a click. */
-let mouseDownX: number | null = null;
 function onBarMove(event: PointerEvent): void {
     if (touchPress && event.pointerId === touchPress.id) {
         if (!touchPress.dragging && Math.abs(event.clientX - touchPress.x) > TOUCH_DRAG_SLOP_PX) {
@@ -532,9 +551,10 @@ function onBarMove(event: PointerEvent): void {
         if (!touchPress.dragging) return;
     }
     if (dragTime.value === null && !touchPress?.dragging) return;
-    dragTime.value = touchPress?.dragging
-        ? timeAfterDrag(touchPress, event.clientX)
-        : timeAt(event.clientX);
+    dragTime.value =
+        touchPress?.dragging && !touchPress.mouse
+            ? timeAfterDrag(touchPress, event.clientX)
+            : timeAt(event.clientX);
     announceScrub(dragTime.value);
 }
 function onBarUp(event?: PointerEvent): void {
@@ -552,21 +572,6 @@ function onBarUp(event?: PointerEvent): void {
         else timelineScrub.dragCancelled();
         timelineScrub.reset();
         return;
-    }
-    if (dragTime.value === null) return;
-    const clicked =
-        event?.type === "pointerup" &&
-        mouseDownX !== null &&
-        Math.abs(event.clientX - mouseDownX) <= TOUCH_DRAG_SLOP_PX;
-    mouseDownX = null;
-    holdSeek(dragTime.value);
-    emit("seek", dragTime.value);
-    dragTime.value = null;
-    emit("scrub", null);
-    // A click seeks and, with frames, opens the strip there, as a finger's tap opens it; a drag leaves none.
-    if (clicked && framesReady()) {
-        if (timelineScrub.mode === "strip") timelineScrub.reset();
-        timelineScrub.tapped(true);
     }
 }
 function onBarKey(event: KeyboardEvent): void {
@@ -593,10 +598,27 @@ const skip = (seconds: number): void =>
 
 /** As the full-screen controls: only with chapters to move between, and "next" dimmed in the last one. */
 const chapterSkipShown = computed(
-    () => hasChapterSkip(props.chapters) && !isLive.value && knownDuration.value > 0,
+    () =>
+        (hasChapterSkip(props.chapters) ||
+            !!neighbours.value.previous ||
+            !!neighbours.value.next) &&
+        !isLive.value &&
+        knownDuration.value > 0,
 );
 const nextChapter = computed(() => nextChapterTime(props.chapters, shownTime.value));
+/** Past the last chapter, or back from the very start, the buttons go to the item beside this one in More. */
+const neighbours = computed(() => moreNeighbours(props.upNext ?? []));
+/** A button that would do nothing is disabled. */
+const previousStepUseful = computed(
+    () => !!neighbours.value.previous || !inFirstChapter(props.chapters, shownTime.value),
+);
+const nextStepUseful = computed(() => nextChapter.value !== null || !!neighbours.value.next);
 function skipChapter(step: -1 | 1): void {
+    const out =
+        step === 1
+            ? nextChapter.value === null && neighbours.value.next
+            : previousLeavesItem(props.chapters, shownTime.value) && neighbours.value.previous;
+    if (out) return void emit("upnextselect", out.id);
     const target =
         step === 1 ? nextChapter.value : previousChapterTime(props.chapters, shownTime.value);
     if (target !== null) seekTo(target);
@@ -954,10 +976,22 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
             </button>
             <span class="lmpl-afs-eyebrow">{{ eyebrow }}</span>
             <div
-                v-if="slots['top-end'] || fullscreenActive"
+                v-if="slots['top-end'] || fullscreenActive || lyricsInStage"
                 class="lmpl-afs-topend"
                 data-test="afsTopEnd"
             >
+                <!-- Open lyrics take the title's room too, so their button moves up out of the way. -->
+                <button
+                    v-if="lyricsInStage"
+                    type="button"
+                    class="lmpl-afs-iconbtn lmpl-afs-on"
+                    :aria-label="messages.lyrics"
+                    aria-pressed="true"
+                    data-test="afsLyricsExpand"
+                    @click="lyricsExpanded = false"
+                >
+                    <NowPlayingGlyph :glyph="lyricsCollapse" :size="22" />
+                </button>
                 <slot name="top-end"></slot>
                 <!-- Last in the line, at the screen's corner: where a video's full screen has its own X. -->
                 <button
@@ -1042,25 +1076,31 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                     >
                         <div v-if="!lyricsExpanded" class="lmpl-afs-covercue-line">
                             <p
+                                v-if="cueLine?.speaker"
+                                class="lmpl-afs-cue-speaker"
+                                data-test="afsCueSpeaker"
+                                @click="lyricsExpanded = true"
+                            >
+                                {{ cueLine.speaker }}
+                            </p>
+                            <p
                                 class="lmpl-afs-cue"
                                 data-test="afsCue"
                                 @click="lyricsExpanded = true"
                             >
-                                {{ cueLine }}
+                                <LyricWords v-if="cueLine" :line="cueLine" :time="currentTime" />
                             </p>
                         </div>
                         <button
+                            v-if="!lyricsExpanded"
                             type="button"
                             class="lmpl-afs-cuebtn"
                             :aria-label="messages.lyrics"
-                            :aria-pressed="lyricsExpanded"
+                            aria-pressed="false"
                             data-test="afsLyricsExpand"
-                            @click="lyricsExpanded = !lyricsExpanded"
+                            @click="lyricsExpanded = true"
                         >
-                            <NowPlayingGlyph
-                                :glyph="lyricsExpanded ? lyricsCollapse : lyricsExpand"
-                                :size="20"
-                            />
+                            <NowPlayingGlyph :glyph="lyricsExpand" :size="20" />
                         </button>
                     </div>
                     <!-- The end, with something to follow: it counts down to it, the ring emptying as it goes. -->
@@ -1125,10 +1165,10 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                 <!-- Behind the host's strip of frames it would show half hidden: it steps away while the strip is up,
                      and a press where it was only closes the strip. -->
                 <div class="lmpl-afs-titles" :class="{ 'lmpl-afs-titles-away': !!$slots.roster }">
-                    <h2 class="lmpl-afs-title" data-test="afsTitle">
+                    <h2 v-if="!lyricsInStage" class="lmpl-afs-title" data-test="afsTitle">
                         {{ title }}
                     </h2>
-                    <p v-if="subtitle" class="lmpl-afs-subtitle">
+                    <p v-if="subtitle && !lyricsInStage" class="lmpl-afs-subtitle">
                         {{ subtitle }}
                     </p>
                     <span
@@ -1157,22 +1197,6 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                             class="lmpl-afs-picturetools"
                             data-test="afsPictureTools"
                         >
-                            <button
-                                v-if="autoplay !== undefined"
-                                type="button"
-                                role="switch"
-                                class="lmpl-afs-iconbtn lmpl-afs-autoplay"
-                                :aria-checked="autoplay"
-                                :aria-label="messages.autoplay"
-                                data-test="afsAutoplay"
-                                @click="emit('autoplay', !autoplay)"
-                            >
-                                <NowPlayingGlyph
-                                    :glyph="autoplay ? autoplayOn : autoplayOff"
-                                    :size="24"
-                                />
-                            </button>
-                            <slot v-if="autoplay !== undefined" name="autoplay-mode"></slot>
                             <button
                                 v-if="isVideo && canPictureInPicture"
                                 type="button"
@@ -1264,6 +1288,7 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 v-if="chapterSkipShown"
                                 type="button"
                                 class="lmpl-afs-chapter"
+                                :disabled="!previousStepUseful"
                                 :aria-label="messages.previousChapter"
                                 data-test="afsPreviousChapter"
                                 data-lmpl-press
@@ -1356,7 +1381,7 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 type="button"
                                 class="lmpl-afs-chapter"
                                 :aria-label="messages.nextChapter"
-                                :disabled="nextChapter === null"
+                                :disabled="!nextStepUseful"
                                 data-test="afsNextChapter"
                                 data-lmpl-press
                                 @click="skipChapter(1)"
@@ -1396,6 +1421,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.speedLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.speedLabel }}
+                                    </div>
                                     <button
                                         v-for="rate in SPEED_OPTIONS"
                                         :key="rate"
@@ -1442,6 +1470,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.qualityLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.qualityLabel }}
+                                    </div>
                                     <button
                                         v-if="menuRows.length > 0"
                                         type="button"
@@ -1531,6 +1562,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.sleepTimer"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.sleepTimer }}
+                                    </div>
                                     <button
                                         type="button"
                                         role="menuitemradio"
@@ -1602,6 +1636,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.audioMenuLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.audioMenuLabel }}
+                                    </div>
                                     <button
                                         v-for="track in audioTracks"
                                         :key="track.id"
@@ -1653,6 +1690,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.subtitlesMenuLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.subtitlesMenuLabel }}
+                                    </div>
                                     <button
                                         type="button"
                                         role="menuitemradio"
@@ -1711,6 +1751,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                     role="menu"
                                     :aria-label="messages.cameraLabel"
                                 >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.cameraLabel }}
+                                    </div>
                                     <button
                                         v-for="camera in cameras"
                                         :key="camera.id"
@@ -1748,6 +1791,25 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 class="lmpl-afs-toollabel lmpl-afs-toolmeasure"
                                 aria-hidden="true"
                             ></span>
+                        </div>
+                        <!-- Autoplay as the native player's card: its name and a switch, under the tools. -->
+                        <div
+                            v-if="autoplay !== undefined && !isLive"
+                            class="lmpl-afs-autoplaycard"
+                            data-test="afsAutoplayCard"
+                        >
+                            <button
+                                type="button"
+                                role="switch"
+                                class="lmpl-afs-autoplayswitch"
+                                :aria-checked="autoplay"
+                                data-test="afsAutoplay"
+                                @click="emit('autoplay', !autoplay)"
+                            >
+                                <span class="lmpl-afs-autoplaytitle">{{ messages.autoplay }}</span>
+                                <span class="lmpl-afs-switch" aria-hidden="true"></span>
+                            </button>
+                            <slot name="autoplay-mode"></slot>
                         </div>
                     </div>
                 </div>

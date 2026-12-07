@@ -258,6 +258,48 @@ describe("AudioFullscreen — the transport", () => {
         const scrubs = wrapper.emitted("scrub") ?? [];
         expect(scrubs.at(-1)?.[0]).toMatchObject({ held: true });
         expect(bar.classes()).not.toContain("lmpl-afs-bar-open");
+        // Sound alone's strip stands a little above the bar, as the video's does.
+        expect(scrubs.at(-1)?.[0]).toMatchObject({ bottom: 8 });
+        expect(scrubs.at(-1)?.[0]).not.toHaveProperty("belt");
+    });
+
+    describe("the host's own strip", () => {
+        const tapBar = async (wrapper: ReturnType<typeof mountScreen>, pointerId: number) => {
+            const bar = find(wrapper, "afsBar");
+            bar.element.getBoundingClientRect = () => ({
+                left: 100,
+                width: 200,
+                top: 0,
+                height: 30,
+                right: 300,
+                bottom: 30,
+                x: 100,
+                y: 0,
+                toJSON: () => ({}),
+            });
+            await bar.trigger("pointerdown", { clientX: 250, pointerId, pointerType: "touch" });
+            await bar.trigger("pointerup", { clientX: 250, pointerId, pointerType: "touch" });
+            return bar;
+        };
+
+        it("a tap shows a strip the host has without frames, such as sound alone's waveform", async () => {
+            const wrapper = mountScreen();
+            await wrapper.setProps({ hostStrip: true });
+            const bar = await tapBar(wrapper, 20);
+            expect(wrapper.emitted("scrub")?.at(-1)?.[0]).toMatchObject({ held: true });
+            expect(bar.classes()).not.toContain("lmpl-afs-bar-open");
+        });
+
+        it("a host with no strip gets the thick bar, even with frames for the chapters", async () => {
+            const wrapper = mountScreen();
+            await wrapper.setProps({
+                hostStrip: false,
+                thumbnailAt: (() => ({ url: "sheet.jpg", x: 0, y: 0, w: 160, h: 90 })) as never,
+            });
+            const bar = await tapBar(wrapper, 21);
+            expect(wrapper.emitted("scrub")).toBeUndefined();
+            expect(bar.classes()).toContain("lmpl-afs-bar-open");
+        });
     });
 
     it("stays open while a finger is on the host strip, and closes ten seconds after it lifts", async () => {
@@ -386,18 +428,33 @@ describe("AudioFullscreen — the transport", () => {
             expect(scrubs(wrapper).at(-1)).toMatchObject({ held: true });
         });
 
-        it("with a mouse, a click seeks and opens the strip there; a drag opens none", async () => {
+        it("with a mouse, a click only opens the strip, as a tap does; a drag follows the pointer and opens none", async () => {
             const { wrapper, bar } = await withFrames();
             await bar.trigger("pointerdown", { clientX: 250, pointerId: 11, pointerType: "mouse" });
             await bar.trigger("pointerup", { clientX: 250, pointerId: 11, pointerType: "mouse" });
-            expect(wrapper.emitted("seek")).toEqual([[360]]);
-            expect(scrubs(wrapper).at(-1)).toMatchObject({ time: 360, held: true });
+            expect(wrapper.emitted("seek")).toBeUndefined();
+            expect(scrubs(wrapper).at(-1)).toMatchObject({ held: true });
 
             await bar.trigger("pointerdown", { clientX: 200, pointerId: 12, pointerType: "mouse" });
             await bar.trigger("pointermove", { clientX: 260, pointerId: 12, pointerType: "mouse" });
             await bar.trigger("pointerup", { clientX: 260, pointerId: 12, pointerType: "mouse" });
             expect(wrapper.emitted("seek")?.at(-1)).toEqual([384]);
             expect(scrubs(wrapper).at(-1)).toBeNull();
+        });
+
+        it("pauses a playing video at the first press while its strip is open, putting the strip away", async () => {
+            const { wrapper, bar } = await withFrames();
+            await wrapper.setProps({ playing: true });
+            await bar.trigger("pointerdown", { clientX: 250, pointerId: 30, pointerType: "touch" });
+            await bar.trigger("pointerup", { clientX: 250, pointerId: 30, pointerType: "touch" });
+            expect(scrubs(wrapper).at(-1)).toMatchObject({ held: true });
+
+            const play = find(wrapper, "afsPlay");
+            await play.trigger("pointerdown", { pointerId: 31, pointerType: "touch" });
+            await play.trigger("click");
+            expect(scrubs(wrapper).at(-1)).toBeNull();
+            expect(wrapper.emitted("toggle-play")).toHaveLength(1);
+            expect(wrapper.emitted("play")).toBeUndefined();
         });
 
         it("closes a strip a tap opened for the drag", async () => {
@@ -600,11 +657,11 @@ describe("AudioFullscreen — chapters and up next", () => {
         expect(find(wrapper, "browsePanel").exists()).toBe(false);
     });
 
-    it("offers Up next as a second tab, and says which one is picked", async () => {
+    it("offers More as a second tab, and says which one is picked", async () => {
         const wrapper = mountScreen({ chaptersSheet: true, upNext });
         await find(wrapper, "afsBrowse").trigger("click");
         const tabs = wrapper.findAll("[role=tab]");
-        expect(tabs.map((tab) => tab.text())).toEqual(["Chapters", "Up next"]);
+        expect(tabs.map((tab) => tab.text())).toEqual(["Chapters", "More"]);
         await tabs[1]!.trigger("click");
         const items = wrapper.findAll(".lmpl-upnext");
         expect(items).toHaveLength(2);
@@ -722,12 +779,12 @@ describe("a tap on the picture", () => {
         wrapper.unmount();
     });
 
-    it("only closes a menu that is open", async () => {
+    it("closes an open menu and plays or pauses on the same tap, as the native screen does", async () => {
         const wrapper = mountScreen({ stage: "video" }, stage);
         await find(wrapper, "afsSpeed").trigger("click");
         await find(wrapper, "afsStageSlot").trigger("pointerdown", { pointerId: 1 });
         await find(wrapper, "afsStageSlot").trigger("pointerup", { pointerId: 1 });
-        expect(wrapper.emitted("toggle-play")).toBeUndefined();
+        expect(wrapper.emitted("toggle-play")).toHaveLength(1);
         expect(wrapper.find("[role=menu]").exists()).toBe(false);
         wrapper.unmount();
     });
@@ -778,10 +835,13 @@ describe("AudioFullscreen — chapter skips", () => {
         expect(wrapper.emitted("seek")).toEqual([[120], [60]]);
     });
 
-    it("disables next in the last chapter", () => {
-        const wrapper = mountScreen({ currentTime: 450 });
-        expect(find(wrapper, "afsNextChapter").attributes("disabled")).toBeDefined();
-        expect(find(wrapper, "afsPreviousChapter").attributes("disabled")).toBeUndefined();
+    it("disables next in the last chapter with nothing after it, and previous in the first", () => {
+        const end = mountScreen({ currentTime: 450 });
+        expect(find(end, "afsNextChapter").attributes("disabled")).toBeDefined();
+        expect(find(end, "afsPreviousChapter").attributes("disabled")).toBeUndefined();
+        const start = mountScreen({ currentTime: 0 });
+        expect(find(start, "afsPreviousChapter").attributes("disabled")).toBeDefined();
+        expect(find(start, "afsNextChapter").attributes("disabled")).toBeUndefined();
     });
 
     it("has no chapter skips without two chapters, or on a live stream", () => {
@@ -988,13 +1048,41 @@ describe("AudioFullscreen: badges, gear menu, end panel, tool slots", () => {
         wrapper.unmount();
     });
 
-    it("flips autoplay with its switch beside the picture tools", async () => {
+    it("shows Autoplay as a card under the tools whose switch flips it in place", async () => {
         const wrapper = mountScreen({ autoplay: true });
-        const toggle = find(wrapper, "afsAutoplay");
-        expect(toggle.attributes("aria-checked")).toBe("true");
-        expect(toggle.element.closest('[data-test="afsPictureTools"]')).not.toBeNull();
-        await toggle.trigger("click");
+        const card = find(wrapper, "afsAutoplayCard");
+        expect(card.text()).toBe("Autoplay");
+        expect(card.element.closest('[data-test="afsPictureTools"]')).toBeNull();
+        const button = find(wrapper, "afsAutoplay");
+        expect(button.attributes("role")).toBe("switch");
+        expect(button.attributes("aria-checked")).toBe("true");
+        await button.trigger("click");
         expect(wrapper.emitted("autoplay")).toEqual([[false]]);
+        expect(wrapper.find('[data-test="choiceSheet"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("with the speed menu open, a press on the quality button opens the quality menu in one press", async () => {
+        const wrapper = mountScreen({ dataSaver: "off" });
+        await find(wrapper, "afsSpeed").trigger("click");
+        expect(find(wrapper, "afsSpeed").attributes("aria-expanded")).toBe("true");
+        const quality = find(wrapper, "afsQuality");
+        await quality.trigger("pointerdown");
+        await quality.trigger("click");
+        expect(find(wrapper, "afsQuality").attributes("aria-expanded")).toBe("true");
+        expect(find(wrapper, "afsSpeed").attributes("aria-expanded")).toBe("false");
+        expect(wrapper.findAll("[role=menu]")).toHaveLength(1);
+        wrapper.unmount();
+    });
+
+    it("a press on the open menu's own button only closes it", async () => {
+        const wrapper = mountScreen({ dataSaver: "off" });
+        const speed = find(wrapper, "afsSpeed");
+        await speed.trigger("click");
+        await speed.trigger("pointerdown");
+        await speed.trigger("click");
+        expect(wrapper.find("[role=menu]").exists()).toBe(false);
+        expect(find(wrapper, "afsQuality").attributes("aria-expanded")).toBe("false");
         wrapper.unmount();
     });
 

@@ -9,6 +9,7 @@ import { dataSaverLevel, subtitlePreference, userDataSaverEnabled } from "@/glob
 import { isPlayerSwap, clearSwaps } from "@/util/playerSwap";
 import { useMobileChromeAutoHide } from "@/composables/useMobileChromeAutoHide";
 import MediaPlayer from "../MediaPlayer.vue";
+import { clearWaveformCache } from "../player/ui/waveform";
 import LDialog from "@/components/common/LDialog.vue";
 import { PlatformChromeKey } from "@/build-time/contracts/platform-chrome/token";
 import { ScreenWakeKey } from "@/build-time/contracts/screen-wake/token";
@@ -54,6 +55,10 @@ const engine = vi.hoisted(() => ({
     playback: null as any,
     playingSource: undefined as "downloaded" | "online" | undefined,
     keyUnavailable: false,
+    /** A download of the sound alone plays: Video's picture would come from the stream. */
+    videoNeedsStream: false,
+    streamOffersVideo: false,
+    waveformUrl: undefined as string | undefined,
 }));
 
 vi.mock("@luminary-media-converter/player-web", async () => {
@@ -63,7 +68,14 @@ vi.mock("@luminary-media-converter/player-web", async () => {
         // The strip itself is the player's; what matters here is when the media player shows it.
         ScrubRoster: defineComponent({
             name: "ScrubRoster",
-            props: { tiles: Array, markerX: Number, interactive: Boolean, closeLabel: String },
+            props: {
+                tiles: Array,
+                markerX: Number,
+                interactive: Boolean,
+                closeLabel: String,
+                waveBars: Array,
+                wash: String,
+            },
             emits: ["close"],
             setup:
                 (props, { emit }) =>
@@ -118,6 +130,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 activeSubtitleTrackId: String,
                 canPictureInPicture: Boolean,
                 lyrics: Array,
+                hostStrip: { type: Boolean, default: undefined },
             },
             emits: [
                 "exit",
@@ -162,6 +175,25 @@ vi.mock("@/util/fallbackArtwork", () => ({
 }));
 // The app's player UI re-exports the mocked engine's stand-ins.
 vi.mock("@/media-player/player", () => import("@luminary-media-converter/player-web"));
+vi.mock("@/media-player/player/components/LuminaryPlayer.vue", async () => ({
+    __esModule: true,
+    default: (await import("@luminary-media-converter/player-web")).LuminaryPlayer,
+}));
+vi.mock("@/media-player/player/components/AudioFullscreen.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .AudioFullscreen,
+}));
+vi.mock("@/media-player/player/components/ScrubPicture.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .ScrubPicture,
+}));
+vi.mock("@/media-player/player/components/ScrubRoster.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .ScrubRoster,
+}));
 
 const upNextDocs = vi.hoisted(() => ({ value: [] as any[] }));
 const categoryDocs = vi.hoisted(() => ({ value: [] as any[] }));
@@ -320,6 +352,15 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                     get keyUnavailable() {
                         return engine.keyUnavailable;
                     },
+                    get videoNeedsStream() {
+                        return engine.videoNeedsStream;
+                    },
+                    get streamOffersVideo() {
+                        return engine.streamOffersVideo;
+                    },
+                    get waveformUrl() {
+                        return engine.waveformUrl;
+                    },
                     player: engine.handle,
                     get inlineActive() {
                         return engine.inlineActive;
@@ -428,6 +469,9 @@ beforeEach(() => {
     engine.playback = null;
     engine.playingSource = undefined;
     engine.keyUnavailable = false;
+    engine.videoNeedsStream = false;
+    engine.streamOffersVideo = false;
+    engine.waveformUrl = undefined;
     playerNotice.value = null;
     autoplayDownloadedOnly.value = false;
     document.documentElement.classList.remove("lmc-inline-video");
@@ -925,6 +969,81 @@ describe("MediaPlayer", () => {
                 return service;
             };
 
+            describe("Video over a download of the sound alone", () => {
+                async function soundDownload(online: boolean) {
+                    engine.videoNeedsStream = true;
+                    engine.streamOffersVideo = online;
+                    engine.playingSource = "downloaded";
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                    // The download's master has no camera of its own: only the stream offers the picture.
+                    engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                    engine.state.activeAngleId = AUDIO;
+                    await flushPromises();
+                }
+
+                it("offers Video, and tells the platform the picture streams, in the app's words", async () =>
+                    narrow(async () => {
+                        await soundDownload(true);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("stream");
+                        expect(sentTexts()).toMatchObject({
+                            videoStreamTitle: "Watch the video online?",
+                            videoStreamDescription: "Only the sound of this video is downloaded.",
+                            videoStreamConfirm: "Watch online",
+                        });
+                    }));
+
+                it("offline, still shows the switch and says the picture cannot be had", async () =>
+                    narrow(async () => {
+                        await soundDownload(false);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("unavailable");
+                    }));
+
+                it("says nothing of where the picture comes from when the picture is at hand", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+
+                it("offers no switch for sound-only content", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(sent().canSwitch).toBe(false);
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+            });
+
+            describe("whether the item has a picture, kept on the device", () => {
+                it("is learnt from the stream as it plays", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(downloadsServiceStub()));
+                        expect(hasVideo(parentId)).toBe(true);
+
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+
+                it("is not learnt from a download, whose cameras are only those it holds", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        engine.playback = { playbackId: "p1" };
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+            });
+
             it.each([
                 [
                     { state: "progress", percent: 0 },
@@ -1341,6 +1460,21 @@ describe("MediaPlayer", () => {
                 expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(false);
             }));
 
+        it("turns the picture off in place even when the sound comes in several bitrates, so nothing reloads", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                engine.state.angles = [
+                    { id: "angle_0", name: "Wide", isDefault: true },
+                    { id: AUDIO, name: "Audio only", isDefault: false, soundTiers: 3 },
+                ];
+                await flushPromises();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(true);
+                expect(engine.controller.setAngle).not.toHaveBeenCalledWith(AUDIO);
+            }));
+
         it("runs the sleep timer the screen's menu picks", async () =>
             narrow(async () => {
                 await playing();
@@ -1391,8 +1525,8 @@ describe("MediaPlayer", () => {
 
                 openMediaPlayer({ ...mockEnglishContentDto, _id: "another-post" }, "en");
                 await flushPromises();
-                // The picture's off-switch belongs to the item it was used on; the next one loads as sound.
-                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(false);
+                // The next one loads as it is, its picture off in place: Video later needs no reload.
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(true);
                 expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(true);
             }));
 
@@ -1970,6 +2104,125 @@ describe("MediaPlayer", () => {
             expect(screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']").exists()).toBe(
                 false,
             );
+        });
+
+        describe("with sound alone", () => {
+            const roster = (wrapper: VueWrapper) => wrapper.findComponent({ name: "ScrubRoster" });
+            const tiles = (wrapper: VueWrapper) =>
+                roster(wrapper).props("tiles") as { cue: unknown }[];
+            const listening = async (content: ContentDto = mockEnglishContentDto) => {
+                openMediaPlayer(content, "en", { audio: true });
+                const wrapper = await mountPlayer();
+                engine.state.activeAngleId = AUDIO;
+                engine.state.isAudioOnly = true;
+                await flushPromises();
+                return wrapper;
+            };
+            const tapHeld = (wrapper: VueWrapper) =>
+                screen(wrapper).vm.$emit("scrub", {
+                    time: 50,
+                    markerX: 120,
+                    width: 390,
+                    bottom: 200,
+                    held: true,
+                });
+
+            afterEach(() => {
+                clearWaveformCache();
+                vi.unstubAllGlobals();
+            });
+
+            it("shows the video's strip a tap opened: its frames, with the waveform over them", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = true;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(true);
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(roster(wrapper).exists()).toBe(true);
+                expect(tiles(wrapper).some((tile) => tile.cue)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
+
+                screen(wrapper).vm.$emit("scrub", null);
+                await flushPromises();
+                expect(roster(wrapper).exists()).toBe(false);
+            });
+
+            it("without frames, keeps the strip with dark tiles under the waveform", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(true);
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(tiles(wrapper).length).toBeGreaterThan(0);
+                expect(tiles(wrapper).every((tile) => tile.cue === null)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
+            });
+
+            it("without frames, lays the strip on the cover's ThumbHash", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                const rgba = new Uint8Array(8 * 8 * 4);
+                for (let i = 0; i < 64; i++) rgba.set([40, 90, 160, 255], i * 4);
+                const thumbHash = btoa(String.fromCharCode(...rgbaToThumbHash(8, 8, rgba)));
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening({
+                    ...mockEnglishContentDto,
+                    parentImageData: {
+                        fileCollections: [{ aspectRatio: 1, imageFiles: [], thumbHash }],
+                    },
+                } as unknown as ContentDto);
+                await flushPromises();
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(roster(wrapper).props("wash")).toBe(thumbHash);
+            });
+
+            it("offers no strip with neither frames nor a waveform, so a tap thickens the bar", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({ ok: false, json: async () => ({}) })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/none/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(false);
+            });
+
+            it("leaves the frames to decide with a picture", async () => {
+                engine.thumbnailsReady = true;
+                const wrapper = await playing();
+                expect(screen(wrapper).props("hostStrip")).toBeUndefined();
+            });
         });
 
         it("shows the frames a tap opened and leaves playback and closing to the player", async () => {

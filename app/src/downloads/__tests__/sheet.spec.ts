@@ -3,9 +3,10 @@ import type {
     DownloadOptions,
     DownloadSheetModel,
     DownloadsEngine,
+    DownloadsEngineEvents,
 } from "@/build-time/contracts/downloads/contract";
 import { createFakeEngine, FAKE_OPTIONS, type FakeEngineOptions } from "../fakeEngine";
-import { MORE_READY_FOLD_MS } from "../player";
+import { MORE_READY_FOLD_MS, STOP_WAIT_MS } from "../player";
 import { createDownloadsService, type DownloadsRuntime } from "../service";
 import { preselect } from "../sheet";
 import { flush, makeContent, makeDeps, makeParent } from "./helpers";
@@ -89,6 +90,28 @@ describe("openSheet", () => {
         expect(ready.download).toBeUndefined();
     });
 
+    it("keeps on the device whether the options offer a picture", async () => {
+        const { hasVideo, rememberHasVideo } = await import("@/media-player/videoParents");
+        const parentId = makeContent().parentId;
+        rememberHasVideo(parentId, false);
+        const withVideo = await setup();
+        await withVideo.service.openSheet(makeContent(), { context: "player" });
+        expect(FAKE_OPTIONS.kinds).toContain("video");
+        expect(hasVideo(parentId)).toBe(true);
+
+        const soundOnly = await setup({
+            wrap: (engine) => ({
+                ...engine,
+                options: async (source, selection) => ({
+                    ...(await engine.options(source, selection)),
+                    kinds: ["audio"],
+                }),
+            }),
+        });
+        await soundOnly.service.openSheet(makeContent(), { context: "player" });
+        expect(hasVideo(parentId)).toBe(false);
+    });
+
     it("leaves the source switch out from My Downloads and preselects a chosen chapter", async () => {
         const { fake, service } = await setup();
         await service.openSheet(makeContent(), { context: "downloads", chapter: 1 });
@@ -130,6 +153,18 @@ describe("openSheet", () => {
         }
     });
 
+    it("opens on its first step, reading nothing, once the item was warmed", async () => {
+        const { fake, service } = await setup();
+        const options = vi.spyOn(fake, "options");
+        service.warmSheet!(makeContent());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(options).toHaveBeenCalledTimes(1);
+        const present = vi.spyOn(fake, "presentSheet");
+        await service.openSheet(makeContent(), { context: "player" });
+        expect(present.mock.calls[0][0]).toMatchObject({ phase: "ready" });
+        expect(options).toHaveBeenCalledTimes(1);
+    });
+
     it("preselects what plays where the options offer it, ignoring what they do not", async () => {
         const { fake, service } = await setup();
         const present = vi.spyOn(fake, "presentSheet");
@@ -139,11 +174,12 @@ describe("openSheet", () => {
             phase: "preparing",
             selection: { kind: "video", qualityId: "360", audioLanguage: "fr" },
         });
+        // A new download starts on the app's language, whatever language plays.
         expect(model(fake).selection).toEqual({
             kind: "video",
             angleId: "main",
             qualityId: "360",
-            audioLanguage: "fr",
+            audioLanguage: "en",
         });
 
         await service.openSheet(makeContent(), {
@@ -188,6 +224,39 @@ describe("openSheet", () => {
         await startAll(fake, [1]);
         expect(start).not.toHaveBeenCalled();
         expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.start_failed", "error");
+    });
+
+    it("opens a download at once offline, from what it holds, without reading its source", async () => {
+        const { fake, service, deps } = await setup();
+        await service.openSheet(makeContent(), { context: "player" });
+        await startAll(fake, [0]);
+        fake.tick();
+        fake.tick();
+        fake.setNetwork({ online: false });
+        await flush();
+        vi.mocked(deps.resolveSource).mockClear();
+        const options = vi.spyOn(fake, "options");
+        const present = vi.spyOn(fake, "presentSheet");
+        await service.openSheet(makeContent(), { context: "downloads" });
+        expect(present.mock.calls[0][0]).toMatchObject({ phase: "ready", locked: true });
+        expect(deps.resolveSource).not.toHaveBeenCalled();
+        expect(options).not.toHaveBeenCalled();
+    });
+
+    it("offline, still sizes the chapters it never downloaded, from the last read of its source", async () => {
+        const { fake, service } = await setup();
+        await service.openSheet(makeContent(), { context: "player" });
+        await startAll(fake, [0]);
+        fake.tick();
+        fake.tick();
+        fake.setNetwork({ online: false });
+        await flush();
+        const present = vi.spyOn(fake, "presentSheet");
+        await service.openSheet(makeContent(), { context: "downloads" });
+        const model = present.mock.calls[0][0];
+        const bytes = Object.values(model.sizes)[0]!.chapterBytes;
+        expect(bytes.length).toBeGreaterThan(1);
+        expect(bytes.every((b) => b > 0)).toBe(true);
     });
 
     it("offers only the downloads on the volume the download goes to for Free up space", async () => {
@@ -510,7 +579,11 @@ describe("the manage row and space", () => {
         };
         service.internals.state.applyEntry(entry);
         await service.openSheet(makeContent(), { context: "player" });
-        expect(model(fake).download).toEqual({ status: "complete", reason: null, progress: 1 });
+        expect(model(fake).download).toMatchObject({
+            status: "complete",
+            reason: null,
+            progress: 1,
+        });
     });
 
     it("records the viewer's source choice and reports it to the player", async () => {
@@ -1144,23 +1217,59 @@ describe("the manage row and space", () => {
         expect(service.player.sourceOverride("post-1")).toBeUndefined();
     });
 
-    it("keeps a download being played on removal from the sheet, and says so rather than failing", async () => {
+    it("asks to stop a download being played, then stops it and removes it from the sheet", async () => {
         const { fake, service, deps } = await setup();
         await service.openSheet(makeContent(), { context: "player" });
         await startAll(fake);
+        for (let i = 0; i < 6; i++) fake.tick();
+        await flush();
+        const playback = await service.player.open(makeContent(), { preferOnline: false });
+        expect(playback).not.toBeNull();
+        const stopped = vi.fn(() => void playback?.close());
+        service.player.onStopRequested(stopped);
         await service.openSheet(makeContent(), { context: "player" });
+        expect(fake.sheet.value?.texts?.removeMessage).toBe(
+            "t:downloads.sheet.remove_playing_message",
+        );
+        expect(fake.sheet.value?.texts?.removeConfirm).toBe(
+            "t:downloads.sheet.remove_playing_confirm",
+        );
         const id = service.entries.value[0].downloadId;
-        vi.spyOn(fake, "remove").mockResolvedValueOnce([
-            { downloadId: id, removed: false, code: "locked", freedBytes: 0 },
-        ]);
 
         fake.act({ action: "remove" });
         await flush();
         await flush();
 
-        expect(model(fake).phase).toBe("ready");
-        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
-        expect(service.entries.value.map((e) => e.downloadId)).toEqual([id]);
+        expect(stopped).toHaveBeenCalledWith(id);
+        expect(deps.notify).not.toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
+        expect(service.entries.value).toEqual([]);
+    });
+
+    it("keeps a download the player would not let go of, and says so rather than failing", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const { fake, service, deps } = await setup();
+            await service.openSheet(makeContent(), { context: "player" });
+            await startAll(fake);
+            for (let i = 0; i < 6; i++) fake.tick();
+            await flush();
+            expect(
+                await service.player.open(makeContent(), { preferOnline: false }),
+            ).not.toBeNull();
+            await service.openSheet(makeContent(), { context: "player" });
+            const id = service.entries.value[0].downloadId;
+
+            fake.act({ action: "remove" });
+            await flush();
+            await vi.advanceTimersByTimeAsync(STOP_WAIT_MS);
+            await flush();
+
+            expect(model(fake).phase).toBe("ready");
+            expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.kept_playing", "info");
+            expect(service.entries.value.map((e) => e.downloadId)).toEqual([id]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("shows the spinner again at once on retry, before the options arrive", async () => {
@@ -1215,7 +1324,189 @@ describe("preselect", () => {
         ).toEqual({ kind: "video", angleId: "main", qualityId: "360", audioLanguage: "fr" });
         expect(preselect(FAKE_OPTIONS, { kind: "audio", audioLanguage: "de" })).toEqual({
             kind: "audio",
+            audioQualityId: "a192",
             audioLanguage: "en",
         });
+        expect(
+            preselect(FAKE_OPTIONS, { kind: "audio", audioQualityId: "a64", audioLanguage: "fr" }),
+        ).toEqual({ kind: "audio", audioQualityId: "a64", audioLanguage: "fr" });
+    });
+});
+
+describe("wizard answers", () => {
+    async function reopen(service: DownloadsRuntime) {
+        await service.openSheet(makeContent(), { context: "downloads" });
+        await flush();
+    }
+
+    it("sends the app's language and the mounted volumes a new download can go to", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        await reopen(service);
+        expect(model(fake).appLanguage).toBe("en");
+        expect(model(fake).audioQualities.map((q) => q.id)).toEqual(["a192", "a128", "a64"]);
+        expect(model(fake).volumes.map((v) => v.id)).toEqual(["internal", "card-1"]);
+    });
+
+    it("starts on the volume the viewer saved to, and keeps it as where new downloads go", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        await reopen(service);
+        fake.act({
+            action: "start",
+            selection: audio,
+            chapters: [0],
+            meteredConsent: false,
+            volumeId: "card-1",
+        });
+        await flush();
+        await flush();
+        expect(service.entryFor("post-1")?.volumeId).toBe("card-1");
+        expect(service.storage.value?.preferredVolumeId).toBe("card-1");
+    });
+
+    it("removes unticked chapters and adds ticked ones on Update", async () => {
+        const { fake, service } = await setup();
+        await reopen(service);
+        await startAll(fake, [0, 1]);
+        fake.tick();
+        fake.tick();
+        fake.tick();
+        await flush();
+        await reopen(service);
+        fake.act({ action: "update", add: [2], remove: [0], meteredConsent: false });
+        await flush();
+        await flush();
+        const entry = service.entryFor("post-1");
+        expect(entry?.chapters.map((c) => c.unitIds.length > 0)).toEqual([false, true, true]);
+    });
+
+    it("removes the download when Update unticks every chapter", async () => {
+        const { fake, service } = await setup();
+        await reopen(service);
+        await startAll(fake, [0, 1]);
+        await reopen(service);
+        fake.act({ action: "update", add: [], remove: [0, 1], meteredConsent: false });
+        await flush();
+        await flush();
+        expect(service.entryFor("post-1")).toBeUndefined();
+    });
+
+    it("downloads again when the kind or quality of a download changes", async () => {
+        const { fake, service } = await setup();
+        await reopen(service);
+        await startAll(fake, [0]);
+        const before = service.entryFor("post-1")?.downloadId;
+        await reopen(service);
+        fake.act({
+            action: "start",
+            selection: { kind: "video", angleId: "main", qualityId: "360", audioLanguage: "en" },
+            chapters: [0],
+            meteredConsent: false,
+        });
+        await flush();
+        await flush();
+        const after = service.entryFor("post-1");
+        expect(after?.downloadId).not.toBe(before);
+        expect(after?.selection.kind).toBe("video");
+    });
+});
+
+describe("moving a download", () => {
+    async function stored(fake: ReturnType<typeof createFakeEngine>, service: DownloadsRuntime) {
+        await service.openSheet(makeContent(), { context: "downloads" });
+        await startAll(fake);
+        for (let i = 0; i < 4; i++) fake.tick();
+        await service.openSheet(makeContent(), { context: "downloads" });
+        return service.entries.value[0].downloadId;
+    }
+
+    it("sends where the download is, what it holds and every volume, so the sheet can offer Move", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        await stored(fake, service);
+        const sent = model(fake);
+        expect(sent.volumes.map((v) => v.id)).toEqual(["internal", "card-1"]);
+        expect(sent.download).toMatchObject({ status: "complete", volumeId: "internal" });
+        expect(sent.download?.bytes).toBeGreaterThan(0);
+        expect(sent.download?.move).toBeUndefined();
+    });
+
+    it("moves on the sheet's Move, shows it moving, then on the new volume", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(service.entries.value[0].move).toEqual({ volumeId: "card-1", phase: "copying" });
+        expect(model(fake).download?.move).toEqual({ phase: "copying", progress: 0 });
+
+        fake.tick();
+        await flush();
+        const after = service.entries.value[0];
+        expect(after.downloadId).toBe(id);
+        expect(after.volumeId).toBe("card-1");
+        expect(after.move).toBeNull();
+        expect(model(fake).download).toMatchObject({ volumeId: "card-1", onCard: true });
+        expect(model(fake).download?.move).toBeUndefined();
+        expect(service.internals.state.moveProgress.value.size).toBe(0);
+    });
+
+    it("waits while the download is played, and says so", async () => {
+        const { fake, service } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        const session = await fake.openPlayback(id);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(model(fake).download?.move).toEqual({ phase: "waiting", progress: 0 });
+        fake.tick();
+        await flush();
+        expect(service.entries.value[0].volumeId).toBe("internal");
+        fake.closeSession(session.playbackId);
+        fake.tick();
+        await flush();
+        expect(service.entries.value[0].move?.phase).toBe("copying");
+    });
+
+    it("shows an error in the sheet when the engine refuses the move", async () => {
+        const { fake, service } = await setup({
+            engine: { card: true },
+            wrap: (engine) => ({
+                ...engine,
+                move: async () => {
+                    throw Object.assign(new Error("no-space"), { code: "no-space" });
+                },
+            }),
+        });
+        await stored(fake, service);
+        fake.act({ action: "move", volumeId: "card-1" });
+        await flush();
+        await flush();
+        expect(model(fake).phase).toBe("error");
+        expect(service.entries.value[0].volumeId).toBe("internal");
+    });
+
+    it("tells the viewer when a move does not finish", async () => {
+        let endMove: ((payload: DownloadsEngineEvents["moveEnd"]) => void) | undefined;
+        const { fake, service, deps } = await setup({
+            engine: { card: true },
+            wrap: (engine) => ({
+                ...engine,
+                on: ((event, listener) => {
+                    if (event === "moveEnd") endMove = listener as typeof endMove;
+                    return engine.on(event, listener);
+                }) as DownloadsEngine["on"],
+            }),
+        });
+        const id = await stored(fake, service);
+        endMove!({ downloadId: id, moved: false, code: "volume-unavailable" });
+        await flush();
+        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.move_failed", "error");
+    });
+
+    it("tells the viewer when Move is refused outside the sheet", async () => {
+        const { fake, service, deps } = await setup({ engine: { card: true } });
+        const id = await stored(fake, service);
+        fake.setFreeBytes(1, "card-1");
+        expect(await service.move(id, "card-1")).toBe(false);
+        expect(deps.notify).toHaveBeenCalledWith("t:downloads.notice.move_no_space", "error");
     });
 });

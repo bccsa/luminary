@@ -1,26 +1,42 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
-import {
-    ArrowDownIcon,
-    CheckIcon,
-    ExclamationTriangleIcon,
-    NoSymbolIcon,
-} from "@heroicons/vue/20/solid";
 import { DownloadsKey } from "@/build-time/contracts/downloads/token";
 
 type Props = {
     parentId: string;
+    /** In px: 18 on a picture, 16 beside text, 20 at the end of a list row. */
+    size?: 16 | 18 | 20;
+    /** A revoked download has no mark on tiles; where it is listed, it is marked as a problem. */
+    revoked?: boolean;
 };
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { size: 18 });
 
 const service = inject(DownloadsKey, undefined);
 const { t } = useI18n();
 
 // Read through its own computed, so a progress tick on another tile does not re-render this one.
-const badge = computed(() => service?.badges.value.get(props.parentId));
+const badge = computed(() =>
+    props.revoked ? ({ state: "attention" } as const) : service?.badges.value.get(props.parentId),
+);
 
-const RING = 2 * Math.PI * 9;
+const RING = 2 * Math.PI * 10;
+
+const SIZES = { 16: "h-4 w-4", 18: "h-[18px] w-[18px] shadow", 20: "h-5 w-5" };
+
+/** One shape for every state; only these colours tell them apart. */
+const COLOURS = {
+    progress: {
+        disc: "fill-zinc-200 dark:fill-slate-700",
+        arrow: "stroke-zinc-700 dark:stroke-slate-100",
+    },
+    downloaded: { disc: "fill-yellow-500", arrow: "stroke-yellow-950" },
+    attention: { disc: "fill-red-600", arrow: "stroke-white" },
+    unavailable: {
+        disc: "fill-zinc-100 dark:fill-slate-800",
+        arrow: "stroke-zinc-400 dark:stroke-slate-500",
+    },
+};
 
 const label = computed(() => {
     const b = badge.value;
@@ -48,55 +64,33 @@ const label = computed(() => {
         :title="label"
         :data-state="badge.state"
         data-test="download-badge"
-        class="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full shadow-sm ring-1"
-        :class="{
-            'bg-white/90 text-zinc-800 ring-zinc-300 dark:bg-slate-700/90 dark:text-slate-100 dark:ring-slate-500':
-                badge.state === 'progress',
-            'bg-yellow-400 text-yellow-950 ring-yellow-600/60': badge.state === 'downloaded',
-            'bg-red-500 text-white ring-red-700/60': badge.state === 'attention',
-            'bg-zinc-200 text-zinc-600 ring-zinc-300 dark:bg-slate-600 dark:text-slate-300 dark:ring-slate-500':
-                badge.state === 'unavailable',
-        }"
+        class="inline-flex shrink-0 rounded-full"
+        :class="SIZES[size]"
     >
-        <template v-if="badge.state === 'progress'">
-            <svg class="absolute inset-0 h-6 w-6 -rotate-90" viewBox="0 0 24 24" aria-hidden="true">
-                <circle
-                    cx="12"
-                    cy="12"
-                    r="9"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    class="opacity-20"
-                />
-                <circle
-                    cx="12"
-                    cy="12"
-                    r="9"
-                    fill="none"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    class="stroke-yellow-500"
-                    :stroke-dasharray="RING"
-                    :stroke-dashoffset="RING * (1 - badge.percent / 100)"
-                />
-            </svg>
-            <ArrowDownIcon class="relative h-3.5 w-3.5" aria-hidden="true" />
-        </template>
-        <template v-else-if="badge.state === 'downloaded'">
-            <CheckIcon class="h-4 w-4" aria-hidden="true" />
-            <span
-                v-if="badge.partial"
-                class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-white ring-1 ring-yellow-600/60 dark:bg-slate-800"
-                data-test="download-badge-partial"
-                aria-hidden="true"
+        <svg class="h-full w-full" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="11" :class="COLOURS[badge.state].disc" />
+            <circle
+                v-if="badge.state === 'progress'"
+                cx="12"
+                cy="12"
+                r="10"
+                fill="none"
+                stroke-width="2"
+                stroke-linecap="round"
+                class="stroke-yellow-500"
+                transform="rotate(-90 12 12)"
+                :stroke-dasharray="RING"
+                :stroke-dashoffset="RING * (1 - badge.percent / 100)"
+                data-test="download-badge-ring"
             />
-        </template>
-        <ExclamationTriangleIcon
-            v-else-if="badge.state === 'attention'"
-            class="h-3.5 w-3.5"
-            aria-hidden="true"
-        />
-        <NoSymbolIcon v-else class="h-3.5 w-3.5" aria-hidden="true" />
+            <path
+                d="M12 6.5v8M8.5 11.5L12 15l3.5-3.5M7.5 18h9"
+                fill="none"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                :class="COLOURS[badge.state].arrow"
+            />
+        </svg>
     </span>
 </template>
