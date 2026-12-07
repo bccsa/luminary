@@ -104,6 +104,7 @@ import { deviceOnline, offlineCoverDataUrl, storedArtworkPath } from "./cachedAr
 import ThumbHashWash from "./wash/ThumbHashWash.vue";
 import { useKnownTexts, useNowPlayingDownloadTexts, usePlayerMessages } from "./usePlayerMessages";
 import { useAutoplayMode } from "./autoplayMode";
+import { safeAreaTop, swipeMayStartAt } from "./swipeZone";
 import { isNativeApp } from "@/util/inAppBrowser";
 import {
     autoplayNext,
@@ -2483,6 +2484,11 @@ function nudgeInlineVideo() {
     });
 }
 function onDragStart(event: PointerEvent, deferred = false) {
+    // The top of the screen is the phone's own pull-down.
+    if (event.pointerType !== "mouse" && !swipeMayStartAt(event.clientY, safeAreaTop())) {
+        dragStartY = null;
+        return;
+    }
     dragStartY = event.clientY;
     dragLastY = event.clientY;
     dragLastTime = event.timeStamp;
