@@ -472,8 +472,8 @@ function pressOnPicture(event: PointerEvent): boolean {
         document.fullscreenElement ??
         (document as Document & { webkitFullscreenElement?: Element | null })
             .webkitFullscreenElement;
-    if (stage && fullscreen && (stage.contains(fullscreen) || fullscreen.contains(stage)))
-        return false;
+    // Only a full-screen player inside the picture: the web now-playing screen goes full screen itself, around it.
+    if (stage && fullscreen && stage.contains(fullscreen)) return false;
     return !(event.target instanceof Element && event.target.closest(CONTROL_SELECTOR));
 }
 
