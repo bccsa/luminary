@@ -370,14 +370,11 @@ class Database extends Dexie {
         return await this.luminaryInternals.put({ id: key, value: value }, key);
     }
 
-    getLuminaryInternals(key: string): Promise<any> {
-        // eslint-disable-next-line no-async-promise-executor
-        return new Promise(async (resolve) => {
-            const _v: LuminaryInternals = (await this.luminaryInternals.get(
-                key,
-            )) as LuminaryInternals;
-            resolve(_v && _v.value);
-        });
+    async getLuminaryInternals(key: string): Promise<any> {
+        // Let read failures reject the caller's startup/sync operation instead of
+        // leaving an outer promise pending after an async executor throws.
+        const row = (await this.luminaryInternals.get(key)) as LuminaryInternals | undefined;
+        return row?.value;
     }
 
     /**
