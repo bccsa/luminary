@@ -10,7 +10,6 @@ import { useRouter } from "vue-router";
 import PrivacyPolicyModal from "@/components/navigation/PrivacyPolicyModal.vue";
 import SearchModal from "@/components/navigation/SearchModal.vue";
 import MobileMenu from "@/components/navigation/MobileMenu.vue";
-import ProfileMenu from "@/components/navigation/ProfileMenu.vue";
 import { useMobileChromeAutoHide } from "@/composables/useMobileChromeAutoHide";
 import { useDismissKeyboardOnTouch } from "@/composables/useDismissKeyboardOnTouch";
 import { useKeyboardOpen } from "@/composables/useKeyboardOpen";
@@ -244,11 +243,6 @@ onErrorCaptured((err) => {
         >
             <MobileMenu class="w-full border-t-2 border-t-zinc-100/25 dark:border-t-slate-700/50" />
         </div>
-
-        <!-- The mobile menu's right-hand side panel (opened by the "Menu" tab above, pure CSS).
-             It sits here, outside the transformed wrapper, because a transformed ancestor would
-             trap its `fixed` panel inside the bottom bar. -->
-        <ProfileMenu trigger="panel" />
 
         <!-- Privacy Policy Modal for authentication flow -->
         <PrivacyPolicyModal
