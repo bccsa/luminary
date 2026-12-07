@@ -38,12 +38,12 @@ import { getNavigationItems } from "./navigationItems";
 import { useSearchOverlay } from "@/composables/useSearchOverlay";
 import { useAppUpdate } from "@/composables/useAppUpdate";
 
-type Trigger = "avatar" | "bars" | "sidebar";
+type Trigger = "avatar" | "bars" | "sidebar" | "panel";
 type Props = {
     trigger?: Trigger;
 };
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
     trigger: "avatar",
 });
 
@@ -57,9 +57,16 @@ const forceReauthOnNextLogin = ref(true);
 const menuOpen = ref(false);
 const isMounted = ref(false);
 
-// The side panel opens and closes with CSS only:  `menuOpen` is just kept in sync with the
-// checkbox (v-model) so the trigger icon and the existing `close()` calls keep working.
-const toggleId = `profile-menu-${useId()}`;
+// The side panel opens and closes with CSS only: a hidden checkbox (this id) holds the state,
+// the trigger and the close toggle/backdrop are <label>s pointing at it, and the panel
+// slides in through Tailwind's `peer-checked:`. `menuOpen` is just kept in sync with the
+// checkbox (v-model) so the existing `close()` calls keep working.
+// The mobile menu is split in two so it also works with JavaScript off and is never trapped
+// inside the transformed bottom-bar wrapper: `trigger="bars"` renders only the "Menu" tab label
+// (MobileMenu.vue) and `trigger="panel"` renders the checkbox + panel (App.vue, outside the
+// wrapper). Both point at the one static id below, which is why it is not generated.
+const uid = useId();
+const toggleId = props.trigger === "avatar" ? `profile-menu-${uid}` : "mobile-menu-toggle";
 const close = () => (menuOpen.value = false);
 
 onMounted(() => {
@@ -321,42 +328,40 @@ const sidebarNavigation = computed(() =>
 
     <!-- Trigger: bars + "Menu" tab on the mobile bottom bar (matches the other tabs) -->
     <label
-        v-else
+        v-else-if="trigger === 'bars'"
         :for="toggleId"
         role="button"
         tabindex="0"
         name="profile-menu-btn"
         aria-label="Open user menu"
         class="flex min-w-0 flex-1 basis-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-0.5 py-1"
-        @keydown.enter.space.prevent="menuOpen = !menuOpen"
+        @keydown.enter.space.prevent="($event.currentTarget as HTMLElement).click()"
     >
-        <component
-            :is="menuOpen ? Bars3IconSolid : Bars3Icon"
-            :class="[
-                'h-6 w-6',
-                menuOpen
-                    ? 'text-yellow-600 dark:text-yellow-500'
-                    : 'text-zinc-400 dark:text-slate-200',
-            ]"
+        <!-- Open/closed look comes from the checkbox via :has(), not from script. -->
+        <Bars3Icon
+            class="h-6 w-6 text-zinc-400 dark:text-slate-200 [body:has(#mobile-menu-toggle:checked)_&]:hidden"
+        />
+        <Bars3IconSolid
+            class="hidden h-6 w-6 text-yellow-600 dark:text-yellow-500 [body:has(#mobile-menu-toggle:checked)_&]:block"
         />
         <span
-            :class="[
-                'max-w-full truncate text-xs font-medium tracking-tight',
-                menuOpen
-                    ? 'text-yellow-700 dark:text-yellow-400'
-                    : 'text-zinc-600 dark:text-slate-100',
-            ]"
+            class="max-w-full truncate text-xs font-medium tracking-tight text-zinc-600 dark:text-slate-100 [body:has(#mobile-menu-toggle:checked)_&]:text-yellow-700 dark:[body:has(#mobile-menu-toggle:checked)_&]:text-yellow-400"
         >
             {{ menuLabel }}
         </span>
     </label>
 
-    <!-- Slide-in panel (avatar + bars triggers only), pure CSS. Teleported to <body> because the
-         mobile menu sits inside a transformed wrapper (App.vue), which would otherwise trap a
-         `fixed` panel inside the bottom bar. The wrapper div keeps `peer` from reaching other
-         instances' panels. -->
-    <Teleport v-if="isMounted && trigger !== 'sidebar'" to="body">
-        <div :class="trigger === 'bars' ? 'lg:hidden' : ''">
+    <!-- Slide-in panel, pure CSS. The mobile-menu panel (trigger="panel") is rendered in place by
+         App.vue, outside the transformed bottom-bar wrapper, with no mount gate and no Teleport,
+         so it is in the HTML and works with JavaScript off. The avatar panel is still teleported
+         to <body> once mounted. The wrapper div keeps `peer` from reaching other instances'
+         panels. -->
+    <Teleport
+        v-if="trigger === 'panel' || (trigger === 'avatar' && isMounted)"
+        to="body"
+        :disabled="trigger === 'panel'"
+    >
+        <div :class="trigger === 'avatar' ? '' : 'lg:hidden'">
             <input
                 :id="toggleId"
                 v-model="menuOpen"
@@ -634,7 +639,7 @@ const sidebarNavigation = computed(() =>
         </div>
     </Teleport>
 
-    <template v-if="isMounted">
+    <template v-if="isMounted && trigger !== 'bars'">
         <LanguageModal :isVisible="showLanguageModal" @close="showLanguageModal = false" />
         <ThemeSelectorModal :isVisible="showThemeSelector" @close="showThemeSelector = false" />
 
