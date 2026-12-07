@@ -1,19 +1,10 @@
 import { io, Socket } from "socket.io-client";
 import { ref } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import { AccessMap, accessMap } from "../permissions/permissions";
+import { accessMap } from "../permissions/permissions";
 import { config, SharedConfig } from "../config";
 import { reportBreadcrumb } from "../diagnostics";
-
-/**
- * Client configuration type definition
- */
-type ClientConfig = {
-    maxUploadFileSize: number;
-    /** Absent from servers that predate it. */
-    maxQueryLanguages?: number;
-    accessMap: AccessMap;
-};
+import { tuplePaginationSupported, type ClientConfig } from "../clientConfig";
 
 /**
  * Connection status as a Vue ref
@@ -30,6 +21,11 @@ export const maxUploadFileSize = useLocalStorage("maxUploadFileSize", 0);
  * 0 until the server has sent it (or when it predates the setting).
  */
 export const maxQueryLanguages = useLocalStorage("maxQueryLanguages", 0);
+
+/**
+ * Data sources advertised by the API for this session.
+ */
+export const dataSources = ref<string[]>([]);
 
 class SocketIO {
     private socket: Socket;
@@ -64,6 +60,7 @@ class SocketIO {
         });
 
         this.socket.on("disconnect", (reason: string) => {
+            tuplePaginationSupported.value = false;
             reportBreadcrumb(`Socket disconnected: ${reason}`, {
                 area: "socket",
                 op: "disconnect",
@@ -73,6 +70,7 @@ class SocketIO {
         });
 
         this.socket.on("connect_error", (err: Error & { data?: { type?: string } }) => {
+            tuplePaginationSupported.value = false;
             reportBreadcrumb(`Socket connect error: ${err.message}`, {
                 area: "socket",
                 op: "connect-error",
@@ -93,9 +91,11 @@ class SocketIO {
         // `"data"` and owns the persistence decision (see api/sync/liveSync.ts).
 
         this.socket.on("clientConfig", (c: ClientConfig) => {
+            tuplePaginationSupported.value = c.syncPagination === "timestamp-id-v1";
             if (c.maxUploadFileSize) maxUploadFileSize.value = c.maxUploadFileSize;
             if (c.maxQueryLanguages) maxQueryLanguages.value = c.maxQueryLanguages;
             if (c.accessMap) accessMap.value = c.accessMap;
+            dataSources.value = Array.isArray(c.dataSources) ? c.dataSources : [];
             reportBreadcrumb("Socket connected and configured", { area: "socket", op: "connect" });
             isConnected.value = true; // Only set isConnected after configuration has been received from the API
             this.stopForegroundReconnect();

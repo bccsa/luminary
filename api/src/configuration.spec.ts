@@ -1,15 +1,53 @@
-import configuration from "./configuration";
+import configuration, { DEFAULT_USER_ACTIVITY_LIMITS } from "./configuration";
 
 describe("configuration", () => {
     let originalEnv: NodeJS.ProcessEnv;
 
     beforeEach(() => {
         originalEnv = { ...process.env };
+        delete process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH;
+        delete process.env.USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH;
     });
 
     afterEach(() => {
         process.env = originalEnv;
     });
+
+    it("exposes the optional user-data configuration independently of the encryption key", () => {
+        delete process.env.DB_USERDATA_DATABASE;
+        delete process.env.USER_DATA_ID_SECRET;
+        expect(configuration().userData).toEqual({
+            database: undefined,
+            idSecret: undefined,
+            ...DEFAULT_USER_ACTIVITY_LIMITS,
+        });
+        process.env.DB_USERDATA_DATABASE = "luminary-user-data";
+        process.env.USER_DATA_ID_SECRET = "dedicated-secret";
+        process.env.ENCRYPTION_KEY = "different-secret";
+        expect(configuration().userData).toEqual({
+            database: "luminary-user-data",
+            idSecret: "dedicated-secret",
+            ...DEFAULT_USER_ACTIVITY_LIMITS,
+        });
+    });
+
+    it("loads activity limits from the environment when configuration is created", () => {
+        process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH = "1024";
+        process.env.USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH = "12000";
+        expect(configuration().userData).toMatchObject({
+            maxReferenceLength: 1024,
+            maxHighlightTextLength: 12000,
+        });
+    });
+
+    it.each(["", "0", "-1", "1.5", "not-a-number", "12chars", "Infinity", "9007199254740992"])(
+        "keeps default activity limits for invalid values: %s",
+        (value) => {
+            process.env.USER_ACTIVITY_MAX_REFERENCE_LENGTH = value;
+            process.env.USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH = value;
+            expect(configuration().userData).toMatchObject(DEFAULT_USER_ACTIVITY_LIMITS);
+        },
+    );
 
     it("should use default values when env vars are not set", () => {
         delete process.env.SYNC_TOLERANCE;

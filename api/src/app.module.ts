@@ -22,6 +22,12 @@ import { IdentityCacheService } from "./auth/identityCache.service";
 import { QueryRateLimiterService } from "./ratelimit/queryRateLimiter.service";
 import { ChangeRequestRateLimiterService } from "./ratelimit/changeRequestRateLimiter.service";
 import { SidecarRateLimiterService } from "./ratelimit/sidecarRateLimiter.service";
+import { UserDataDbService } from "./endpoints/userData/userDataDb.service";
+import { UserDataService } from "./endpoints/userData/userData.service";
+import { UserQueryService } from "./endpoints/userData/userQuery.service";
+import { UserChangeRequestService } from "./endpoints/userData/userChangeRequest.service";
+import { UserQueryController } from "./endpoints/userData/userQuery.controller";
+import { QueryRequestService } from "./endpoints/queryRequest.service";
 
 let winstonTransport: winston.transport;
 if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
@@ -60,12 +66,18 @@ if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
         AppController,
         ChangeRequestController,
         QueryController,
+        UserQueryController,
         FtsSearchController,
         StorageStatusController,
         EncoderConfigController,
         SidecarController,
     ],
     providers: [
+        UserDataDbService,
+        UserDataService,
+        UserQueryService,
+        UserChangeRequestService,
+        QueryRequestService,
         DbService,
         Socketio,
         S3Service,

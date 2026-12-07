@@ -12,7 +12,7 @@ import {
 } from "../texts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const seeds = path.resolve(here, "../../../../api/src/db/seedingDocs");
+const seeds = path.resolve(here, "../../../../api/src/db/seedingDocs/content");
 const read = (file: string) =>
     JSON.parse(readFileSync(path.join(seeds, file), "utf-8")).translations as Record<
         string,

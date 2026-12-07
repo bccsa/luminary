@@ -6,6 +6,24 @@ export type DatabaseConfig = {
     maxSockets: number;
 };
 
+export type UserActivityLimits = {
+    /** Maximum parent/content reference length. USER_ACTIVITY_MAX_REFERENCE_LENGTH (default 512). */
+    maxReferenceLength: number;
+    /** Maximum quoted highlight text length. USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH (default 10000). */
+    maxHighlightTextLength: number;
+};
+
+export const DEFAULT_USER_ACTIVITY_LIMITS: Readonly<UserActivityLimits> = {
+    maxReferenceLength: 512,
+    maxHighlightTextLength: 10000,
+};
+
+export type UserDataConfig = UserActivityLimits & {
+    database?: string;
+    /** Dedicated persistent identity key; back up and never rotate. */
+    idSecret?: string;
+};
+
 export type SyncConfig = {
     tolerance: number;
 };
@@ -134,6 +152,7 @@ export type SocketIoConfig = {
 };
 
 export type Configuration = {
+    userData?: UserDataConfig;
     s3?: S3Config;
     s3Audio?: AudioS3Config;
     database?: DatabaseConfig;
@@ -167,6 +186,12 @@ function rateLimitFromEnv(prefix: string, defaults: RateLimiterConfig): RateLimi
     };
 }
 
+/** Invalid optional limits retain their defaults instead of disabling validation. */
+function positiveIntegerFromEnv(name: string, fallback: number): number {
+    const value = Number(process.env[name]);
+    return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
 export default () =>
     ({
         database: {
@@ -174,6 +199,18 @@ export default () =>
             database: process.env.DB_DATABASE,
             maxSockets: parseInt(process.env.DB_MAX_SOCKETS, 10) || 512,
         } as DatabaseConfig,
+        userData: {
+            database: process.env.DB_USERDATA_DATABASE,
+            idSecret: process.env.USER_DATA_ID_SECRET,
+            maxReferenceLength: positiveIntegerFromEnv(
+                "USER_ACTIVITY_MAX_REFERENCE_LENGTH",
+                DEFAULT_USER_ACTIVITY_LIMITS.maxReferenceLength,
+            ),
+            maxHighlightTextLength: positiveIntegerFromEnv(
+                "USER_ACTIVITY_MAX_HIGHLIGHT_TEXT_LENGTH",
+                DEFAULT_USER_ACTIVITY_LIMITS.maxHighlightTextLength,
+            ),
+        } as UserDataConfig,
         sync: {
             tolerance: parseInt(process.env.SYNC_TOLERANCE, 10) || 1000,
         } as SyncConfig,
