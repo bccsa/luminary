@@ -20,7 +20,8 @@ import {
     subtractRanges,
 } from "./utils";
 import { trim } from "./trim";
-import { syncActive, syncList, syncListOf, syncTolerance, tuplePaginationSupported } from "./state";
+import { syncActive, syncList, syncListOf, syncTolerance } from "./state";
+import { tuplePaginationSupported } from "../../clientConfig";
 import { merge } from "./merge";
 import { getContentPublishDateCutoff, hasContentPublishDateCutoff } from "../../config";
 import { evictStaleBelowCutoff } from "../../db/retention";

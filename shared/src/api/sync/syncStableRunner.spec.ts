@@ -7,7 +7,8 @@ import { DeleteReason, DocType, type BaseDocumentDto } from "../../types";
 import { mangoCompile } from "../../util/MangoQuery/mangoCompile";
 import { accessMap } from "../../permissions/permissions";
 import { initSync, setCancelSync, sync } from "./sync";
-import { syncList, tuplePaginationSupported } from "./state";
+import { syncList } from "./state";
+import { tuplePaginationSupported } from "../../clientConfig";
 
 const post = (id: string, group = "g1", time = 10000): BaseDocumentDto => ({
     _id: id,

@@ -7,7 +7,7 @@ import { sync } from "./sync";
 import { syncLocalChanges, type SyncLocalChangesHandle } from "./syncLocalChanges";
 import type { SyncListEntry, SyncSource } from "./sync/types";
 import { reportError } from "../diagnostics";
-import { tuplePaginationSupported } from "./sync/state";
+import { tuplePaginationSupported } from "../clientConfig";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

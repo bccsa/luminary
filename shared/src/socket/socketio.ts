@@ -1,22 +1,10 @@
 import { io, Socket } from "socket.io-client";
 import { ref } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import { AccessMap, accessMap } from "../permissions/permissions";
+import { accessMap } from "../permissions/permissions";
 import { config, SharedConfig } from "../config";
 import { reportBreadcrumb } from "../diagnostics";
-import { tuplePaginationSupported } from "../api/sync/state";
-
-/**
- * Client configuration type definition
- */
-type ClientConfig = {
-    syncPagination?: string;
-    maxUploadFileSize: number;
-    /** Absent from servers that predate it. */
-    maxQueryLanguages?: number;
-    accessMap: AccessMap;
-    dataSources?: string[];
-};
+import { tuplePaginationSupported, type ClientConfig } from "../clientConfig";
 
 /**
  * Connection status as a Vue ref

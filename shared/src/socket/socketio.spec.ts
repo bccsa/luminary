@@ -7,6 +7,7 @@ import { db, initDatabase } from "../db/database";
 import { DocType } from "../types";
 import { accessMap } from "../permissions/permissions";
 import { initConfig } from "../config";
+import { tuplePaginationSupported } from "../clientConfig";
 import { ref } from "vue";
 import * as RestApi from "../api/RestApi";
 
@@ -195,6 +196,47 @@ describe("socketio", () => {
         await waitForExpect(() => {
             expect(dataSources.value).toEqual([]);
         });
+    });
+
+    it.each([
+        ["timestamp-id-v1", true],
+        [undefined, false],
+        ["timestamp-id-v2", false],
+    ])("negotiates syncPagination %s from the API response", async (syncPagination, supported) => {
+        // A previous connection must not enable tuple requests against an older API.
+        tuplePaginationSupported.value = true;
+        socketServer.on("connection", (socket) => {
+            socket.on("clientConfigReq", () => {
+                socket.emit("clientConfig", {
+                    accessMap: {},
+                    maxUploadFileSize: 1,
+                    ...(syncPagination ? { syncPagination } : {}),
+                });
+            });
+        });
+
+        getSocket({ reconnect: true });
+
+        await waitForExpect(() => {
+            expect(isConnected.value).toBe(true);
+            expect(tuplePaginationSupported.value).toBe(supported);
+        });
+    });
+
+    it("clears the negotiated pagination capability when disconnected", async () => {
+        socketServer.on("connection", (socket) => {
+            socket.emit("clientConfig", { syncPagination: "timestamp-id-v1" });
+        });
+        getSocket({ reconnect: true });
+        await waitForExpect(() => {
+            expect(isConnected.value).toBe(true);
+            expect(tuplePaginationSupported.value).toBe(true);
+        });
+
+        getSocket().disconnect();
+
+        expect(isConnected.value).toBe(false);
+        expect(tuplePaginationSupported.value).toBe(false);
     });
 
     // NOTE: the live-update persistence path (filter → retention gate → bulkPut) moved

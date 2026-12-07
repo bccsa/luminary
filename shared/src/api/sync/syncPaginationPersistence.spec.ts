@@ -7,7 +7,7 @@ import { UserActivityType, type BaseDocumentDto } from "../../types";
 import { mangoCompile } from "../../util/MangoQuery/mangoCompile";
 import { syncBatch } from "./syncBatch";
 import { setCancelSync } from "./sync";
-import { tuplePaginationSupported } from "./state";
+import { tuplePaginationSupported } from "../../clientConfig";
 import type { SyncListEntry, SyncOptions, SyncSource } from "./types";
 
 type Connection = Awaited<ReturnType<typeof openDatabase>>;

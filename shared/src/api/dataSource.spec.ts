@@ -9,7 +9,8 @@ import { dataSources, isConnected } from "../socket/socketio";
 import { createDataSource, type DataSourceHandle } from "./dataSource";
 import * as RestApi from "./RestApi";
 import { initSync, setCancelSync } from "./sync";
-import { syncList as defaultSyncList, syncActive, tuplePaginationSupported } from "./sync/state";
+import { syncList as defaultSyncList, syncActive } from "./sync/state";
+import { tuplePaginationSupported } from "../clientConfig";
 import type { HttpReq } from "./http";
 
 const changeRequestMock = vi.fn();

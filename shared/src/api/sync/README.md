@@ -6,6 +6,10 @@ The sync system provides an autonomous, incremental synchronization mechanism fo
 
 ## Stable timestamp/id pagination
 
+The API returns `syncPagination` in its `clientConfig` response to `clientConfigReq`.
+The socket transport stores this capability in the client-side `src/clientConfig.ts`
+module, which the sync runner reads without importing server code. Disconnects and
+connection errors reset the capability until the API responds again.
 When the API advertises `syncPagination: "timestamp-id-v1"`, the runner uses versioned
 companion indexes and orders pages by `updatedTimeUtc DESC, _id DESC`. Its request envelope
 is `syncPagination: { version: 1, after?: { updatedTimeUtc, id } }`; the API applies an exclusive
