@@ -59,6 +59,8 @@ const engine = vi.hoisted(() => ({
     videoNeedsStream: false,
     streamOffersVideo: false,
     waveformUrl: undefined as string | undefined,
+    /** The engine plays the sound alone only because the player is minimised. */
+    minimisedSound: false,
 }));
 
 vi.mock("@luminary-media-converter/player-web", async () => {
@@ -361,6 +363,9 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                     get waveformUrl() {
                         return engine.waveformUrl;
                     },
+                    get minimisedSound() {
+                        return engine.minimisedSound;
+                    },
                     player: engine.handle,
                     get inlineActive() {
                         return engine.inlineActive;
@@ -582,6 +587,18 @@ describe("MediaPlayer", () => {
 
             expect(engine.controller.setAngle).toHaveBeenCalledWith(AUDIO);
             expect(find(wrapper, "mediaPlayerAudio").attributes("aria-pressed")).toBe("true");
+        });
+
+        it("stays on Video while the engine plays the sound alone only because the player is minimised", async () => {
+            engine.minimisedSound = true;
+            try {
+                const wrapper = await playing();
+                await engine.controller.setAngle(AUDIO);
+                await flushPromises();
+                expect(find(wrapper, "mediaPlayerVideo").attributes("aria-pressed")).toBe("true");
+            } finally {
+                engine.minimisedSound = false;
+            }
         });
 
         it("switches back to the camera that was playing", async () => {

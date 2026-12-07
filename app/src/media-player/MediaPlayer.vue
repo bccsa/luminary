@@ -556,14 +556,17 @@ watch(
             startingAsAudio.value = false;
     },
 );
+/** The engine plays the sound alone only because the player is minimised: the Audio / Video choice stays as it was. */
+const minimisedSound = computed(() => engine.value?.minimisedSound === true);
 const reportedAudio = computed(
     () =>
         startingAsAudio.value ||
         (!!state.value &&
             (audioRequested.value ||
                 videoOffByChoice.value ||
-                state.value.isAudioOnly ||
-                state.value.activeAngleId === AUDIO_ONLY_ANGLE_ID)),
+                (!minimisedSound.value &&
+                    (state.value.isAudioOnly ||
+                        state.value.activeAngleId === AUDIO_ONLY_ANGLE_ID)))),
 );
 /**
  * A reload of the same item (a retry, a late key) starts from a blank state that names no angle until it has
