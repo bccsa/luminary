@@ -1,11 +1,8 @@
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { instanceToPlain, plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
-import {
-    UserActivityDto,
-    BaseUserActivityDto,
-    USER_ACTIVITY_DTO_CLASSES,
-} from "../dto/UserActivityDto";
+import { UserActivityDto, USER_ACTIVITY_DTO_CLASSES } from "../dto/UserActivityDto";
+import type { BaseUserActivityDto } from "../dto/BaseUserActivityDto";
 import { ChangeReqAckDto } from "../dto/ChangeReqAckDto";
 import { AckStatus, UserActivityType } from "../enums";
 import { UserDataDbService } from "./userDataDb.service";
