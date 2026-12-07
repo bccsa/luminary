@@ -141,7 +141,7 @@ describe("LuminaryPlayer browse panel", () => {
         expect(toggle().getAttribute("aria-expanded")).toBe("true");
         expect(
             [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent!.trim()),
-        ).toEqual(["Chapters", "Up next"]);
+        ).toEqual(["Chapters", "More"]);
         const rows = [...document.querySelectorAll(".lmpl-chapter")];
         expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual([null, "true"]);
         expect(rows[1]!.textContent).toContain("1:00");
@@ -162,7 +162,7 @@ describe("LuminaryPlayer browse panel", () => {
         await flushPromises();
         expect(
             [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent!.trim()),
-        ).toEqual(["Up next"]);
+        ).toEqual(["More in this category"]);
     });
 
     it("seeks to a tapped chapter and closes", async () => {
