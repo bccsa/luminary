@@ -238,10 +238,16 @@ describe("buildControlsHtml", () => {
             "media-time",
             "media-time-slider",
             "media-time",
+            "span",
         ]);
         expect(
             bottom.querySelector(".lmpl-actions-row .lmpl-remote media-fullscreen-button"),
         ).not.toBeNull();
+    });
+
+    it("has a LIVE mark beside the timeline, for the player to show in its place on a live stream", () => {
+        const mark = render().querySelector(".lmpl-timeline-row > .lmpl-live-label")!;
+        expect(mark.textContent).toBe("Live");
     });
 
     it("has a place for the chapter label above the timeline, hidden until the player has something to say", () => {

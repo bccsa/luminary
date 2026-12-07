@@ -1794,7 +1794,7 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                         </div>
                         <!-- Autoplay as the native player's card: its name and a switch, under the tools. -->
                         <div
-                            v-if="autoplay !== undefined"
+                            v-if="autoplay !== undefined && !isLive"
                             class="lmpl-afs-autoplaycard"
                             data-test="afsAutoplayCard"
                         >

@@ -320,6 +320,7 @@ function bottomBar(options: ControlsHtmlOptions, id: string, labels: ControlsHtm
         '<media-slider-value class="media-time-slider-value" type="pointer"></media-slider-value></div>' +
         "</media-slider-preview></media-time-slider>" +
         '<media-time class="lmpl-time" type="remaining" toggle></media-time>' +
+        `<span class="lmpl-live-label">${escapeHtml(labels.live)}</span>` +
         "</div>" +
         '<div class="lmpl-actions-row">' +
         volume(id, labels) +
@@ -350,6 +351,8 @@ export interface ControlsHtmlLabels {
     /** Names of the previous and next chapter buttons. */
     previousChapter: string;
     nextChapter: string;
+    /** Where the timeline would be, on a live stream. */
+    live: string;
 }
 
 const DEFAULT_LABELS: ControlsHtmlLabels = {
@@ -364,6 +367,7 @@ const DEFAULT_LABELS: ControlsHtmlLabels = {
     volumeDown: "Volume down",
     previousChapter: "Previous chapter",
     nextChapter: "Next chapter",
+    live: "Live",
 };
 
 /** Everything that sits inside `<media-controls>`, ids made unique with `id`. */

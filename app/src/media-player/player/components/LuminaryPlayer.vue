@@ -210,6 +210,7 @@ const controlsHtml = computed(() =>
             volumeDown: msg.value.volumeDown,
             previousChapter: msg.value.previousChapter,
             nextChapter: msg.value.nextChapter,
+            live: msg.value.live,
         },
         props.nowPlaying?.title
             ? { title: props.nowPlaying.title, subtitle: props.nowPlaying.subtitle }
@@ -880,7 +881,7 @@ function onControlsClick(event: MouseEvent): void {
     }
     if (event.target instanceof Element && event.target.closest("[data-autoplay-toggle]")) {
         closeBrowse();
-        autoplayOpen.value = props.autoplayNext !== undefined && isFullscreen.value;
+        autoplayOpen.value = autoplayShown.value && isFullscreen.value;
         return;
     }
     const chapterStep =
@@ -1765,6 +1766,11 @@ const hasBrowse = computed(() => chapters.value.length > 0 || (props.upNext?.len
 const browseOpen = ref(false);
 /** The Autoplay drawer, from the full-screen Autoplay button. */
 const autoplayOpen = ref(false);
+/** A live stream has no next item to carry on to, so it has no Autoplay button. */
+const autoplayShown = computed(
+    () =>
+        props.autoplayNext !== undefined && !state.value.live && state.value.duration !== Infinity,
+);
 const browsePanel = ref<InstanceType<typeof BrowsePanel> | null>(null);
 
 const currentChapter = computed(() => {
@@ -2379,7 +2385,7 @@ defineExpose({
             'lmpl-captions-on': !!state.activeSubtitleTrackId,
             'lmpl-has-thumbs': state.thumbnailsReady,
             'lmpl-has-browse': hasBrowse,
-            'lmpl-has-autoplay': autoplayNext !== undefined,
+            'lmpl-has-autoplay': autoplayShown,
             'lmpl-autoplay-off': autoplayNext === false,
             'lmpl-has-chapter-skip': chapterSkipShown,
             'lmpl-has-heading': !!nowPlaying?.title,
@@ -2389,6 +2395,7 @@ defineExpose({
             'lmpl-previewing': scrub !== null,
             'lmpl-is-busy': showsBusy,
             'lmpl-awaiting-duration': awaitingDuration,
+            'lmpl-live': state.live || state.duration === Infinity,
         }"
         :style="{
             '--lmpl-roster-h': `${rosterHeight}px`,
@@ -2652,7 +2659,7 @@ defineExpose({
                     @pick-upnext="pickUpNext"
                 />
                 <ChoiceSheet
-                    v-if="autoplayOpen && isFullscreen && autoplayNext !== undefined"
+                    v-if="autoplayOpen && isFullscreen && autoplayShown"
                     :title="msg.autoplay"
                     :close-label="msg.closeBrowse"
                     :rows="[{ label: msg.autoplay, checked: autoplayNext, toggle: true }]"

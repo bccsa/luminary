@@ -2120,7 +2120,8 @@ watch(
 const screenDownload = computed<VideoNowPlayingDownload | null>((before) => {
     const service = downloadsService.value;
     const shown = content.value;
-    if (!service || !shown) return null;
+    // A live stream cannot be downloaded.
+    if (!service || !shown || live.value) return null;
     const entry = service.entryFor(shown.parentId);
     if (!entry && !downloadable.value?.value) return null;
     const badge = service.badges.value.get(shown.parentId) ?? { state: "none" as const };

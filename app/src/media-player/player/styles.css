@@ -3384,6 +3384,22 @@
     }
 }
 
+/* A live stream has no timeline to seek along, in or out of fullscreen: a LIVE mark takes its place. */
+.lmpl-live-label {
+    display: none;
+}
+.lmpl-root.lmpl-live .lmpl-time-slider,
+.lmpl-root.lmpl-live .lmpl-time {
+    display: none;
+}
+.lmpl-root.lmpl-live .lmpl-live-label {
+    display: inline-block;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ff6b6b;
+}
+
 .lmpl-afs-live {
     font-weight: 700;
     letter-spacing: 0.08em;
