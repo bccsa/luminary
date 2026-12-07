@@ -1,9 +1,23 @@
+import type { LyricCue, LyricSpan } from "@luminary-media-converter/player-web";
+
 export {
     activeLyric,
     cuesToLyrics,
     lyricText,
     type LyricCue,
+    type LyricSpan,
 } from "@luminary-media-converter/player-web";
+
+/** Who to name above line `index`: its speaker, once the line before was someone else's or no one's. */
+export function speakerAbove(lines: readonly LyricCue[], index: number): string | undefined {
+    const speaker = lines[index]?.speaker;
+    return speaker && speaker !== lines[index - 1]?.speaker ? speaker : undefined;
+}
+
+/** A span's words are still to be sung at `time`: after an inline timestamp the clock has not reached. */
+export function spanAhead(span: LyricSpan, time: number | undefined): boolean {
+    return time !== undefined && span.at !== undefined && span.at > time;
+}
 
 /** How many lines of text out of view the lit line must be before the way back to it is offered. */
 export const LYRIC_ARROW_LINES = 3;

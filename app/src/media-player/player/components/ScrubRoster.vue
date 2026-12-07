@@ -2,6 +2,9 @@
 import { computed } from "vue";
 import type { ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import { rosterTileBox } from "../ui/scrubPreview";
+import type { WaveBar } from "../ui/waveform";
+import ScrubWaveform from "./ScrubWaveform.vue";
+import ThumbHashWash from "../../wash/ThumbHashWash.vue";
 
 /**
  * The strip of frames shown under the timeline while it is held: the stretch of the video around the
@@ -21,6 +24,13 @@ const props = defineProps<{
     bottom: number;
     /** A pinned roster: it takes the pointer (to be dragged). A press outside it closes it. */
     interactive?: boolean;
+    /** The sound's waveform over the frames, at their scale, blended in. */
+    waveBars?: WaveBar[] | null;
+    /** The strip's left edge and width, in px; the full width when omitted. */
+    left?: number;
+    stripWidth?: number;
+    /** The cover's ThumbHash, base64: a strip without frames lies on its wash, stretched end to end. */
+    wash?: string;
 }>();
 
 const pixelRatio = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
@@ -67,6 +77,9 @@ function frameStyle(cue: ThumbnailSpriteCue, tileWidth: number) {
 const rosterStyle = computed(() => ({
     bottom: `${props.bottom}px`,
     height: `${props.height}px`,
+    ...(props.stripWidth
+        ? { left: `${props.left ?? 0}px`, right: "auto", width: `${props.stripWidth}px` }
+        : {}),
 }));
 
 const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
@@ -79,10 +92,12 @@ const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
         :style="rosterStyle"
         :aria-hidden="interactive ? undefined : 'true'"
     >
+        <ThumbHashWash v-if="wash" :hash="wash" stretch class="lmpl-roster-wash" />
         <div
             v-for="tile in tiles"
             :key="tile.key"
             class="lmpl-roster-tile"
+            :class="{ 'lmpl-roster-tile-washed': wash && !tile.cue }"
             :style="tileStyle(tile)"
         >
             <div
@@ -91,6 +106,13 @@ const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
                 :style="frameStyle(tile.cue, tile.width ?? tileWidth)"
             ></div>
         </div>
+        <ScrubWaveform
+            v-if="waveBars?.length"
+            over-frames
+            :bars="waveBars"
+            :marker-x="markerX"
+            :height="height"
+        />
         <div class="lmpl-roster-vignette"></div>
         <div class="lmpl-roster-marker" :style="markerStyle"></div>
     </div>

@@ -31,6 +31,10 @@ const controllerMock = vi.hoisted(() => ({
     setMaxHeight: vi.fn(() => true),
     setQuality: vi.fn(),
 }));
+/** What the player's state says, for the watchers that read it; `undefined` is a player with none yet. */
+const playerStateMock = vi.hoisted(() => ({
+    current: undefined as undefined | Record<string, unknown>,
+}));
 const playMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 const pauseMock = vi.hoisted(() => vi.fn());
 const enterFullscreenMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -75,6 +79,9 @@ vi.mock("@luminary-media-converter/player-web", async () => {
             ],
             setup(_props, { expose }) {
                 expose({
+                    get state() {
+                        return playerStateMock.current;
+                    },
                     controller: controllerMock,
                     seek: seekMock,
                     play: playMock,
@@ -95,6 +102,10 @@ vi.mock("@/composables/useBucketInfo", () => ({
 }));
 // The app's player UI re-exports the mocked engine's stand-ins.
 vi.mock("@/media-player/player", () => import("@luminary-media-converter/player-web"));
+vi.mock("@/media-player/player/components/LuminaryPlayer.vue", async () => ({
+    __esModule: true,
+    default: (await import("@luminary-media-converter/player-web")).LuminaryPlayer,
+}));
 
 vi.mock("luminary-shared", async (importOriginal) => ({
     ...(await importOriginal<typeof import("luminary-shared")>()),
@@ -222,6 +233,14 @@ describe("MediaPlayerWrapper", () => {
         });
     });
 
+    it("offers the waveform file beside the master", async () => {
+        const wrapper = await mountPlayer();
+
+        expect(stub(wrapper).props("source").sidecars.waveform).toEqual({
+            url: "https://bucket.example.com/media/abc/waveform.json",
+        });
+    });
+
     it("offers English to a viewer in another language too: their chapters are the English ones", async () => {
         const wrapper = await mountPlayer({}, { language: "fr" });
 
@@ -291,6 +310,73 @@ describe("MediaPlayerWrapper", () => {
                 userDataSaverEnabled.value = true;
                 await flushPromises();
                 expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(360);
+            });
+
+            describe("the quality cap while minimised, and in full screen", () => {
+                const heights = [720, 480, 360, 240, 144];
+                const setFullscreen = async (on: boolean) => {
+                    const element = on ? document.body : null;
+                    Object.defineProperty(document, "fullscreenElement", {
+                        configurable: true,
+                        get: () => element,
+                    });
+                    document.dispatchEvent(new Event("fullscreenchange"));
+                    await flushPromises();
+                };
+                beforeEach(() => {
+                    playerStateMock.current = {
+                        qualities: heights.map((height) => ({ id: String(height), height })),
+                    };
+                    controllerMock.setMaxHeight.mockClear();
+                });
+                afterEach(async () => {
+                    playerStateMock.current = undefined;
+                    await setFullscreen(false);
+                });
+
+                it("drops to the lowest rendition when minimised, and back when opened", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await wrapper.setProps({ minimised: false });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(null);
+                });
+
+                it("lifts the minimised cap for full screen, and puts it back on leaving it", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await setFullscreen(true);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(null);
+                    await setFullscreen(false);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                });
+
+                it("in full screen, lifts the minimised cap only as far as Data Saver allows", async () => {
+                    userDataSaverEnabled.value = true;
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await setFullscreen(true);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(360);
+                });
+
+                it("never caps a player that goes full screen while open", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await setFullscreen(true);
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).not.toHaveBeenCalled();
+                    await setFullscreen(false);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                });
             });
 
             it("where the engine cannot cap in place, reloads in place to set or lift the cap", async () => {
@@ -723,6 +809,8 @@ describe("MediaPlayerWrapper", () => {
                 masterUrl: ABSOLUTE,
                 keyHex: undefined,
                 maxHeightInPlace: true,
+                // The viewer's language, so playback starts on the view for it.
+                preferredAudioLanguages: ["en"],
                 bandwidthEstimate: 1_000_000,
                 sidecars: {
                     chapters: [
@@ -731,6 +819,7 @@ describe("MediaPlayerWrapper", () => {
                     thumbnails: {
                         url: "https://bucket.example.com/media/abc/thumbnails/thumbnails.vtt",
                     },
+                    waveform: { url: "https://bucket.example.com/media/abc/waveform.json" },
                 },
             });
         });

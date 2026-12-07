@@ -39,6 +39,7 @@ export type EncoderConfigResponseDto = {
     byteRange?: boolean;
     byteRangeMaxFileSizeMB?: number;
     audioByteRangeMaxFileSizeMB?: number;
+    byteRangeBlockSeconds?: number;
 };
 
 /**
@@ -167,6 +168,15 @@ export class EncoderConfigController {
             );
         }
 
+        // These are the bucket's own long-lived keys, the same for every editor who encodes
+        // into it, so this line is the only record of who has held them if one leaks.
+        this.logger.info("Encoder credentials handed out", {
+            userId: userDetails.userId,
+            bucketId,
+            bucket: bucket.name,
+            ...(parentId && { parentId }),
+        });
+
         // The encoder takes host, port and TLS as separate fields; we store one URL.
         // Split the same way S3Service does, so both reach the same endpoint.
         const url = new URL(credentials.endpoint);
@@ -194,6 +204,12 @@ export class EncoderConfigController {
                 byteRangeMaxFileSizeMB: settings.chunkSizeMB,
                 audioByteRangeMaxFileSizeMB: settings.chunkSizeMB,
             }),
+            // 0 is sent too, since it turns blocks off where absent leaves the encoder's
+            // default; blocks only apply to byte-range output.
+            ...(settings.byteRange !== false &&
+                settings.blockSeconds != null && {
+                    byteRangeBlockSeconds: settings.blockSeconds,
+                }),
         };
     }
 }
