@@ -557,7 +557,7 @@ describe("useRecommendations viewed content", () => {
             affinityProfile.value = previousProfile;
             appLanguageIdsAsRef.value = previousLanguages;
             appSyncedLanguageIdsAsRef.value = previousSyncedLanguages;
-            await shared.db.userActivity.clear();
+            await (await getUserActivitySource()).db.docs.clear();
             await shared.db.docs.bulkDelete([
                 tagTitleDoc._id,
                 unviewedTagMatch._id,

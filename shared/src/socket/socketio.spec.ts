@@ -1,7 +1,13 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, afterEach, vi, afterAll, beforeAll } from "vitest";
 import waitForExpect from "wait-for-expect";
-import { dataSources, getSocket, isConnected, maxQueryLanguages, maxUploadFileSize } from "./socketio";
+import {
+    dataSources,
+    getSocket,
+    isConnected,
+    maxQueryLanguages,
+    maxUploadFileSize,
+} from "./socketio";
 import { Server } from "socket.io";
 import { db, initDatabase } from "../db/database";
 import { DocType } from "../types";
@@ -142,18 +148,29 @@ describe("socketio", () => {
         });
 
         getSocket().disconnect();
-        foregroundDocument();
+        let disconnected = false;
+        const onDisconnect = () => {
+            disconnected = true;
+        };
+        getSocket().on("disconnect", onDisconnect);
+        try {
+            foregroundDocument();
+            await waitForExpect(() => {
+                expect(connectionCount).toEqual(1);
+                // isConnected is already false during the handshake; wait for the
+                // disconnect event that releases the pending foreground retry.
+                expect(disconnected).toBe(true);
+                expect(isConnected.value).toEqual(false);
+            });
 
-        await waitForExpect(() => {
-            expect(connectionCount).toEqual(1);
-            expect(isConnected.value).toEqual(false);
-        });
-
-        foregroundDocument();
-        await waitForExpect(() => {
-            expect(connectionCount).toEqual(2);
-            expect(isConnected.value).toEqual(true);
-        });
+            foregroundDocument();
+            await waitForExpect(() => {
+                expect(connectionCount).toEqual(2);
+                expect(isConnected.value).toEqual(true);
+            });
+        } finally {
+            getSocket().off("disconnect", onDisconnect);
+        }
     });
 
     it("can receive and apply a clientConfig message from the server", async () => {

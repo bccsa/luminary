@@ -25,7 +25,13 @@ import {
     type PostDto,
     type TagDto,
 } from "../types";
-import { db, getDbVersion, initDatabase, onDocsDeletedByCommand, openDatabase } from "../db/database";
+import {
+    db,
+    getDbVersion,
+    initDatabase,
+    onDocsDeletedByCommand,
+    openDatabase,
+} from "../db/database";
 import { syncList } from "../api/sync/state";
 import { accessMap } from "../permissions/permissions";
 import { isConnected } from "../socket/socketio";

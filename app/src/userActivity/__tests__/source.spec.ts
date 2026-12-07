@@ -24,6 +24,7 @@ import {
     userActivityVersion,
 } from "../store";
 import { loadHighlightQueriesFor } from "@/recommendation/highlightStore";
+import { mockEnglishContentDto } from "@/tests/mockdata";
 
 type MockProfile = { iss: string; sub: string };
 const authState = vi.hoisted(() => ({
@@ -77,6 +78,7 @@ describe("activity source lifecycle", () => {
         isConnected.value = false;
         dataSources.value = [];
         localStorage.removeItem("userActivityPassagesMigrated");
+        localStorage.removeItem("seenArticleIds");
         await db.userActivity.clear();
         await db.luminaryInternals.delete("highlights");
         await clearLocalUserActivity();

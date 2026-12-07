@@ -69,7 +69,7 @@ export type RetentionEntry = {
  */
 export type DocDeletedByCommand = {
     docId: Uuid;
-    docType: DocType;
+    docType: BaseDocumentDto["type"];
     deleteReason: DeleteReason;
     parentId?: Uuid;
     parentType?: DocType;

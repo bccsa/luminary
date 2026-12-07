@@ -33,7 +33,8 @@ export function useUserActivityWithState(type: ActivityEntry["type"] | "all"): {
         userActivityVersion,
         async () => {
             const current = ++generation;
-            const result = type === "all" ? await getAllUserActivity() : await getUserActivity(type);
+            const result =
+                type === "all" ? await getAllUserActivity() : await getUserActivity(type);
             if (current === generation) {
                 rows.value = result;
                 loaded.value = true;

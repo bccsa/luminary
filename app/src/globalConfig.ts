@@ -11,7 +11,7 @@ import {
 } from "luminary-shared";
 import { computed, ref, watch, watchEffect, type WatchStopHandle } from "vue";
 import { loadFallbackImageUrls } from "./util/loadFallbackImages";
-import { migrateSeenToUserActivity, migrateUserActivityOnStartup } from "./userActivity/migrate";
+import { migrateUserActivityOnStartup } from "./userActivity/migrate";
 import { startContentProgressMirror } from "./userActivity/fromContentProgress";
 import { pruneUserActivityTombstones } from "./userActivity/store";
 import { setBootStage } from "./bootDiagnostics";
@@ -549,10 +549,6 @@ export const initUserActivity = () => {
     // Reading history is taken from the continue-reading store, so the mirror has to be
     // listening before anything can scroll.
     startContentProgressMirror();
-
-    void migrateSeenToUserActivity().catch((err) =>
-        console.error("Seen ids migration failed:", err),
-    );
 
     // The source opens before auth connects the socket; retry unresolved legacy content online.
     watch(

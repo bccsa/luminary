@@ -188,8 +188,9 @@ describe("ActivityAll", () => {
                 type: "highlighted",
                 contentId: mockEnglishContentDto._id,
                 parentId: mockEnglishContentDto.parentId,
+                range: range("a long passage ".repeat(40)),
             },
-            { ranges: [range("a long passage ".repeat(40))] },
+            { range: range("a long passage ".repeat(40)) },
         );
 
         const wrapper = mount(ActivityAll);

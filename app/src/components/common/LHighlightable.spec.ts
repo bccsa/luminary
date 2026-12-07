@@ -13,10 +13,9 @@ import { setActivePinia } from "pinia";
 import { createTestingPinia } from "@pinia/testing";
 import LHighlightable from "./LHighlightable.vue";
 import * as luminaryShared from "luminary-shared";
-import { db } from "luminary-shared";
+import * as activityStore from "@/userActivity/store";
 import { ShareKey } from "@/build-time/contracts/share/token";
 import type { ShareService } from "@/build-time/contracts/share/contract";
-import * as activityStore from "@/userActivity/store";
 
 // Mock teleport to render in place
 vi.mock("vue", async (importOriginal) => {
@@ -417,10 +416,17 @@ describe("LHighlightable", () => {
 
     it("shares the selection through the OS share sheet where there is one", async () => {
         const share = vi.fn().mockResolvedValue("shared");
-        const wrapper = mountHighlightable("native-share-test", "Test Article", undefined, true, {
-            shareService: { isAvailable: () => true, canShareFiles: () => false, share },
-            shareUrl: "https://example.org/test-article",
-        });
+        const wrapper = mountHighlightable(
+            "native-share-test",
+            "test-post-1",
+            "Test Article",
+            undefined,
+            true,
+            {
+                shareService: { isAvailable: () => true, canShareFiles: () => false, share },
+                shareUrl: "https://example.org/test-article",
+            },
+        );
         await vi.advanceTimersByTimeAsync(50);
 
         const textNode = wrapper.find(".prose").element.querySelector("p")!.firstChild!;
@@ -693,7 +699,7 @@ describe("LHighlightable", () => {
         const marks = (wrapper: ReturnType<typeof mount>) =>
             wrapper.findAll("mark[data-highlight]").map((m) => m.text());
 
-        it("widens a slipped selection to whole words and saves one highlighted row per passage", async () => {
+        it("widens a slipped selection to whole words and saves one row per passage", async () => {
             const wrapper = await mountWith();
             await select(wrapper, "ome", "highl");
 
@@ -838,10 +844,9 @@ describe("LHighlightable", () => {
 
             const menu = () => document.body.querySelector<HTMLElement>(".fixed.z-50")!;
             const tapHighlight = async () => {
-                const wrapper = await mountWith({
-                    ranges: [{ start: 5, end: 16, color: "blue", text: "highlighted" }],
-                    updatedAt: 1,
-                });
+                const wrapper = await mountWith([
+                    { start: 5, end: 16, color: "blue", text: "highlighted" },
+                ]);
                 (wrapper.find("mark[data-highlight]").element as HTMLElement).click();
                 await settle(300);
                 return wrapper;
@@ -930,10 +935,9 @@ describe("LHighlightable", () => {
             });
 
             it("selects the whole highlight and opens its menu", async () => {
-                const wrapper = await mountWith({
-                    ranges: [{ start: 5, end: 16, color: "blue", text: "highlighted" }],
-                    updatedAt: 1,
-                });
+                const wrapper = await mountWith([
+                    { start: 5, end: 16, color: "blue", text: "highlighted" },
+                ]);
 
                 (wrapper.find("mark[data-highlight]").element as HTMLElement).click();
                 await settle(300);
@@ -945,10 +949,9 @@ describe("LHighlightable", () => {
             });
 
             it("removes the highlight from that menu", async () => {
-                const wrapper = await mountWith({
-                    ranges: [{ start: 5, end: 16, color: "blue", text: "highlighted" }],
-                    updatedAt: 1,
-                });
+                const wrapper = await mountWith([
+                    { start: 5, end: 16, color: "blue", text: "highlighted" },
+                ]);
 
                 (wrapper.find("mark[data-highlight]").element as HTMLElement).click();
                 await settle(300);
@@ -961,10 +964,9 @@ describe("LHighlightable", () => {
             });
 
             it("opens nothing for a tap on text without a highlight", async () => {
-                const wrapper = await mountWith({
-                    ranges: [{ start: 5, end: 16, color: "blue", text: "highlighted" }],
-                    updatedAt: 1,
-                });
+                const wrapper = await mountWith([
+                    { start: 5, end: 16, color: "blue", text: "highlighted" },
+                ]);
 
                 (wrapper.find("p").element as HTMLElement).click();
                 await settle(300);
@@ -975,10 +977,9 @@ describe("LHighlightable", () => {
             });
 
             it("leaves a selection the reader is making alone", async () => {
-                const wrapper = await mountWith({
-                    ranges: [{ start: 5, end: 16, color: "blue", text: "highlighted" }],
-                    updatedAt: 1,
-                });
+                const wrapper = await mountWith([
+                    { start: 5, end: 16, color: "blue", text: "highlighted" },
+                ]);
                 const prose = wrapper.find(".prose").element;
                 const range = document.createRange();
                 range.selectNodeContents(prose);

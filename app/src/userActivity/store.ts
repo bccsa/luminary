@@ -122,23 +122,23 @@ export async function getAllUserActivity(): Promise<ActivityEntry[]> {
         .sort((a, b) => b.activityTimeUtc - a.activityTimeUtc);
 }
 
-/** Viewed posts used by recommendations; no local history exists during prerender. */
-export async function getViewedParentIds(): Promise<Set<Uuid>> {
-    try {
-        return new Set((await getAllUserActivity()).map(row => row.type === "viewed" ? row.parentId : undefined).filter((id): id is Uuid => !!id));
-    } catch {
-        return new Set();
-    }
+export async function hasUserActivity(activity: ActivityRef): Promise<boolean> {
+    const doc = await getSourceUserActivityDoc(userActivityId(activity));
+    return !!doc && !doc.deleted;
 }
 
-/** Keep an existing activity time stable when ensuring the activity exists. */
+/** Keep an existing activity's time stable when a view only needs to ensure it exists. */
 export async function ensureUserActivity(activity: ActivityRef): Promise<void> {
     if (!(await hasUserActivity(activity))) await recordUserActivity(activity);
 }
 
-export async function hasUserActivity(activity: ActivityRef): Promise<boolean> {
-    const doc = await getSourceUserActivityDoc(userActivityId(activity));
-    return !!doc && !doc.deleted;
+/** Viewed posts used by recommendations; no local history exists during prerender. */
+export async function getViewedParentIds(): Promise<Set<Uuid>> {
+    try {
+        return new Set((await getUserActivity("viewed")).map((row) => row.parentId));
+    } catch {
+        return new Set();
+    }
 }
 
 async function trimViewed(): Promise<void> {

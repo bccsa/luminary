@@ -66,7 +66,7 @@ const sections = computed(() => groupByActivityDate(entries.value, (e) => e.acti
                 <div class="flex flex-col gap-3">
                     <HighlightCard
                         v-for="entry in section.items"
-                        :key="`${entry.content._id}-${entry.range.start}`"
+                        :key="`${entry.content._id}-${entry.range.start}-${entry.range.end}`"
                         :content="entry.content"
                         :range="entry.range"
                         :excerpt="entry.excerpt"

@@ -1090,8 +1090,29 @@ describe("auth", () => {
     });
 
     describe("useAuth", () => {
-        it("refuses offline logout inside the auth function without changing credentials or activity", async () => {
+        async function signInForLogoutTest() {
             await loginWithProvider(providerA);
+            // Main keeps redirects pending until the callback succeeds; these tests
+            // exercise logging out of a completed session, rather than a pending login.
+            const user = {
+                access_token: "logout-test-token",
+                expired: false,
+                profile: { sub: "user-1" },
+            };
+            mockSigninRedirectCallback.mockResolvedValue(user);
+            mockGetUser.mockResolvedValue(user);
+            history.replaceState(null, "", "/?code=test-code&state=test-state");
+            await setupAuth(
+                {} as App<Element>,
+                {
+                    isReady: () => Promise.resolve(),
+                    replace: () => Promise.resolve(),
+                } as unknown as Router,
+            );
+        }
+
+        it("refuses offline logout inside the auth function without changing credentials or activity", async () => {
+            await signInForLogoutTest();
             isConnected.value = false;
             expect(await useAuth().logout()).toBe(false);
             expect(mockFlushActivity).not.toHaveBeenCalled();
@@ -1104,7 +1125,7 @@ describe("auth", () => {
         });
 
         it("keeps the session and data when the unsent warning is cancelled", async () => {
-            await loginWithProvider(providerA);
+            await signInForLogoutTest();
             mockFlushActivity.mockResolvedValue(false);
             const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
             expect(await useAuth().logout()).toBe(false);
@@ -1116,7 +1137,7 @@ describe("auth", () => {
         });
 
         it("clears activity before credentials only after the unsent warning is accepted", async () => {
-            await loginWithProvider(providerA);
+            await signInForLogoutTest();
             mockFlushActivity.mockResolvedValue(false);
             const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
             mockClearActivity.mockImplementation(async () => {
@@ -1131,7 +1152,7 @@ describe("auth", () => {
         });
 
         it("retains activity if connectivity is lost while flushing", async () => {
-            await loginWithProvider(providerA);
+            await signInForLogoutTest();
             mockFlushActivity.mockImplementation(async () => {
                 isConnected.value = false;
                 return false;
