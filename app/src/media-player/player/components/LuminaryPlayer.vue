@@ -2662,7 +2662,7 @@ defineExpose({
                     v-if="autoplayOpen && isFullscreen && autoplayShown"
                     :title="msg.autoplay"
                     :close-label="msg.closeBrowse"
-                    :rows="[{ label: msg.autoplay, checked: autoplayNext, toggle: true }]"
+                    :rows="[{ label: msg.autoplay, checked: autoplayNext === true, toggle: true }]"
                     @pick="emit('nowplayingaction', 'autoplay', autoplayNext ? 'off' : 'on')"
                     @close="autoplayOpen = false"
                 />
