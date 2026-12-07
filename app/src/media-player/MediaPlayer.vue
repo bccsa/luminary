@@ -2452,8 +2452,9 @@ function formatTime(seconds: number): string {
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+/** Shown only where the post shows its date, as its own page does. */
 const publishDate = computed(() =>
-    content.value?.publishDate
+    content.value?.publishDate && content.value.parentPublishDateVisible
         ? db.toDateTime(content.value.publishDate).toLocaleString(DateTime.DATE_MED)
         : "",
 );
