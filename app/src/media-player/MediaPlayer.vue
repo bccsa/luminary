@@ -5,6 +5,7 @@
  * menu, showing the picture or the cover with the transport; minimised, a bar riding on the menu. `MediaPlayerWrapper` stays mounted in the picture area for as long as an item
  * plays, so minimising never restarts it.
  */
+import { rememberHasVideo } from "@/media-player/videoParents";
 import { useEventListener } from "@vueuse/core";
 import {
     computed,
@@ -31,35 +32,59 @@ import {
     AUDIO_ONLY_ANGLE_ID,
     chapterIndexAt,
     chapterSegments,
-    type ThumbnailSpriteCue,
-    type Chapter,
-    type SleepTimerOption,
+} from "@luminary-media-converter/player-core";
+import type {
+    ThumbnailSpriteCue,
+    Chapter,
+    SleepTimerOption,
 } from "@luminary-media-converter/player-web";
+// Straight from their modules: the player's index also loads the web player, which the native app does not use.
+import AudioFullscreen from "@/media-player/player/components/AudioFullscreen.vue";
+import ScrubPicture from "@/media-player/player/components/ScrubPicture.vue";
+import ScrubRoster from "@/media-player/player/components/ScrubRoster.vue";
+import type { ScrubPosition } from "@/media-player/player/ui/audioFullscreen";
+import { chapterMask } from "@/media-player/player/ui/chapterBar";
+import { sidePanelsOpen } from "@/composables/sidePanelsOpen";
 import {
-    AudioFullscreen,
-    ScrubPicture,
-    ScrubRoster,
-    chapterMask,
     hasChapterSkip,
-    mergeMessages,
     nextChapterTime,
     previousChapterTime,
+    previousLeavesItem,
+    inFirstChapter,
+} from "@/media-player/player/ui/chapterSkip";
+import { mergeMessages } from "@/media-player/player/messages";
+import {
     rosterFineStep,
     rosterStep,
     rosterTileWidth,
     rosterTiles,
-    type ScrubPosition,
-} from "@/media-player/player";
+} from "@/media-player/player/ui/scrubPreview";
+import { StripSpin } from "@/media-player/player/ui/stripSpin";
+import { WAVE_TILE_PX, useWaveform, waveBars } from "@/media-player/player/ui/waveform";
+
 import { db, type ContentDto, type Uuid } from "luminary-shared";
 import { DateTime } from "luxon";
 import MediaPlayerWrapper from "@/media-player/MediaPlayerWrapper.vue";
 import type {
+    VideoDownloadAction,
     VideoMiniPlayerAction,
     VideoMiniPlayerBar,
     VideoNowPlayingAction,
+    VideoNowPlayingDownload,
     VideoNowPlayingScreen,
     VideoNowPlayingTexts,
 } from "@/build-time/contracts/video-player/contract";
+import { VideoPlayerKey } from "@/build-time/contracts/video-player/token";
+import { useDownloads } from "@/build-time/contracts/downloads/token";
+import type { DownloadBadge } from "@/build-time/contracts/downloads/contract";
+import { useNotificationStore } from "@/stores/notification";
+import { nowPlayingDownload } from "./downloadPlayback";
+import {
+    actOnPlayerNotice,
+    dismissPlayerNotice,
+    playerNotice,
+    showPlayerNotice,
+} from "./playerNotice";
 import LImage from "@/components/images/LImage.vue";
 import { useMobileChromeAutoHide } from "@/composables/useMobileChromeAutoHide";
 import { cmsLanguages, isMac } from "@/globalConfig";
@@ -75,15 +100,16 @@ import {
     thumbHashOf,
     thumbHashTint,
 } from "./coverImage";
-import { deviceOnline, offlineArtworkDataUrl } from "./cachedArtwork";
+import { deviceOnline, offlineCoverDataUrl, storedArtworkPath } from "./cachedArtwork";
 import ThumbHashWash from "./wash/ThumbHashWash.vue";
-import { usePlayerMessages } from "./usePlayerMessages";
+import { useKnownTexts, useNowPlayingDownloadTexts, usePlayerMessages } from "./usePlayerMessages";
+import { useAutoplayMode } from "./autoplayMode";
+import { safeAreaTop, swipeMayStartAt } from "./swipeZone";
 import { isNativeApp } from "@/util/inAppBrowser";
 import {
     autoplayNext,
     dataSaverLevel,
     dataSaverOn,
-    effectiveDataSaverLevel,
     subtitlePreference,
     subtitlesOnVideo,
 } from "@/globalConfig";
@@ -93,6 +119,7 @@ import { PlatformChromeKey } from "@/build-time/contracts/platform-chrome/token"
 import MediaPlayerChapters from "./MediaPlayerChapters.vue";
 import MediaPlayerMenu from "./MediaPlayerMenu.vue";
 import MediaPlayerVolume from "./MediaPlayerVolume.vue";
+import AppPromoSlot from "@/build-time/plugins/app-promo/AppPromoSlot.vue";
 import PlayerButton from "./PlayerButton.vue";
 import { mediaSourceFor } from "@/util/mediaSource";
 import { isYouTubeLink } from "@/util/youtube";
@@ -102,6 +129,7 @@ import { TIMELINE_SCRUB_IDLE_MS } from "./player/ui/timelineScrub";
 import MediaPlayerMenuItem from "./MediaPlayerMenuItem.vue";
 import MediaPlayerUpNext from "./MediaPlayerUpNext.vue";
 import { useUpNext } from "./useUpNext";
+import { moreNeighbours, type PlayerUpNextItem } from "./player/upNext";
 import { useNextUp } from "./useNextUp";
 import { useMediaPlayerShortcuts } from "./useMediaPlayerShortcuts";
 import { useSearchOverlay } from "@/composables/useSearchOverlay";
@@ -111,14 +139,18 @@ import {
     openMediaPlayer,
     expandMediaPlayer,
     mediaPlayerItem,
+    mediaPlayerOpening,
     mediaPlayerView,
     minimiseMediaPlayer,
     chosenAudio,
     opensAsAudio,
     sleepTimerDefault,
+    dataSaverOverride,
+    playbackDataSaverLevel,
 } from "./mediaPlayer";
 
-const { t, te } = useI18n();
+const { t } = useI18n();
+const { known, textOr } = useKnownTexts();
 const router = useRouter();
 
 /** The speeds every speed menu offers, the player's own included, so a speed set in one is ticked in the others. */
@@ -155,10 +187,96 @@ const sheetTab = ref<SheetTab | null>(null);
 /** The tag the Up next lists are narrowed to; it goes with the video, and the next one starts at All. */
 const upNextTag = ref<Uuid | null>(null);
 const upNext = useUpNext(content, upNextTag);
+
+const videoPlayerService = inject(VideoPlayerKey, undefined);
+const downloadsProvided = useDownloads();
+/**
+ * Downloads, where a service is there and the player plays them; without them nothing of downloads shows. The
+ * player's answer can arrive after this is set up, so it is followed as it changes.
+ */
+const downloadsService = computed(() =>
+    videoPlayerService?.playsDownloads ? downloadsProvided.value : undefined,
+);
+const autoplayWithDownloads = computed(() => useAutoplayMode(downloadsProvided.value));
+/** Which items autoplay carries on to; undefined without downloads, where it is any. */
+const autoplay = computed(() => (downloadsService.value ? autoplayWithDownloads.value : undefined));
 const { nextContents, nextUp, browseContents, browseUpNext } = useNextUp(
     upNext,
     () => content.value?.parentId,
+    () =>
+        autoplay.value?.mode.value === "downloaded"
+            ? downloadsService.value?.playableParentIds.value
+            : undefined,
 );
+/** The items up next for the player's own panel and strip, those on the device marked. */
+function markDownloaded(items: PlayerUpNextItem[], docs: ContentDto[]) {
+    const service = downloadsService.value;
+    const playable = service?.playableParentIds.value;
+    const badges = service?.badges.value;
+    if (!playable?.size && !badges?.size) return items;
+    return items.map((entry, i) => {
+        const doc = docs[i];
+        if (!doc) return entry;
+        const badge = badges?.get(doc.parentId);
+        const marked = badge && badge.state !== "none";
+        if (!playable?.has(doc.parentId) && !marked) return entry;
+        return {
+            ...entry,
+            ...(entry.current
+                ? {}
+                : { subtitle: downloadDetail(doc.parentId, badge) ?? entry.subtitle }),
+            ...(playable?.has(doc.parentId) ? { downloaded: true } : {}),
+            // The More list's mark: the same five states as the tiles' (#2690 board 4).
+            ...(marked ? { downloadBadge: badge.state } : {}),
+            ...(badge?.state === "progress" ? { downloadPercent: badge.percent } : {}),
+        };
+    });
+}
+const playerUpNext = computed(() => markDownloaded(browseUpNext.value, browseContents.value));
+/** A More row's line for an item with a download: "Video", "Audio · 3 of 8 chapters", "Downloading · 64%" (#2690). */
+function downloadDetail(parentId: Uuid, badge: DownloadBadge | undefined): string | undefined {
+    if (badge?.state === "progress")
+        return textOr("downloads.now_playing.more_downloading", "Downloading · {percent}%", {
+            percent: String(badge.percent),
+        }).replace("{percent}", String(badge.percent));
+    const entry = downloadsService.value?.entryFor(parentId);
+    if (!entry) return undefined;
+    const kind =
+        entry.selection.kind === "audio"
+            ? textOr("downloads.page.kind_audio", "Audio")
+            : textOr("downloads.page.kind_video", "Video");
+    const total = entry.chapters.length;
+    const done = new Set(
+        entry.units.filter((unit) => unit.state === "done").map((unit) => unit.unitId),
+    );
+    const held = entry.chapters.filter(
+        (c) => c.unitIds.length && c.unitIds.every((id) => done.has(id)),
+    ).length;
+    const part =
+        total && held < total
+            ? textOr("downloads.page.chapters", "{done} of {total} chapters", {
+                  done: String(held),
+                  total: String(total),
+              })
+                  .replace("{done}", String(held))
+                  .replace("{total}", String(total))
+            : undefined;
+    return [kind, part].filter(Boolean).join(" · ");
+}
+/** How many items up next are on the device, for the autoplay menu's "Downloaded only" line. */
+const downloadedAfter = computed(() => {
+    const playable = downloadsService.value?.playableParentIds.value;
+    if (!playable) return 0;
+    const here = content.value?.parentId;
+    return new Set(
+        browseContents.value
+            .map((doc) => doc?.parentId)
+            .filter((id) => id && id !== here && playable.has(id)),
+    ).size;
+});
+/** Autoplay has nothing to play next in its mode: the screen greys its row out with the reason. */
+const nothingNext = computed(() => !nextContents.value.length);
+const playerNextUp = computed(() => markDownloaded(nextUp.value, nextContents.value));
 /** Up next has had something to offer for this video: the tab stays while a new choice loads. */
 const hadUpNext = ref(false);
 watch(
@@ -493,6 +611,10 @@ const starting = computed(() => {
         duration.value === 0
     );
 });
+// The page's Play spinner stops once the player has set the item up, or failed to.
+watch([() => item.value?.content._id, starting], ([id, isStarting]) => {
+    if (id && id === mediaPlayerOpening.value && !isStarting) mediaPlayerOpening.value = null;
+});
 /**
  * The item's picture has drawn: time has moved while it plays. Until then the now-playing stage keeps the item's own
  * image over it, so neither black nor the last item's frame shows while the next one loads.
@@ -654,9 +776,13 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
     const instance = controller.value;
     if (!instance || !(duration.value > 0) || !(width > 0)) return null;
     const sample = instance.thumbnailAt(0);
-    if (!sample || !sample.w || !sample.h) return null;
+    const framed = !!sample?.w && !!sample.h;
+    // Without frames the strip still stands, its tiles dark, for the waveform over them.
+    if (!framed && !waveform.value) return null;
     const height = rosterHeightFor(width);
-    const tileWidth = rosterTileWidth(height, sample.w, sample.h, window.devicePixelRatio);
+    const tileWidth = framed
+        ? rosterTileWidth(height, sample!.w!, sample!.h!, window.devicePixelRatio)
+        : WAVE_TILE_PX;
     const tiles = rosterTiles(time, markerX, width, tileWidth, step, duration.value).map(
         (tile) => ({
             // A different step makes the same index a different slot, so the step is part of the identity.
@@ -664,10 +790,32 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
             left: tile.left,
             width: tile.width,
             time: tile.time,
-            cue: instance.thumbnailAt(tile.time),
+            cue: framed ? instance.thumbnailAt(tile.time) : null,
         }),
     );
-    return { tiles, tileWidth, height, markerX, time, step };
+    // The sound's waveform over the frames, at their own scale, so each bar stands over its moment.
+    const wave = waveform.value;
+    const timeline = engine.value?.playback?.timeline;
+    const bars =
+        wave && !live.value
+            ? waveBars(wave, {
+                  time,
+                  markerX,
+                  width,
+                  duration: duration.value,
+                  step,
+                  pxPerSecond: tileWidth / step,
+                  ...(timeline
+                      ? {
+                            toFull: (local: number) => timeline.toFull(local),
+                            fullDuration: timeline.fullDuration,
+                        }
+                      : {}),
+              })
+            : null;
+    // Without frames the strip lies on the cover's wash rather than bare tiles.
+    const wash = framed ? undefined : nowPlayingHash.value;
+    return { tiles, tileWidth, height, markerX, time, step, waveBars: bars, wash };
 }
 
 /**
@@ -676,9 +824,16 @@ function buildRoster(time: number, markerX: number, step: number, width = pictur
  */
 const nowPlayingScrub = ref<ScrubPosition | null>(null);
 /** The strip a tap on the now-playing timeline holds open, for slow scrubbing, as in full-screen. */
-const nowPlayingPin = ref<{ width: number; bottom: number; markerX: number } | null>(null);
+const nowPlayingPin = ref<{
+    width: number;
+    bottom: number;
+    markerX: number;
+    left: number;
+} | null>(null);
 const nowPlayingRoster = computed(() => {
-    if (audioMode.value || !state.value?.thumbnailsReady || nowPlayingScrub.value) return null;
+    if (nowPlayingScrub.value) return null;
+    // Sound alone shows the same strip: its frames when the item has them, else dark tiles under the wave.
+    if (!state.value?.thumbnailsReady && !(audioMode.value && waveStrip.value)) return null;
     const pin = nowPlayingPin.value;
     if (!pin) return null;
     const roster = buildRoster(
@@ -687,8 +842,18 @@ const nowPlayingRoster = computed(() => {
         rosterFineStep(duration.value),
         pin.width,
     );
-    return roster && { ...roster, bottom: pin.bottom };
+    return roster && { ...roster, bottom: pin.bottom, left: pin.left, width: pin.width };
 });
+
+/** The sound's loudness curve, drawn over the strip a tap on the now-playing timeline opens. */
+const waveform = useWaveform(computed(() => engine.value?.waveformUrl));
+const waveStrip = computed(() => !!waveform.value && !live.value && duration.value > 0);
+/** Sound alone has a strip to open: its frames, or the waveform over dark tiles. */
+const soundStrip = computed(() => !!state.value?.thumbnailsReady || waveStrip.value);
+/** The wide window's own sound screen is up over the card: the strip is drawn in it, not in the screen under it. */
+const overlayHoldsStrip = computed(() => audioFullscreen.value && !nowPlaying.value);
+/** The now-playing strip up: frames, or for sound alone without them dark tiles, under the waveform. */
+const nowPlayingStrip = computed(() => nowPlayingRoster.value);
 let nowPlayingStartX = 0;
 /** The frames up are the player's, which a tap on its bar opened and which it closes. */
 let heldByPlayer = false;
@@ -705,6 +870,7 @@ function onNowPlayingScrub(position: ScrubPosition | null) {
             width: position.width,
             bottom: position.bottom,
             markerX: position.markerX,
+            left: position.left ?? 0,
         };
         anchorPin(position.time);
         return;
@@ -793,6 +959,9 @@ interface RosterDrag {
 }
 /** The pinned frames being dragged: the slow, precise way through the video. */
 const rosterDrag = ref<RosterDrag | null>(null);
+/** A flick carries the frames on after the finger lifts; the video goes where they stop. */
+const rosterSpin = new StripSpin();
+onBeforeUnmount(() => rosterSpin.stop());
 /** How far a finger may wander and still be tapping a frame rather than dragging the strip. */
 const TAP_SLOP_PX = 10;
 
@@ -824,9 +993,7 @@ const heldRoster = computed(() => {
 });
 
 /** The pinned frames being dragged: the desktop strip over the picture, or the now-playing screen's. */
-const dragRoster = computed(() =>
-    nowPlayingPin.value ? nowPlayingRoster.value : heldRoster.value,
-);
+const dragRoster = computed(() => (nowPlayingPin.value ? nowPlayingStrip.value : heldRoster.value));
 
 /**
  * The time the frame over the picture is for: while the bar is held or the pinned frames are dragged, on
@@ -903,12 +1070,22 @@ const rosterEl = ref<HTMLElement | null>(null);
 /** A press anywhere but the bar or the frames puts the pinned frames away. */
 function onPressOutsideRoster(event: Event) {
     const target = event.target as Node | null;
-    if (target && (seekArea.value?.contains(target) || rosterEl.value?.contains(target))) return;
-    if ((target as Element | null)?.closest?.(".lmpl-afs-bar, .lmpl-afs-scrubzone")) return;
+    if (target && rosterEl.value?.contains(target)) return;
+    if (
+        (target && seekArea.value?.contains(target)) ||
+        (target as Element | null)?.closest?.(".lmpl-afs-bar, .lmpl-afs-scrubzone")
+    ) {
+        // The bar takes the video over: a spin left running would seek after it.
+        if (rosterSpin.stop()) rosterDrag.value = null;
+        return;
+    }
+    // A press on the picture mid-spin catches the spin there (onPictureDown), as one on the strip does.
+    if (rosterSpin.spinning && target && pictureEl.value?.contains(target)) return;
     unpinRoster();
     resumeFromScrub();
 }
 function unpinRoster() {
+    rosterSpin.stop();
     rosterPinned.value = false;
     nowPlayingPin.value = null;
     rosterDrag.value = null;
@@ -969,21 +1146,16 @@ watch([() => item.value?.content._id, expanded, audioMode], () => {
 const LOADED_VISIBLE_FRACTION = 0.006;
 const loadedShows = computed(() => loaded.value - progress.value > LOADED_VISIBLE_FRACTION);
 
-/** The last camera seen playing on this item, where Video returns to. */
-let videoAngleId: string | null = null;
-watch(
-    () => state.value?.activeAngleId,
-    (id) => {
-        if (id && id !== AUDIO_ONLY_ANGLE_ID) videoAngleId = id;
-    },
-);
-// Another item's camera is not one this item has: asked for, the switch to Video would do nothing.
-watch(
-    () => item.value?.content._id,
-    () => (videoAngleId = null),
-);
 const videoAngles = computed(
     () => state.value?.angles.filter((angle) => angle.id !== AUDIO_ONLY_ANGLE_ID) ?? [],
+);
+// What the stream offers is kept, so a download of the sound alone knows offline whether Video exists.
+watch(
+    () => [state.value?.lifecycle, videoAngles.value.length, engine.value?.playback] as const,
+    ([lifecycle, angles, playback]) => {
+        const parentId = content.value?.parentId;
+        if (parentId && lifecycle === "ready" && !playback) rememberHasVideo(parentId, angles > 0);
+    },
 );
 /** The cameras the now-playing screen offers, by the names the master gives them, with a capital ("Pulpit"). */
 const screenAngles = computed(() =>
@@ -997,8 +1169,12 @@ const screenAngles = computed(() =>
 const canSwitch = computed(
     () =>
         !!controller.value &&
-        !!state.value?.angles.some((angle) => angle.id === AUDIO_ONLY_ANGLE_ID) &&
-        videoAngles.value.length > 0,
+        ((!!state.value?.angles.some((angle) => angle.id === AUDIO_ONLY_ANGLE_ID) &&
+            videoAngles.value.length > 0) ||
+            // A download's master has no sound-only rendering; the platform turns its picture off in place instead.
+            (!!handle.value?.canTurnVideoOff && videoAngles.value.length > 0) ||
+            // A download of the sound alone: Video is offered, with a warning (or why not, offline) from the platform.
+            engine.value?.videoNeedsStream === true),
 );
 
 async function showAudio() {
@@ -1008,8 +1184,13 @@ async function showAudio() {
 
 /** The picture goes and the sound plays on, as the viewer's Audio does. */
 async function toSound() {
+    // The item was downloaded as sound: that copy plays, rather than the stream's sound.
+    if (engine.value?.downloadForSound?.()) {
+        videoOffByChoice.value = false;
+        return;
+    }
     if (audioMode.value) return;
-    // The picture goes and the sound plays on: nothing loads, so there is no gap.
+    // The picture goes and the sound plays on: nothing loads, so there is no gap either way, and no picture is fetched.
     if (handle.value?.canTurnVideoOff && state.value?.activeAngleId !== AUDIO_ONLY_ANGLE_ID) {
         videoOffByChoice.value = true;
         handle.value.setVideoOff?.(true);
@@ -1026,7 +1207,7 @@ async function toSound() {
 /** Strict plays the sound only: the picture is offered by turning Data Saver down to Light, once the viewer agrees. */
 const strictVideoAsk = ref(false);
 function requestVideo() {
-    if (effectiveDataSaverLevel.value === "strict") strictVideoAsk.value = true;
+    if (playbackDataSaverLevel.value === "strict") strictVideoAsk.value = true;
     else void showVideo();
 }
 function confirmStrictVideo() {
@@ -1035,13 +1216,25 @@ function confirmStrictVideo() {
     void showVideo();
 }
 
+/** Video was asked for from the sound angle and has not landed yet. */
+const videoPending = ref(false);
 async function showVideo() {
     chosenAudio.value = false;
     startingAsAudio.value = false;
-    // Data Saver went off while only the sound played: the picture comes back without its cap.
-    if (capLiftPending) {
-        capLiftPending = false;
-        engine.value?.liftDataSaverCap();
+    // Data Saver changed while only the sound played: the picture comes back under the cap now in force.
+    if (capSyncPending) {
+        capSyncPending = false;
+        engine.value?.syncDataSaverCap();
+    }
+    // A download of the sound alone has no picture to turn back on: the stream brings it, whatever turned it off.
+    if (engine.value?.streamForVideo?.()) {
+        audioRequested.value = false;
+        if (videoOffByChoice.value) {
+            videoOffByChoice.value = false;
+            handle.value?.setVideoOff?.(false);
+        }
+        if (isNativeApp() && !inlineVideo.value) await handle.value?.enterFullscreen();
+        return;
     }
     if (videoOffByChoice.value) {
         videoOffByChoice.value = false;
@@ -1051,11 +1244,21 @@ async function showVideo() {
     }
     const audioPending = audioRequested.value;
     audioRequested.value = false;
+    // The player's own return-to-video angle: also right for an item opened as sound, which no camera has played on,
+    // and after the audio language changed while only the sound played, which moves it to that language's picture.
     const target =
-        videoAngles.value.find((angle) => angle.id === videoAngleId)?.id ??
+        videoAngles.value.find((angle) => angle.id === state.value?.videoAngleId)?.id ??
         videoAngles.value.find((angle) => angle.isDefault)?.id ??
         videoAngles.value[0]?.id;
-    if ((audioMode.value || audioPending) && target) await controller.value?.setAngle(target);
+    if ((audioMode.value || audioPending) && target) {
+        // The sound plays on, under the cover, until the picture lands (#2702).
+        videoPending.value = true;
+        try {
+            await controller.value?.setAngle(target);
+        } finally {
+            videoPending.value = false;
+        }
+    }
     // Where the platform cannot draw the video in the page, the app shows it in its native
     // full-screen; the web shows it in the player.
     if (isNativeApp() && !inlineVideo.value) await handle.value?.enterFullscreen();
@@ -1064,32 +1267,36 @@ async function showVideo() {
 /**
  * Data Saver changed mid-play. Strict goes to sound exactly as the viewer's own Audio does (without counting as their
  * choice). Data Saver is a 360p cap, never a pinned rendition: Auto stays free beneath it and a quality the viewer
- * picks stands. Turning it on caps the next load, so nothing reloads now; turning it off lifts the cap by reloading
- * in place, and in sound waits for the picture to come back, as nothing shows it now.
+ * picks stands. Where the engine cannot move the cap in place it reloads in place, and in sound waits for the picture
+ * to come back, as nothing shows it now.
  */
-let capLiftPending = false;
-watch(effectiveDataSaverLevel, (level, before) => {
+let capSyncPending = false;
+watch(playbackDataSaverLevel, (level, before) => {
     if (!item.value) return;
     if (level === "strict") void toSound();
-    if (level !== "off" && before === "off") {
-        capLiftPending = false;
-    } else if (level === "off" && before !== "off") {
-        if (audioMode.value) capLiftPending = true;
-        else engine.value?.liftDataSaverCap();
-    }
+    if ((level === "off") === (before === "off")) return;
+    if (audioMode.value) capSyncPending = true;
+    else engine.value?.syncDataSaverCap();
 });
 watch(
     () => item.value?.content._id,
-    () => (capLiftPending = false),
+    () => (capSyncPending = false),
 );
+
+/**
+ * An item opening as sound where the platform turns the picture off in place: the stream loads as it is with its picture
+ * off, so no picture is fetched and Video later comes back with no reload and no gap in the sound.
+ */
+const soundInPlace = computed(() => startAudio.value && handle.value?.canTurnVideoOff === true);
 
 // The picture's off-switch belongs to the item it was used on; the next one starts as its own mode says.
 watch(
     () => item.value?.content._id,
     () => {
-        if (!videoOffByChoice.value) return;
-        videoOffByChoice.value = false;
-        handle.value?.setVideoOff?.(false);
+        const off = soundInPlace.value;
+        if (videoOffByChoice.value === off) return;
+        videoOffByChoice.value = off;
+        handle.value?.setVideoOff?.(off);
     },
 );
 
@@ -1117,14 +1324,43 @@ function skip(seconds: number) {
     holdScrubAt(target);
 }
 
-/** Only with chapters to move between, and never live; "next" is disabled in the last chapter. */
+/**
+ * Whenever a press does something: chapters to move between, or an item either side in More. Never live; "next" is
+ * disabled in the last chapter with nothing after it.
+ */
 const chapterSkipShown = computed(
-    () => hasChapterSkip(chapters.value) && timeKnown.value && !live.value,
+    () =>
+        (hasChapterSkip(chapters.value) ||
+            !!neighbours.value.previous ||
+            !!neighbours.value.next) &&
+        timeKnown.value &&
+        !live.value,
 );
 const nextChapter = computed(() => nextChapterTime(chapters.value, shownTime.value));
 
+/** Past the last chapter, or back from the very start, the chapter buttons go to the item beside this one in More. */
+const neighbours = computed(() =>
+    moreNeighbours(playerUpNext.value, autoplay.value?.mode.value === "downloaded"),
+);
+/** A button that would do nothing is disabled. */
+const previousStepUseful = computed(
+    () => !!neighbours.value.previous || !inFirstChapter(chapters.value, shownTime.value),
+);
+const nextStepUseful = computed(() => nextChapter.value !== null || !!neighbours.value.next);
+function stepItem(entry: PlayerUpNextItem | undefined) {
+    const doc = entry && browseContents.value.find((candidate) => candidate._id === entry.id);
+    if (doc) playNext(doc);
+}
+
 // From where the bar shows, as the skips, so presses in a row step chapter by chapter.
 function skipChapter(step: -1 | 1) {
+    if (step === 1 && nextChapter.value === null) return stepItem(neighbours.value.next);
+    if (
+        step === -1 &&
+        neighbours.value.previous &&
+        previousLeavesItem(chapters.value, shownTime.value)
+    )
+        return stepItem(neighbours.value.previous);
     const target =
         step === 1 ? nextChapter.value : previousChapterTime(chapters.value, shownTime.value);
     if (target === null) return;
@@ -1161,17 +1397,20 @@ function onRosterDown(event: PointerEvent) {
     if (!roster) return;
     (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
     pauseForScrub();
+    // A press that catches a spin carries on its drag rather than tapping a frame.
+    const caught = rosterSpin.press(event.clientX);
     rosterDrag.value = {
         startX: event.clientX,
         lastX: event.clientX,
         time: pinnedTime.value,
-        moved: false,
+        moved: caught,
     };
 }
 function onRosterMove(event: PointerEvent) {
     const drag = rosterDrag.value;
     const roster = dragRoster.value;
     if (!drag || !roster) return;
+    rosterSpin.move(event.clientX);
     // The strip follows the finger one-to-one, at a scale that does not change during the drag.
     const time = drag.time - (event.clientX - drag.lastX) / (roster.tileWidth / roster.step);
     rosterDrag.value = {
@@ -1188,6 +1427,11 @@ function onRosterMove(event: PointerEvent) {
 let pictureGesture: { x: number; y: number } | null = null;
 function onPictureDown(event: PointerEvent) {
     pictureGesture = null;
+    const drag = rosterDrag.value;
+    if (drag && rosterSpin.press(event.clientX)) {
+        rosterDrag.value = { ...drag, startX: event.clientX, lastX: event.clientX, moved: true };
+        return;
+    }
     if (audioMode.value || !state.value?.thumbnailsReady || !(duration.value > 0) || live.value)
         return;
     if ((event.target as Element | null)?.closest?.("button, a, input, select, textarea")) return;
@@ -1205,6 +1449,7 @@ function onPictureMove(event: PointerEvent) {
     pauseForScrub();
     rosterOpened = true;
     rosterPinned.value = true;
+    rosterSpin.press(event.clientX);
     rosterDrag.value = {
         startX: event.clientX,
         lastX: event.clientX,
@@ -1220,9 +1465,17 @@ function onPictureUp(event: PointerEvent) {
 function onRosterUp(event: PointerEvent) {
     const drag = rosterDrag.value;
     const roster = dragRoster.value;
-    rosterDrag.value = null;
     // A phone's browser may cancel a drag it takes over: where the strip had got to is still where the viewer went.
     const lifted = event.type === "pointerup" || (event.type === "pointercancel" && !!drag?.moved);
+    if (
+        drag &&
+        roster &&
+        lifted &&
+        drag.moved &&
+        spinRoster(drag.time, roster.tileWidth / roster.step)
+    )
+        return;
+    rosterDrag.value = null;
     if (!drag || !roster || !lifted) return resumeFromScrub();
     let target = drag.time;
     if (!drag.moved) {
@@ -1233,6 +1486,29 @@ function onRosterUp(event: PointerEvent) {
             (event.clientX - (box?.left ?? 0) - roster.markerX) / (roster.tileWidth / roster.step);
         target = Math.min(Math.max(0, target), Math.max(0, duration.value - 0.001));
     }
+    commitRoster(target);
+}
+
+/** Flicked frames run on from `from` and the video goes where they stop; false when they were not flicked. */
+function spinRoster(from: number, pxPerSecond: number): boolean {
+    const last = Math.max(0, duration.value - 0.001);
+    return rosterSpin.release(
+        (offset) => {
+            const drag = rosterDrag.value;
+            if (!drag) return false;
+            const time = Math.min(Math.max(0, from - offset / pxPerSecond), last);
+            rosterDrag.value = { ...drag, time };
+            return time > 0 && time < last;
+        },
+        () => {
+            const drag = rosterDrag.value;
+            rosterDrag.value = null;
+            if (drag) commitRoster(drag.time);
+        },
+    );
+}
+
+function commitRoster(target: number) {
     handle.value?.seek(target);
     anchorPin(target);
     holdScrubAt(target);
@@ -1335,7 +1611,9 @@ const barHash = computed(() => thumbHashOf(content.value));
 /** Under the wash (and the strip under the bar, which it does not reach), the wash's average colour. */
 const barFill = computed(() => (barTint.value ? { backgroundColor: barTint.value } : {}));
 /** The player busy, shown alike in the bar and the full player: the spinner standing in for play. */
-const playerBusy = computed(() => starting.value || swapping.value || stalled.value);
+const playerBusy = computed(
+    () => starting.value || swapping.value || stalled.value || videoPending.value,
+);
 const barCoverFailed = ref(false);
 /** The cover at the bar's left end, for sound and video alike: the post's own, else the app's stand-in, else a note. */
 const barCover = computed(() => {
@@ -1364,8 +1642,11 @@ const nativeBar = computed<VideoMiniPlayerBar | null>(() => {
     const shown = content.value;
     if (!nativeOwnsBar.value || !shown) return null;
     const hash = thumbHashOf(shown);
-    // Offline, native cannot reach the bucket: the cover goes as data, as on the now-playing screen.
-    const cover = deviceOnline.value ? barCover.value : (offlineArtwork.value ?? barCover.value);
+    // A download carries its own cover. Offline, native cannot reach the bucket: the cover goes as data, as on the
+    // now-playing screen.
+    const cover =
+        engine.value?.playback?.artworkUrl ??
+        (deviceOnline.value ? barCover.value : (offlineArtwork.value ?? barCover.value));
     return {
         title: shown.title,
         ...(shown.author ? { author: shown.author } : {}),
@@ -1383,13 +1664,13 @@ const nativeBarTexts = computed(() => ({
     close: t("media_player.close"),
     loading: t("video_player.loading"),
 }));
-/** Where the unseen bar is, for the platform to draw in; nothing while the keyboard has it away. */
+/** Where the unseen bar is, for the platform to draw in; nothing while the keyboard or a side panel has it away. */
 function sendBarFrame() {
     const player = handle.value;
     if (!player?.setMiniPlayerFrame) return;
     const element = bar.value;
     const box =
-        nativeOwnsBar.value && element && !keyboardOpen.value
+        nativeOwnsBar.value && element && !keyboardOpen.value && sidePanelsOpen.value === 0
             ? element.getBoundingClientRect()
             : null;
     player.setMiniPlayerFrame(
@@ -1426,7 +1707,7 @@ watch(
     },
     { immediate: true },
 );
-watch(keyboardOpen, () => void nextTick(sendBarFrame));
+watch([keyboardOpen, sidePanelsOpen], () => void nextTick(sendBarFrame));
 onMounted(() => window.addEventListener("resize", sendBarFrame));
 onBeforeUnmount(() => {
     window.removeEventListener("resize", sendBarFrame);
@@ -1500,16 +1781,28 @@ const screenArtwork = computed(() => {
         };
     return fallback ? { src: fallback } : null;
 });
-/** The cover as data while the device is offline, for the platform's screen; see `offlineArtworkDataUrl`. */
+/** The cover as data while the device is offline, for the platform's screen; see `offlineCoverDataUrl`. */
 const offlineArtwork = ref<string | undefined>(undefined);
 watch(
-    [deviceOnline, () => content.value?._id, coverBucketBaseUrl],
-    async ([online]) => {
-        offlineArtwork.value = undefined;
+    [
+        deviceOnline,
+        () => content.value?._id,
+        coverBucketBaseUrl,
+        () => storedArtworkPath(downloadsService.value, content.value),
+    ],
+    async ([online, id], before) => {
+        // Only another item drops the picture: one kept across a network change shows with no stand-in between.
+        if (id !== before?.[1]) offlineArtwork.value = undefined;
         const shown = content.value;
-        if (online || !shown) return;
-        const made = await offlineArtworkDataUrl(shown, coverBucketBaseUrl.value);
-        if (content.value?._id === shown._id && !deviceOnline.value) offlineArtwork.value = made;
+        if (!shown) return;
+        // A download's stored picture is read ahead while online, so it is in hand the moment the network goes.
+        if (online && !storedArtworkPath(downloadsService.value, shown)) return;
+        const made = await offlineCoverDataUrl(
+            downloadsService.value,
+            shown,
+            coverBucketBaseUrl.value,
+        );
+        if (content.value?._id === shown._id && made) offlineArtwork.value = made;
     },
     { immediate: true },
 );
@@ -1744,7 +2037,9 @@ const nativeScreenContent = computed<VideoNowPlayingScreen | null>(() => {
     if (!nativeScreen.value || !content.value) return null;
     // Offline, native cannot reach the bucket: the cover goes as data, and the poster falls back to it there.
     const online = deviceOnline.value;
-    const artworkUrl = online ? screenArtwork.value?.src : offlineArtwork.value;
+    const artworkUrl =
+        engine.value?.playback?.artworkUrl ??
+        (online ? screenArtwork.value?.src : offlineArtwork.value);
     return {
         title: content.value.title,
         ...(nowPlayingSubtitle.value ? { subtitle: nowPlayingSubtitle.value } : {}),
@@ -1760,18 +2055,160 @@ const nativeScreenContent = computed<VideoNowPlayingScreen | null>(() => {
         sleep: nativeSleep.value,
         ...(upNext.value.tags.length ? { upNextTags: upNext.value.tags } : {}),
         ...(upNextTag.value ? { upNextTag: upNextTag.value } : {}),
-        dataSaver: effectiveDataSaverLevel.value,
+        dataSaver: playbackDataSaverLevel.value,
         autoplay: autoplayNext.value,
+        ...(autoplay.value
+            ? {
+                  autoplayMode: autoplay.value.mode.value,
+                  autoplayModeLocked: autoplay.value.locked.value,
+                  autoplayDownloadedCount: downloadedAfter.value,
+              }
+            : {}),
+        ...(nothingNext.value ? { autoplayNothingNext: true } : {}),
+        ...(engine.value?.videoNeedsStream
+            ? { videoFrom: engine.value.streamOffersVideo ? "stream" : "unavailable" }
+            : {}),
+        ...(screenDownload.value ? { download: screenDownload.value } : {}),
+        ...(playerNotice.value
+            ? {
+                  notice: {
+                      id: playerNotice.value.id,
+                      text: playerNotice.value.text,
+                      ...(playerNotice.value.action
+                          ? { action: playerNotice.value.action.label }
+                          : {}),
+                      dismissible: true,
+                  },
+              }
+            : {}),
     };
 });
+
+// --- downloads on the platform's screen -------------------------------------------------------------
+
+/** Whether the item may be downloaded now, for the download tool. */
+const downloadable = computed(() => downloadsProvided.value?.eligibility(() => content.value));
+
 /**
- * A string the language has; left out otherwise, so the platform's own English shows rather than the bare key (a
- * key added before the server's language documents have it).
+ * The sheet's reading (a handful of small playlists) is done in the background so the sheet opens ready, but only once
+ * the item has loaded and settled, then when the phone is idle: it never competes with the video's own start.
  */
-const known = (key: string, params?: Record<string, string>): string | undefined =>
-    te(key) ? (params ? t(key, params) : t(key)) : undefined;
-/** A page string the language may not have yet: its English shows rather than the bare key. */
-const textOr = (key: string, english: string): string => (te(key) ? t(key) : english);
+const WARM_SHEET_AFTER_MS = 3000;
+watch(
+    () => {
+        const shown = content.value;
+        const service = downloadsService.value;
+        if (!shown || !service?.warmSheet || !service.network.value.online) return null;
+        if (state.value?.lifecycle !== "ready" || starting.value) return null;
+        return service.entryFor(shown.parentId) || downloadable.value?.value ? shown : null;
+    },
+    (shown, _before, onCleanup) => {
+        if (!shown) return;
+        const timer = setTimeout(() => {
+            const warm = () => downloadsService.value?.warmSheet?.(shown);
+            if ("requestIdleCallback" in window)
+                window.requestIdleCallback(warm, { timeout: 3000 });
+            else warm();
+        }, WARM_SHEET_AFTER_MS);
+        onCleanup(() => clearTimeout(timer));
+    },
+    { immediate: true },
+);
+/**
+ * The download tool: shown for an item that may be downloaded or has a download. A progress tick that leaves the
+ * tool as it was hands back the same object, so the screen is not described again for it.
+ */
+const screenDownload = computed<VideoNowPlayingDownload | null>((before) => {
+    const service = downloadsService.value;
+    const shown = content.value;
+    // A live stream cannot be downloaded.
+    if (!service || !shown || live.value) return null;
+    const entry = service.entryFor(shown.parentId);
+    if (!entry && !downloadable.value?.value) return null;
+    const badge = service.badges.value.get(shown.parentId) ?? { state: "none" as const };
+    // A stand-in made from the download alone names no stream.
+    const online = service.network.value.online;
+    const streams = online && !!mediaSourceFor(shown);
+    // Disabled where the sheet could do nothing: its card is out, or nothing is saved and nothing can be fetched.
+    const disabled =
+        badge.state === "unavailable" ||
+        (!entry && (!online || engine.value?.keyUnavailable === true));
+    const tool = nowPlayingDownload(
+        badge,
+        entry ? engine.value?.playingSource : undefined,
+        streams,
+        disabled,
+    );
+    return before && JSON.stringify(before) === JSON.stringify(tool) ? before : tool;
+});
+const downloadTexts = useNowPlayingDownloadTexts();
+
+/**
+ * A notice about what plays shows on the platform's screen while it is up, and waits while the expanded player is
+ * about to become that screen. Otherwise (minimised included) one without a button is a toast, once; one with a
+ * button is a banner whose tap runs it and whose label it shows, up while the notice stands. The downloads' own
+ * notices come here too when the screen is up; otherwise they go to the app's notifications.
+ */
+const noticeBanner = ref<string | undefined>(undefined);
+function dropNoticeBanner() {
+    const id = noticeBanner.value;
+    noticeBanner.value = undefined;
+    if (id) useNotificationStore().removeNotification(id);
+}
+const noticeWaitsForScreen = computed(() => expanded.value && nativeOwnsScreen.value);
+watch([playerNotice, nativeScreen, noticeWaitsForScreen], ([notice, onScreen, owns]) => {
+    if (notice?.id !== noticeBanner.value || onScreen || owns) dropNoticeBanner();
+    if (!notice || onScreen || owns || noticeBanner.value === notice.id) return;
+    if (!notice.action) {
+        playerNotice.value = null;
+        useNotificationStore().addNotification({
+            title: notice.text,
+            state: "info",
+            type: "toast",
+        });
+        return;
+    }
+    noticeBanner.value = notice.id;
+    useNotificationStore().addNotification({
+        id: notice.id,
+        title: notice.text,
+        description: notice.action.label,
+        state: "info",
+        type: "banner",
+        link: () => actOnPlayerNotice(notice.id),
+    });
+});
+// The viewer closing the banner closes the notice.
+watch(
+    () => useNotificationStore().notifications.find((n) => n.id === noticeBanner.value)?.id,
+    (now, was) => {
+        if (was && !now && noticeBanner.value === was) {
+            noticeBanner.value = undefined;
+            dismissPlayerNotice(String(was));
+        }
+    },
+);
+onBeforeUnmount(dropNoticeBanner);
+// A notice is about the item it was raised for.
+watch(
+    () => content.value?._id,
+    () => (playerNotice.value = null),
+);
+watch(
+    downloadsProvided,
+    (service, _before, onCleanup) => {
+        if (!service) return;
+        const stop = service.player.onNotice((text) => {
+            // One raised while the screen is about to rise waits for it, as the player's own notices do.
+            if (!downloadsService.value || (!nativeScreen.value && !noticeWaitsForScreen.value))
+                return false;
+            showPlayerNotice({ text });
+            return true;
+        });
+        onCleanup(stop);
+    },
+    { immediate: true },
+);
 /** The screen's own words; the player adds those it shares with its other controls. */
 const nativeScreenTexts = computed<VideoNowPlayingTexts>(() =>
     Object.fromEntries(
@@ -1793,6 +2230,7 @@ const nativeScreenTexts = computed<VideoNowPlayingTexts>(() =>
             sleepOff: known("media_player.sleep_off"),
             playbackSettings: known("media_player.playback_settings"),
             dataSaver: known("media_player.data_saver"),
+            dataSaverDefault: playerMessages.value.dataSaverDefault,
             dataSaverOff: known("settings.data_saver.off"),
             dataSaverLight: known("settings.data_saver.light"),
             dataSaverStrict: known("settings.data_saver.strict"),
@@ -1802,6 +2240,9 @@ const nativeScreenTexts = computed<VideoNowPlayingTexts>(() =>
             strictVideoTitle: known("media_player.strict_video_title"),
             strictVideoDescription: known("media_player.strict_video_description"),
             strictVideoConfirm: known("media_player.strict_video_confirm"),
+            videoStreamTitle: known("media_player.video_stream_title"),
+            videoStreamDescription: known("media_player.video_stream_description"),
+            videoStreamConfirm: known("media_player.video_stream_confirm"),
             // The platform fills these in itself, so the placeholders go through as they are.
             sleepMinutes: known("media_player.sleep_minutes", { minutes: "{minutes}" }),
             sleepEndOfChapter: known("media_player.sleep_end_of_chapter"),
@@ -1826,6 +2267,7 @@ const nativeScreenTexts = computed<VideoNowPlayingTexts>(() =>
             allTags: known("media_player.all_tags"),
             noMoreWithTag: known("media_player.no_more_with_tag"),
             filterByTag: known("media_player.filter_by_tag"),
+            ...(downloadsService.value ? downloadTexts.value : {}),
         }).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
 );
@@ -1857,7 +2299,7 @@ function onNowPlayingAction(action: VideoNowPlayingAction, value?: string) {
     else if (action === "audio") void showAudio();
     // The native screen asks first under Strict, as `requestVideo` does here: a `video` that arrives then is confirmed.
     else if (action === "video") {
-        if (effectiveDataSaverLevel.value === "strict") dataSaverLevel.value = "light";
+        if (playbackDataSaverLevel.value === "strict") dataSaverLevel.value = "light";
         void showVideo();
     } else if (action === "sleep") pickNativeSleep(value);
     else if (action === "tag") upNextTag.value = (value || null) as Uuid | null;
@@ -1866,8 +2308,34 @@ function onNowPlayingAction(action: VideoNowPlayingAction, value?: string) {
         autoplayNext.value = value === "on";
 }
 
+/** The pill naming the autoplay mode on the page's own screen; tapped, it switches mode, unless offline forces it. */
+const AutoplayModePill = computed(() => downloadsProvided.value?.ui.AutoplayModePill);
+const autoplayModeShown = computed(() => autoplay.value?.mode.value);
+const autoplayModeLocked = computed(() => autoplay.value?.locked.value === true);
+const autoplayModeLabel = computed(() => {
+    const mode =
+        autoplayModeShown.value === "downloaded"
+            ? textOr("downloads.now_playing.autoplay_mode_downloaded", "Downloaded only")
+            : textOr("downloads.now_playing.autoplay_mode_all", "All videos");
+    return `${textOr("downloads.now_playing.autoplay_mode", "Autoplay plays")}: ${mode}`;
+});
+function toggleAutoplayMode() {
+    autoplay.value?.choose(autoplayModeShown.value === "downloaded" ? "all" : "downloaded");
+}
+
+/** A downloads control of the platform's screen that the player left to the page. */
+function onDownloadAction(action: VideoDownloadAction) {
+    if (
+        action.action === "autoplayMode" &&
+        (action.value === "all" || action.value === "downloaded")
+    )
+        autoplay.value?.choose(action.value);
+}
+
+/** The quality menu's Data Saver switch overrides Settings for this playback only. */
 function pickDataSaver(value: string | undefined) {
-    if (value === "off" || value === "light" || value === "strict") dataSaverLevel.value = value;
+    if (value === "off" || value === "light" || value === "strict")
+        dataSaverOverride.value = value !== "off";
 }
 
 /** The platform's sleep menu: `off`, `chapter`, or the minutes. */
@@ -1956,6 +2424,20 @@ const sleepMinutesLeft = computed(() =>
         ? Math.max(1, Math.ceil((sleepTimer.value.endsAt - Date.now()) / 60_000))
         : null,
 );
+/**
+ * A press outside an open menu closes it and goes on to what it landed on, so another button acts at once; a press on
+ * the menu's own button is left to that button, which closes it.
+ */
+useEventListener(
+    document,
+    "pointerdown",
+    (event: PointerEvent) => {
+        if (!openMenu.value || !(event.target instanceof Element)) return;
+        if (event.target.closest('[data-test="mediaPlayerMenu"], [aria-expanded="true"]')) return;
+        openMenu.value = null;
+    },
+    { capture: true },
+);
 function pickSleep(option: SleepTimerOption | null) {
     setSleep(option);
     openMenu.value = null;
@@ -2002,6 +2484,11 @@ function nudgeInlineVideo() {
     });
 }
 function onDragStart(event: PointerEvent, deferred = false) {
+    // The top of the screen is the phone's own pull-down.
+    if (event.pointerType !== "mouse" && !swipeMayStartAt(event.clientY, safeAreaTop())) {
+        dragStartY = null;
+        return;
+    }
     dragStartY = event.clientY;
     dragLastY = event.clientY;
     dragLastTime = event.timeStamp;
@@ -2292,7 +2779,7 @@ function onKeydown(event: KeyboardEvent) {
                     :active-audio-track-id="state?.activeAudioTrackId ?? null"
                     :sleep-timer="sleepTimer"
                     :sleep-minutes="sleepPickedMinutes"
-                    :data-saver="effectiveDataSaverLevel"
+                    :data-saver="playbackDataSaverLevel"
                     :autoplay="autoplayNext"
                     :angles="screenAngles"
                     :active-angle-id="state?.activeAngleId ?? null"
@@ -2305,6 +2792,7 @@ function onKeydown(event: KeyboardEvent) {
                     :skip-forward-seconds="SKIP_SECONDS"
                     :chapter-mask="screenChapterMask"
                     :thumbnail-at="chapterThumbnailAt"
+                    :host-strip="audioMode ? soundStrip : undefined"
                     :messages="screenMessages"
                     :subtitle-tracks="state?.subtitleTracks ?? []"
                     :active-subtitle-track-id="state?.activeSubtitleTrackId ?? null"
@@ -2344,13 +2832,30 @@ function onKeydown(event: KeyboardEvent) {
                     @stagechange="nudgeInlineVideo"
                     @scrub="onNowPlayingScrub"
                 >
-                    <template v-if="nowPlayingRoster" #roster>
+                    <template v-if="AutoplayModePill && autoplayModeShown" #autoplay-mode>
+                        <button
+                            type="button"
+                            class="flex min-h-[44px] items-center self-center disabled:opacity-60"
+                            :aria-label="autoplayModeLabel"
+                            :disabled="autoplayModeLocked"
+                            data-test="mediaPlayerAutoplayMode"
+                            @click="toggleAutoplayMode"
+                        >
+                            <component :is="AutoplayModePill" :mode="autoplayModeShown" />
+                        </button>
+                    </template>
+                    <template v-if="nowPlayingStrip && !overlayHoldsStrip" #roster>
                         <ScrubRoster
+                            v-if="nowPlayingRoster"
                             :tiles="nowPlayingRoster.tiles"
+                            :wave-bars="nowPlayingRoster.waveBars"
+                            :wash="nowPlayingRoster.wash"
                             :tile-width="nowPlayingRoster.tileWidth"
                             :height="nowPlayingRoster.height"
                             :marker-x="nowPlayingRoster.markerX"
                             :bottom="nowPlayingRoster.bottom"
+                            :left="nowPlayingRoster.left"
+                            :strip-width="nowPlayingRoster.width"
                             interactive
                             :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
                             data-test="mediaPlayerNowPlayingRoster"
@@ -2363,7 +2868,13 @@ function onKeydown(event: KeyboardEvent) {
                             type="button"
                             class="lmpl-afs-stripclose"
                             :style="{
-                                '--lmpl-strip-top-from-bottom': `${nowPlayingRoster.bottom + nowPlayingRoster.height}px`,
+                                '--lmpl-strip-top-from-bottom': `${nowPlayingStrip.bottom + nowPlayingStrip.height}px`,
+                                ...(nowPlayingRoster?.left
+                                    ? {
+                                          right: 'auto',
+                                          left: `${nowPlayingRoster.left + nowPlayingRoster.width - 40}px`,
+                                      }
+                                    : {}),
                             }"
                             :aria-label="known('media_player.close_frames') ?? 'Close the frames'"
                             data-test="mediaPlayerStripClose"
@@ -2402,6 +2913,7 @@ function onKeydown(event: KeyboardEvent) {
                             @volume="setVolume"
                             @step="stepVolume"
                         />
+                        <AppPromoSlot placement="player-download" />
                     </template>
                     <template #top-end>
                         <button
@@ -2583,6 +3095,7 @@ function onKeydown(event: KeyboardEvent) {
             <div
                 v-if="!screen"
                 ref="pictureEl"
+                data-test="mediaPlayerPicture"
                 class="relative w-full flex-none touch-pan-y"
                 :class="
                     audioMode
@@ -2614,6 +3127,8 @@ function onKeydown(event: KeyboardEvent) {
                 >
                     <ScrubRoster
                         :tiles="heldRoster.tiles"
+                        :wave-bars="heldRoster.waveBars"
+                        :wash="heldRoster.wash"
                         :tile-width="heldRoster.tileWidth"
                         :height="rosterHeight"
                         :marker-x="heldRoster.markerX"
@@ -2913,15 +3428,6 @@ function onKeydown(event: KeyboardEvent) {
                         >
                             <PlayerIcon name="fullscreenEnter" class="h-5 w-5 md:h-6 md:w-6" />
                         </button>
-
-                        <!-- A tap anywhere else closes the menu. -->
-                        <div
-                            v-if="openMenu"
-                            class="fixed inset-0 z-[9]"
-                            aria-hidden="true"
-                            data-test="mediaPlayerMenuBackdrop"
-                            @click="openMenu = null"
-                        />
                     </div>
 
                     <!-- Inset from the screen edge on purpose: a thumb at either end of the bar would sit
@@ -3016,7 +3522,8 @@ function onKeydown(event: KeyboardEvent) {
                     >
                         <PlayerButton
                             v-if="chapterSkipShown"
-                            class="h-10 w-10 !rounded-full"
+                            class="h-10 w-10 !rounded-full disabled:opacity-40"
+                            :disabled="!previousStepUseful"
                             :label="t('media_player.previous_chapter')"
                             data-test="mediaPlayerPreviousChapter"
                             @click="skipChapter(-1)"
@@ -3096,8 +3603,8 @@ function onKeydown(event: KeyboardEvent) {
                         <PlayerButton
                             v-if="chapterSkipShown"
                             class="h-10 w-10 !rounded-full disabled:opacity-40"
+                            :disabled="!nextStepUseful"
                             :label="t('media_player.next_chapter')"
-                            :disabled="nextChapter === null"
                             data-test="mediaPlayerNextChapter"
                             @click="skipChapter(1)"
                         >
@@ -3224,13 +3731,17 @@ function onKeydown(event: KeyboardEvent) {
                     :content="content"
                     :language="item.language"
                     :start-audio="startAudio"
-                    :next-up="nextUp"
-                    :up-next="browseUpNext"
+                    :sound-in-place="soundInPlace"
+                    :minimised="!expanded"
+                    :next-up="playerNextUp"
+                    :up-next="playerUpNext"
+                    :autoplay-next="autoplayNext"
                     autoplay
                     @nextupselect="swapToNext"
                     @upnextselect="swapToNext"
                     @nowplayingaction="onNowPlayingAction"
                     @miniplayeraction="onMiniPlayerAction"
+                    @downloadaction="onDownloadAction"
                     inline
                     :caption-band="screen && captionBand ? 64 : 0"
                     :fullscreen-on-play="isNativeApp()"
@@ -3287,8 +3798,12 @@ function onKeydown(event: KeyboardEvent) {
                 :active-quality-id="state?.activeQualityId ?? 'auto'"
                 :playing-height="handle?.playingHeight"
                 :playing-bandwidth="handle?.playingBandwidth"
-                :data-saver="effectiveDataSaverLevel"
+                :data-saver="playbackDataSaverLevel"
+                :host-strip="soundStrip"
                 fullscreen-active
+                @play="handle?.play()"
+                @pause="handle?.pause()"
+                @scrub="onNowPlayingScrub"
                 @fullscreen="audioFullscreen = false"
                 @exit="audioFullscreen = false"
                 @toggle-play="togglePlay"
@@ -3307,6 +3822,55 @@ function onKeydown(event: KeyboardEvent) {
                 @quality="(id) => controller?.setQuality(id)"
                 @data-saver="pickDataSaver"
             >
+                <template v-if="nowPlayingStrip && overlayHoldsStrip" #roster>
+                    <ScrubRoster
+                        v-if="nowPlayingRoster"
+                        :tiles="nowPlayingRoster.tiles"
+                        :wave-bars="nowPlayingRoster.waveBars"
+                        :wash="nowPlayingRoster.wash"
+                        :tile-width="nowPlayingRoster.tileWidth"
+                        :height="nowPlayingRoster.height"
+                        :marker-x="nowPlayingRoster.markerX"
+                        :bottom="nowPlayingRoster.bottom"
+                        :left="nowPlayingRoster.left"
+                        :strip-width="nowPlayingRoster.width"
+                        interactive
+                        :ref="(el) => (rosterEl = ((el as any)?.$el as HTMLElement) ?? null)"
+                        data-test="mediaPlayerNowPlayingRoster"
+                        @pointerdown.stop="onRosterDown"
+                        @pointermove.stop="onRosterMove"
+                        @pointerup.stop="onRosterUp"
+                        @pointercancel.stop="onRosterUp"
+                    />
+                    <button
+                        type="button"
+                        class="lmpl-afs-stripclose"
+                        :style="{
+                            '--lmpl-strip-top-from-bottom': `${nowPlayingStrip.bottom + nowPlayingStrip.height}px`,
+                            ...(nowPlayingRoster?.left
+                                ? {
+                                      right: 'auto',
+                                      left: `${nowPlayingRoster.left + nowPlayingRoster.width - 40}px`,
+                                  }
+                                : {}),
+                        }"
+                        :aria-label="known('media_player.close_frames') ?? 'Close the frames'"
+                        data-test="mediaPlayerStripClose"
+                    >
+                        <svg
+                            viewBox="0 0 24 24"
+                            width="18"
+                            height="18"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.2"
+                            stroke-linecap="round"
+                            aria-hidden="true"
+                        >
+                            <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                    </button>
+                </template>
                 <template #audio-tool>
                     <MediaPlayerVolume
                         v-if="volumeCardWanted"

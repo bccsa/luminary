@@ -29,6 +29,37 @@
     box-sizing: border-box;
 }
 
+/* The menus' and drawers' colours: the app's light or dark theme (its `.dark` class), not the black player behind them. */
+.lmpl-root,
+.lmpl-afs {
+    --lmpl-sheet-bg: #ffffff;
+    --lmpl-sheet-text: #18181b;
+    --lmpl-sheet-muted: #71717a;
+    --lmpl-sheet-divider: #f4f4f5;
+    --lmpl-sheet-selected: #fffbeb;
+    --lmpl-sheet-accent: #eab308;
+    --lmpl-sheet-radio: #a1a1aa;
+    --lmpl-sheet-track: #e4e4e7;
+    --lmpl-sheet-ring: rgb(24 24 27 / 0.05);
+    --lmpl-sheet-grip: #d4d4d8;
+    --lmpl-sheet-pressed: rgb(24 24 27 / 0.06);
+    --lmpl-sheet-scrim: rgb(0 0 0 / 0.6);
+}
+
+.dark .lmpl-root,
+.dark .lmpl-afs {
+    --lmpl-sheet-bg: #1e293b;
+    --lmpl-sheet-text: #f8fafc;
+    --lmpl-sheet-muted: #94a3b8;
+    --lmpl-sheet-divider: #334155;
+    --lmpl-sheet-selected: rgb(234 179 8 / 0.1);
+    --lmpl-sheet-radio: #64748b;
+    --lmpl-sheet-track: #334155;
+    --lmpl-sheet-ring: rgb(255 255 255 / 0.1);
+    --lmpl-sheet-grip: #475569;
+    --lmpl-sheet-pressed: rgb(255 255 255 / 0.12);
+}
+
 .lmpl-artwork {
     position: absolute;
     inset: 0;
@@ -371,12 +402,10 @@
     padding: 0;
     border: 0;
     border-radius: 9999px;
-    background: rgb(24 24 27 / 0.58);
+    background: none;
     color: #fff;
     cursor: pointer;
-    box-shadow:
-        0 0 0 1px rgb(255 255 255 / 0.18),
-        0 10px 30px rgb(0 0 0 / 0.4);
+    filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.55));
     transition:
         background-color 0.15s ease,
         transform 0.15s ease,
@@ -396,7 +425,6 @@
 
 .lmpl-root .lmpl-play:hover,
 .lmpl-root .lmpl-seek:hover {
-    background: rgb(24 24 27 / 0.78);
     transform: scale(1.06);
 }
 
@@ -556,7 +584,7 @@
     height: calc(12px * var(--lmpl-s));
     overflow: hidden;
     border-radius: 9999px;
-    color: rgb(255 255 255 / 0.26);
+    color: rgb(255 255 255 / 0.45);
     transition: height 0.15s ease;
 }
 
@@ -638,7 +666,8 @@
     pointer-events: none;
 }
 
-.lmpl-opt-quality:not(.lmpl-has-quality-choice *),
+.lmpl-opt-quality:not(.lmpl-has-quality-choice *):not(.lmpl-has-data-saver *),
+.lmpl-card-quality media-quality-radio-group:not(.lmpl-has-quality-choice *),
 .lmpl-opt-audio:not(.lmpl-has-audio-choice *),
 .lmpl-opt-captions:not(.lmpl-has-subtitles *) {
     display: none !important;
@@ -648,6 +677,21 @@
 .lmpl-opt-browse:not(.lmpl-has-browse *),
 .lmpl-opt-browse:not(.lmpl-is-fullscreen *) {
     display: none !important;
+}
+
+.lmpl-opt-view:not(.lmpl-has-views *),
+.lmpl-opt-view:not(.lmpl-is-fullscreen *) {
+    display: none !important;
+}
+
+/* Autoplay is offered in fullscreen while the host gives its state; struck through while it is off. */
+.lmpl-opt-autoplay:not(.lmpl-has-autoplay *),
+.lmpl-opt-autoplay:not(.lmpl-is-fullscreen *) {
+    display: none !important;
+}
+
+.lmpl-root:not(.lmpl-autoplay-off) .lmpl-autoplay-strike {
+    display: none;
 }
 
 .lmpl-browse-icon {
@@ -715,26 +759,154 @@
 /* A phone on its side is wide enough to scale the controls up, but its menus stay the size they are upright. */
 @media (max-width: 599px), (max-height: 599px) {
     .lmpl-root .lmpl-card,
-    .lmpl-root .lmpl-volume-card {
+    .lmpl-root .lmpl-volume-card,
+    .lmpl-root .lmpl-browse {
         --lmpl-s: 1;
         --media-spacing: 4px;
     }
 }
 
-/* A setting's card: tight to its button, with a title instead of the cogwheel's back arrow. */
+/* A setting's card: the now-playing screen's choice menu, in the app's light or dark colours. */
+.lmpl-root .lmpl-card {
+    --media-popover: var(--lmpl-sheet-bg);
+    --media-popover-foreground: var(--lmpl-sheet-text);
+    --media-surface-border: var(--lmpl-sheet-ring);
+    --media-shadow-surface-inset: 0 0 #0000;
+    --media-popup-radius: 6px;
+    --media-menu-item-radius: 0;
+    --media-accent: var(--lmpl-sheet-pressed);
+    min-width: 176px;
+    max-width: min(280px, var(--media-menu-available-width, 280px));
+    padding: 0;
+    max-height: var(--media-menu-available-height, 100%);
+    text-align: start;
+    text-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
 .lmpl-root .lmpl-card .media-menu-content:not([data-submenu]) {
-    top: 4px;
-    inset-inline: 4px;
+    top: 0;
+    inset-inline: 0;
+    gap: 0;
+    max-height: var(--media-menu-available-height, none);
+    padding: 4px 0 8px;
+}
+
+/* Highest quality first, Auto above them, as the now-playing menu lists them. */
+.lmpl-root .lmpl-card media-quality-radio-group {
+    flex-direction: column-reverse;
+}
+
+.lmpl-root .lmpl-card media-quality-radio-group [data-rendition="auto"] {
+    order: 1;
+}
+
+/* Full screen offers the qualities alone; Data Saver is set from the now-playing screen. */
+.lmpl-root.lmpl-is-fullscreen .lmpl-card-toggle {
+    display: none;
+}
+
+.lmpl-root .lmpl-card .media-menu-radio-group {
+    gap: 0;
+}
+
+.lmpl-root .lmpl-card media-menu-radio-item,
+.lmpl-root .lmpl-card .lmpl-card-item {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font-family: inherit;
+    text-align: start;
+    cursor: pointer;
+    gap: 10px;
+    min-height: 38px;
+    padding: 6px 14px;
+    box-sizing: border-box;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    text-shadow: none;
+}
+
+/* The skin's sliding highlight behind the row under the pointer: Android's menus have none. */
+.lmpl-root .lmpl-card .media-menu-content::before {
+    display: none;
+}
+
+.lmpl-root .lmpl-card .lmpl-card-item:focus-visible {
+    outline: 2px solid var(--lmpl-sheet-accent);
+    outline-offset: -2px;
+}
+
+.lmpl-root .lmpl-card media-menu-radio-item .media-menu-badge {
+    margin-inline-start: auto;
+    padding-inline-start: 12px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--lmpl-sheet-muted);
 }
 
 .lmpl-card-title {
     display: block;
-    padding: calc(6px * var(--lmpl-s)) calc(10px * var(--lmpl-s)) calc(4px * var(--lmpl-s));
-    font-size: calc(11px * var(--lmpl-s));
+    padding: 8px 12px 6px 14px;
+    overflow: hidden;
+    font-size: 14px;
     font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: rgb(255 255 255 / 0.6);
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--lmpl-sheet-text);
+}
+
+/* The quality card's Data Saver switch, under the qualities, its label in line with the radio circles. */
+.lmpl-card-toggle {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    text-align: start;
+    cursor: pointer;
+}
+
+.lmpl-card-toggle[hidden] {
+    display: none;
+}
+
+.lmpl-card-toggle:hover,
+.lmpl-card-toggle:focus-visible {
+    background: var(--lmpl-sheet-pressed);
+    outline: none;
+}
+
+.lmpl-card-toggle-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* Android's switch row is the name alone. */
+.lmpl-card-toggle-sub {
+    display: none;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    color: var(--lmpl-sheet-muted);
 }
 
 /* Volume needs a pointer to be worth its space; a touch screen has the device's own. */
@@ -809,7 +981,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: calc(13px * var(--lmpl-s));
-    font-weight: 600;
+    font-weight: 400;
     color: #fff;
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.7);
     transition: opacity 0.12s ease;
@@ -869,6 +1041,20 @@
     background: rgb(0 0 0 / 0.55);
 }
 
+/* A little darker and more colourful than the screen's own wash, so the strip stands apart and the wave reads. */
+.lmpl-roster-wash {
+    filter: brightness(0.85) saturate(1.5);
+}
+
+/* One picture end to end: dividers would cut the wash into what look like separate frames. */
+.lmpl-roster-tile.lmpl-roster-tile-washed {
+    background: transparent;
+}
+
+.lmpl-roster-tile.lmpl-roster-tile-washed::after {
+    display: none;
+}
+
 /* The crop at its own size, scaled to the tile, drawn as a chapter's picture is. */
 .lmpl-roster-frame {
     position: absolute;
@@ -899,9 +1085,7 @@
     margin-left: -1.5px;
     border-radius: 9999px;
     background: #fff;
-    box-shadow:
-        0 0 0 1px rgb(0 0 0 / 0.4),
-        0 0 14px rgb(255 255 255 / 0.55);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
 }
 
 .lmpl-scrub-label {
@@ -1029,6 +1213,46 @@
     cursor: grabbing;
 }
 
+/* Sound alone has no frames: its waveform takes the strip's place, drawn straight on the screen's wash. */
+.lmpl-wave {
+    position: absolute;
+    z-index: 35;
+    left: 0;
+    right: 0;
+    overflow: hidden;
+    color: #fff;
+    pointer-events: none;
+    animation: lmpl-wave-in 0.2s ease-out both;
+}
+
+@keyframes lmpl-wave-in {
+    from {
+        opacity: 0;
+    }
+}
+
+.lmpl-wave-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Over the frames the wave is a light veil with a brighter edge: it reads on dark and light frames and covers none. */
+.lmpl-wave.lmpl-wave-over-frames {
+    inset: 0;
+    z-index: auto;
+}
+
+.lmpl-wave.lmpl-wave-interactive {
+    pointer-events: auto;
+    touch-action: none;
+    cursor: grab;
+}
+
+.lmpl-wave.lmpl-wave-interactive:active {
+    cursor: grabbing;
+}
+
 /* --- Control names ----------------------------------------------------------- */
 
 /* The name of the control the pointer rests on: a dark pill above it, or below when there is no room. Placed by the player (see ui/controlTooltip.ts). */
@@ -1072,84 +1296,151 @@
     }
 }
 
-/* --- Chapters and up next -------------------------------------------------- */
+/* --- Chapters and More: a drawer from the foot ------------------------------ */
 
-/* Transparent: it only catches the tap that closes the panel. */
 .lmpl-root .lmpl-browse-scrim {
     position: absolute;
     inset: 0;
     z-index: 40;
+    background: var(--lmpl-sheet-scrim);
+    animation: lmpl-scrim-in 0.2s ease-out both;
 }
 
 .lmpl-root .lmpl-browse {
     position: absolute;
-    top: 0;
     right: 0;
     bottom: 0;
+    left: 0;
     z-index: 41;
     display: flex;
     flex-direction: column;
-    /* Near half the screen, growing with the scale its type and thumbnails take, so a title has room beside its picture. */
-    width: 46%;
-    min-width: min(100%, calc(23rem * var(--lmpl-s)));
-    max-width: calc(36rem * var(--lmpl-s));
-    /* Clear of notches and system gesture areas, as the controls are. */
-    padding-top: env(safe-area-inset-top);
-    padding-right: env(safe-area-inset-right);
+    box-sizing: border-box;
+    width: 100%;
+    /* Up to just below the now-playing header row (the chevron and Audio / Video), over the picture. */
+    height: calc(100% - 72px);
+    margin-inline: auto;
     padding-bottom: env(safe-area-inset-bottom);
-    background: rgb(12 12 14 / 0.88);
-    backdrop-filter: blur(8px);
-    color: #fff;
+    overflow: hidden;
+    border-radius: 16px 16px 0 0;
+    background: var(--lmpl-sheet-bg);
+    color: var(--lmpl-sheet-text);
     font-size: calc(14px * var(--lmpl-s));
-    box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.25);
+    animation: lmpl-drawer-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transition: transform 0.2s ease-out;
+}
+
+/* A short list (Autoplay): only as tall as its rows. */
+.lmpl-root .lmpl-browse.lmpl-sheet-fit {
+    height: auto;
+    max-height: calc(100% - 72px);
+}
+
+/* Full screen has no header row: the drawer comes up to just under the title line. */
+.lmpl-root.lmpl-is-fullscreen .lmpl-browse:not(.lmpl-sheet-fit) {
+    height: calc(100% - 48px);
+}
+
+.lmpl-root .lmpl-browse.lmpl-browse-dragging {
+    transition: none;
+}
+
+@keyframes lmpl-drawer-in {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes lmpl-scrim-in {
+    from {
+        opacity: 0;
+    }
+}
+
+.lmpl-browse-grip {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    padding: 8px 0 4px;
+    cursor: grab;
+    touch-action: none;
+}
+
+.lmpl-browse-grip span {
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--lmpl-sheet-grip);
 }
 
 .lmpl-browse-head {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: calc(8px * var(--lmpl-s));
-    padding: calc(8px * var(--lmpl-s)) calc(8px * var(--lmpl-s)) 0 calc(14px * var(--lmpl-s));
-    border-bottom: 1px solid rgb(255 255 255 / 0.12);
+    gap: calc(4px * var(--lmpl-s));
+    padding: 0 calc(8px * var(--lmpl-s)) 0 calc(10px * var(--lmpl-s));
+    border-bottom: 1px solid var(--lmpl-sheet-divider);
 }
 
 .lmpl-browse-tabs {
     display: flex;
     flex: 1;
     min-width: 0;
-    gap: calc(20px * var(--lmpl-s));
+    gap: 4px;
 }
 
-/* No inline padding: the label lines up with the rows' left edge and the underline is as wide as the label. */
 .lmpl-root .lmpl-browse-tab {
-    padding: calc(10px * var(--lmpl-s)) 0;
+    height: calc(44px * var(--lmpl-s));
+    padding: 0 calc(10px * var(--lmpl-s));
+    overflow: hidden;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
-    color: rgb(255 255 255 / 0.65);
+    color: var(--lmpl-sheet-muted);
     font: inherit;
+    font-size: calc(15px * var(--lmpl-s));
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
 }
 
 .lmpl-root .lmpl-browse-tab[aria-selected="true"] {
-    border-bottom-color: #fff;
-    color: #fff;
+    border-bottom-color: var(--lmpl-sheet-accent);
+    color: var(--lmpl-sheet-text);
 }
 
 .lmpl-root .lmpl-browse-tab:focus-visible,
-.lmpl-root .lmpl-browse-row:focus-visible {
-    outline: 2px solid #fff;
+.lmpl-root .lmpl-browse-row:focus-visible,
+.lmpl-root .lmpl-browse-close:focus-visible {
+    outline: 2px solid var(--lmpl-sheet-accent);
     outline-offset: -2px;
 }
 
-/* Outside the label, which now reaches the tab's edges. */
-.lmpl-root .lmpl-browse-tab:focus-visible {
-    outline-offset: 2px;
+.lmpl-browse-count {
+    flex: none;
+    padding: 0 4px 0 8px;
+    font-size: calc(13px * var(--lmpl-s));
+    font-variant-numeric: tabular-nums;
+    color: var(--lmpl-sheet-muted);
 }
 
 .lmpl-root .lmpl-browse-close {
+    display: grid;
     flex: none;
-    margin-bottom: calc(4px * var(--lmpl-s));
+    place-items: center;
+    width: calc(40px * var(--lmpl-s));
+    height: calc(40px * var(--lmpl-s));
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--lmpl-sheet-text);
+    cursor: pointer;
+}
+
+.lmpl-root .lmpl-browse-close:hover {
+    background: var(--lmpl-sheet-pressed);
 }
 
 .lmpl-browse-body {
@@ -1157,38 +1448,22 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* A classic scrollbar (desktop with a mouse) is otherwise grey on a white track against the dark panel. */
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 0.3) transparent;
-}
-
-/* Safari ignores scrollbar-color; Chrome ignores these once scrollbar-color is set. */
-.lmpl-browse-body::-webkit-scrollbar {
-    width: 6px;
-}
-
-.lmpl-browse-body::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.lmpl-browse-body::-webkit-scrollbar-thumb {
-    border-radius: 3px;
-    background: rgb(255 255 255 / 0.3);
 }
 
 .lmpl-browse-list {
     margin: 0;
-    padding: calc(6px * var(--lmpl-s)) 0 calc(16px * var(--lmpl-s));
+    padding: 0 0 calc(16px * var(--lmpl-s));
     list-style: none;
 }
 
 .lmpl-browse-heading {
-    padding: calc(12px * var(--lmpl-s)) calc(14px * var(--lmpl-s)) calc(4px * var(--lmpl-s));
+    padding: calc(14px * var(--lmpl-s)) calc(20px * var(--lmpl-s)) calc(6px * var(--lmpl-s));
     font-size: calc(11px * var(--lmpl-s));
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: rgb(255 255 255 / 0.6);
+    color: var(--lmpl-sheet-muted);
 }
 
 .lmpl-root .lmpl-browse-row {
@@ -1196,7 +1471,7 @@
     align-items: center;
     gap: calc(12px * var(--lmpl-s));
     width: 100%;
-    padding: calc(10px * var(--lmpl-s)) calc(14px * var(--lmpl-s));
+    padding: calc(10px * var(--lmpl-s)) calc(20px * var(--lmpl-s));
     border: 0;
     background: transparent;
     color: inherit;
@@ -1205,29 +1480,48 @@
     cursor: pointer;
 }
 
-.lmpl-root .lmpl-browse-row:hover {
-    background: rgb(255 255 255 / 0.1);
+.lmpl-browse-list > li + li .lmpl-browse-row {
+    box-shadow: inset 0 1px 0 var(--lmpl-sheet-divider);
 }
 
-.lmpl-chapter[aria-current="true"],
-.lmpl-upnext[aria-current="true"] {
-    background: rgb(255 255 255 / 0.14);
+@media (hover: hover) {
+    .lmpl-root .lmpl-browse-row:hover {
+        background: var(--lmpl-sheet-pressed);
+    }
+}
+
+/* What plays now: the pale accent row with the accent bar at its left edge. */
+.lmpl-root .lmpl-chapter[aria-current="true"],
+.lmpl-root .lmpl-upnext[aria-current="true"] {
+    background: var(--lmpl-sheet-selected);
+    box-shadow: inset 3px 0 0 var(--lmpl-sheet-accent);
+    cursor: default;
+}
+
+.lmpl-chapter[aria-current="true"] .lmpl-upnext-title,
+.lmpl-upnext[aria-current="true"] .lmpl-upnext-title {
     font-weight: 700;
+    color: #a16207;
+}
+
+.dark .lmpl-chapter[aria-current="true"] .lmpl-upnext-title,
+.dark .lmpl-upnext[aria-current="true"] .lmpl-upnext-title {
+    color: #facc15;
 }
 
 .lmpl-chapter-time {
     font-variant-numeric: tabular-nums;
 }
 
-/* A chapter wears the same tile as an up next row, with an icon where the picture is. */
+/* A chapter wears the same tile as a More row, with an icon where the picture is. */
 .lmpl-chapter-tile {
     position: relative;
     display: grid;
     place-items: center;
-    color: rgb(255 255 255 / 0.8);
+    color: var(--lmpl-sheet-muted);
 }
 
-/* The frame at its own size, scaled to the tile's width (80 at the panel's scale). */
+/* The frame at its own size, scaled to the tile's width (80 at the drawer's scale). */
 .lmpl-chapter-frame {
     position: absolute;
     top: 0;
@@ -1237,14 +1531,13 @@
     transform-origin: top left;
 }
 
-/* Small enough that more of either list shows: chapters and up next wear the same tile. */
 .lmpl-upnext-thumb {
     flex: none;
     width: calc(80px * var(--lmpl-s));
     aspect-ratio: 16 / 9;
     overflow: hidden;
-    border-radius: calc(6px * var(--lmpl-s));
-    background: rgb(255 255 255 / 0.1);
+    border-radius: 6px;
+    background: var(--lmpl-sheet-divider);
 }
 
 .lmpl-upnext-thumb img {
@@ -1256,6 +1549,7 @@
 
 .lmpl-upnext-text {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
@@ -1267,12 +1561,128 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    font-weight: 600;
+    font-size: calc(14px * var(--lmpl-s));
+    font-weight: 500;
 }
 
 .lmpl-upnext-subtitle {
     font-size: calc(12px * var(--lmpl-s));
-    color: rgb(255 255 255 / 0.65);
+    font-variant-numeric: tabular-nums;
+    color: var(--lmpl-sheet-muted);
+}
+
+/* --- A short choice in the drawer (Autoplay) ------------------------------------ */
+
+.lmpl-choice:focus {
+    outline: none;
+}
+
+.lmpl-choice-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 8px 4px 20px;
+    border-bottom: 1px solid var(--lmpl-sheet-divider);
+}
+
+.lmpl-choice-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lmpl-root .lmpl-choice-toggle {
+    display: flex;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.lmpl-choice-toggle[aria-checked="true"] .lmpl-afs-switch {
+    background: var(--lmpl-sheet-accent);
+}
+
+.lmpl-choice-toggle[aria-checked="true"] .lmpl-afs-switch::after {
+    translate: 17px 0;
+}
+
+.lmpl-choice-list {
+    overflow-y: auto;
+    padding-bottom: 16px;
+}
+
+.lmpl-root .lmpl-choice-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 56px;
+    padding: 10px 20px;
+    border: 0;
+    background: none;
+    color: var(--lmpl-sheet-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.lmpl-root .lmpl-choice-row + .lmpl-choice-row {
+    box-shadow: inset 0 1px 0 var(--lmpl-sheet-divider);
+}
+
+.lmpl-root .lmpl-choice-row[role="radio"][aria-checked="true"] {
+    background: var(--lmpl-sheet-selected);
+    box-shadow: inset 3px 0 0 var(--lmpl-sheet-accent);
+}
+
+.lmpl-root .lmpl-choice-row:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.lmpl-choice-radio {
+    flex: none;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--lmpl-sheet-radio);
+    border-radius: 50%;
+}
+
+.lmpl-choice-row[aria-checked="true"] .lmpl-choice-radio {
+    border-color: var(--lmpl-sheet-accent);
+    background: var(--lmpl-sheet-accent);
+    box-shadow: inset 0 0 0 3px var(--lmpl-sheet-bg);
+}
+
+.lmpl-choice-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.lmpl-choice-label {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.lmpl-choice-detail {
+    font-size: 13px;
+    color: var(--lmpl-sheet-muted);
 }
 
 /* --- Up next strip ----------------------------------------------------------- */
@@ -1711,6 +2121,30 @@
     pointer-events: auto;
 }
 
+.lmpl-afs-cue-speaker {
+    position: relative;
+    margin: 0 0 4px;
+    color: rgb(255 255 255 / 0.6);
+    font-size: clamp(12px, 4cqi, 18px);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    pointer-events: auto;
+}
+/* Words after an inline timestamp the clock has not reached yet: still to be sung. */
+.lmpl-lyric-ahead {
+    opacity: 0.45;
+}
+.lmpl-afs-lyric rt,
+.lmpl-afs-cue rt {
+    font-size: 0.5em;
+    font-weight: 600;
+}
+
 /* A dark disc in the cover's top right, over the lyrics too when they are open. */
 .lmpl-afs-cuebtn {
     position: absolute;
@@ -1758,13 +2192,16 @@
 .lmpl-afs-chip {
     display: inline-flex;
     align-items: center;
+    align-self: flex-start;
     gap: 6px;
     margin-top: 8px;
+    width: auto;
     max-width: 100%;
     box-sizing: border-box;
-    padding: 4px 10px;
+    min-height: 23px;
+    padding: 3px 10px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.12);
     font-size: calc(12px * var(--lmpl-s));
     white-space: nowrap;
 }
@@ -1776,6 +2213,7 @@
 }
 
 .lmpl-afs-chip i {
+    display: none;
     flex: none;
     width: 6px;
     height: 6px;
@@ -2063,8 +2501,7 @@
     opacity: 0;
     pointer-events: none;
 }
-.lmpl-afs-toolcell:active::before,
-.lmpl-afs-toolcell[aria-expanded="true"]::before {
+.lmpl-afs-toolcell:active::before {
     opacity: 1;
 }
 @media (hover: hover) {
@@ -2162,18 +2599,20 @@
 
 .lmpl-afs-menu {
     position: absolute;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% + 28px);
     left: 50%;
     z-index: 5;
     display: flex;
     flex-direction: column;
-    min-width: 150px;
-    padding: 6px;
-    border-radius: 12px;
-    background: rgb(24 24 27 / 0.97);
+    min-width: 176px;
+    max-width: 280px;
+    padding: 4px 0 8px;
+    border-radius: 6px;
+    background: var(--lmpl-sheet-bg);
+    color: var(--lmpl-sheet-text);
     box-shadow:
-        inset 0 0 0 1px rgb(255 255 255 / 0.14),
-        0 8px 24px rgb(0 0 0 / 0.45);
+        0 0 0 1px var(--lmpl-sheet-ring),
+        0 10px 24px rgb(0 0 0 / 0.28);
     transform: translateX(-50%);
 }
 
@@ -2188,53 +2627,88 @@
     overscroll-behavior: contain;
 }
 
+.lmpl-afs-menutitle {
+    flex: none;
+    padding: 8px 12px 6px 14px;
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 20px;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--lmpl-sheet-text);
+}
+
 .lmpl-afs-menuitem {
     display: flex;
+    flex: none;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 40px;
-    padding: 0 12px;
+    gap: 10px;
+    min-height: 38px;
+    padding: 6px 14px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 0;
     background: none;
-    color: #fff;
+    color: var(--lmpl-sheet-text);
     font: inherit;
     font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    text-align: start;
     white-space: nowrap;
     cursor: pointer;
 }
 
 .lmpl-afs-menuitem:active,
 .lmpl-afs-menuitem:focus-visible {
-    background: rgb(255 255 255 / 0.12);
+    background: var(--lmpl-sheet-pressed);
     outline: none;
 }
 
 @media (hover: hover) {
     .lmpl-afs-menuitem:hover {
-        background: rgb(255 255 255 / 0.12);
+        background: var(--lmpl-sheet-pressed);
     }
+}
+
+/* The radio: a ring, filled with the accent dot when chosen. */
+.lmpl-afs-menuitem[role="menuitemradio"]::before,
+.lmpl-root .lmpl-radio {
+    content: "";
+    flex: none;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--lmpl-sheet-radio);
+    border-radius: 50%;
+}
+
+.lmpl-afs-menuitem[role="menuitemradio"][aria-checked="true"]::before,
+.lmpl-root media-menu-radio-item[aria-checked="true"] .lmpl-radio,
+.lmpl-root .lmpl-card-item[aria-checked="true"] .lmpl-radio {
+    border-color: var(--lmpl-sheet-accent);
+    background: var(--lmpl-sheet-accent);
+    box-shadow: inset 0 0 0 2.5px var(--lmpl-sheet-bg);
+}
+
+/* A row's hint at its end (Quality's ranks). */
+.lmpl-afs-menuhint {
+    margin-inline-start: auto;
+    padding-inline-start: 12px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--lmpl-sheet-muted);
 }
 
 /* A heading over a group of rows, in a menu that holds more than one choice (the gear's). */
 .lmpl-afs-menuhead {
-    padding: 8px 12px 4px;
+    padding: 10px 14px 2px;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: rgb(255 255 255 / 0.6);
-}
-
-.lmpl-afs-menuitem + .lmpl-afs-menuhead {
-    margin-top: 4px;
-    border-top: 1px solid rgb(255 255 255 / 0.1);
-}
-
-.lmpl-afs-menuitem[aria-checked="true"]::after {
-    content: "✓";
-    font-weight: 700;
+    color: var(--lmpl-sheet-muted);
 }
 
 /* --- The now-playing screen as a host's view for video and lyrics -------------------------------------------- */
@@ -2502,8 +2976,12 @@
     width: calc(56px * var(--lmpl-s));
     height: calc(56px * var(--lmpl-s));
 }
+/*
+ * Hidden by opacity, not visibility: a mouse press plays on the way down, and the release must still land on the
+ * button, or the picture's tap gesture under it takes the release as a second press and pauses again.
+ */
 .lmpl-root.lmpl-is-busy .lmpl-play {
-    visibility: hidden;
+    opacity: 0;
 }
 
 /* Until a finite video's length is known there is nothing to skip through or scrub, and no speed worth offering. */
@@ -2555,6 +3033,19 @@
         opacity 0.15s,
         transform 0.15s;
     transform-origin: left center;
+}
+/* Who speaks, over the first of their lines; outside the line's button, so a tap on it does nothing. */
+.lmpl-afs-lyric-speaker {
+    display: block;
+    width: 94%;
+    margin-top: 10px;
+    font-size: calc(12px * var(--lmpl-s));
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+    opacity: 0.6;
 }
 .lmpl-afs-lyric.lmpl-afs-lyric-now {
     opacity: 1;
@@ -2708,9 +3199,16 @@
 
     .lmpl-afs-video .lmpl-afs-bottomrow {
         flex-direction: row;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         column-gap: 12px;
+    }
+
+    /* The autoplay card takes its own line under the transport and the tools. */
+    .lmpl-afs-video .lmpl-afs-autoplaycard {
+        flex-basis: 100%;
+        margin-top: 0;
     }
 
     /* Room at the screen's edge for the bar's end: a thumb on the edge also opens the system gestures. */
@@ -2856,34 +3354,6 @@
     }
 }
 
-/* Chapters and up next on the now-playing screen are the web player's own panel, from the right when wide. Narrow,
-   it comes up from the foot instead, in the same dress. Not in a player that has gone full-screen from the screen's
-   stage: the screen's narrow box is not what the panel stands in then, and the full screen is wide. */
-@container lmpl-afs (max-aspect-ratio: 6/5) {
-    .lmpl-root .lmpl-afs .lmpl-browse:not(.lmpl-is-fullscreen .lmpl-browse) {
-        /* From the picture's foot down, so it never covers what plays, and one top for both tabs; on a short screen it
-           still keeps near half. */
-        top: min(var(--lmpl-art-bottom, 36%), 52%);
-        left: 0;
-        width: 100%;
-        min-width: 0;
-        max-width: none;
-        padding-top: 0;
-        padding-right: 0;
-        border-radius: 18px 18px 0 0;
-        box-shadow: 0 -8px 24px rgb(0 0 0 / 0.4);
-    }
-
-    /* A sheet from the foot: a slim line of tabs, the list taking the rest. */
-    .lmpl-root .lmpl-afs .lmpl-browse-head:not(.lmpl-is-fullscreen .lmpl-browse-head) {
-        padding-top: 2px;
-    }
-
-    .lmpl-root .lmpl-afs .lmpl-browse-tab:not(.lmpl-is-fullscreen .lmpl-browse-tab) {
-        padding-block: 8px;
-    }
-}
-
 /* A short view, a phone on its side: the rows close up so the sleep timer's eight fit without scrolling. */
 @media (max-height: 480px) {
     .lmpl-afs-menuitem {
@@ -2912,6 +3382,22 @@
     .lmpl-root {
         --media-caption-controls-y: -215px;
     }
+}
+
+/* A live stream has no timeline to seek along, in or out of fullscreen: a LIVE mark takes its place. */
+.lmpl-live-label {
+    display: none;
+}
+.lmpl-root.lmpl-live .lmpl-time-slider,
+.lmpl-root.lmpl-live .lmpl-time {
+    display: none;
+}
+.lmpl-root.lmpl-live .lmpl-live-label {
+    display: inline-block;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ff6b6b;
 }
 
 .lmpl-afs-live {
@@ -3115,51 +3601,118 @@
     user-select: text;
 }
 
-/* The Data Saver row at the quality menu's foot: a switch, not a tick, set apart from the renditions. */
+/* The Data Saver row at the quality menu's foot: a switch, its label in line with the radio circles. */
 .lmpl-afs-menuitem.lmpl-afs-menutoggle {
-    gap: 16px;
+    gap: 12px;
+    min-height: 44px;
 }
 
-.lmpl-afs-menuitem + .lmpl-afs-menutoggle {
-    margin-top: 4px;
-    border-top: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 0 0 8px 8px;
+.lmpl-afs-menutext {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    text-align: start;
 }
 
-.lmpl-afs-menuitem.lmpl-afs-menutoggle[aria-checked]::after {
-    content: none;
+.lmpl-afs-menusub {
+    display: none;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    color: var(--lmpl-sheet-muted);
 }
 
 .lmpl-afs-switch {
     position: relative;
     flex: none;
-    width: 32px;
-    height: 18px;
+    width: 43px;
+    height: 26px;
     margin-inline-start: auto;
-    border-radius: 9px;
-    background: rgb(255 255 255 / 0.3);
+    border-radius: 13px;
+    background: var(--lmpl-sheet-track, rgb(255 255 255 / 0.3));
     transition: background 150ms ease;
 }
 
 .lmpl-afs-switch::after {
     content: "";
     position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
     transition: translate 150ms ease;
 }
 
 /* On in the app's own toggle colour (Settings' switches, the bar's progress line: Tailwind yellow-500). */
-.lmpl-afs-menutoggle[aria-checked="true"] .lmpl-afs-switch {
+.lmpl-afs-menutoggle[aria-checked="true"] .lmpl-afs-switch,
+.lmpl-card-toggle[aria-checked="true"] .lmpl-afs-switch {
+    background: var(--lmpl-sheet-accent, #eab308);
+}
+
+.lmpl-afs-menutoggle[aria-checked="true"] .lmpl-afs-switch::after,
+.lmpl-card-toggle[aria-checked="true"] .lmpl-afs-switch::after {
+    translate: 17px 0;
+}
+
+/* The autoplay card under the tools, as the native now-playing screen has it. */
+.lmpl-afs-autoplaycard {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    /* 18 px under the tools' labels, as on Android. */
+    margin-top: calc(18px - 24px * var(--lmpl-s));
+    border-radius: 12px;
+    background: rgb(255 255 255 / 0.1);
+}
+
+/* Upright, the rows sit at the foot as on Android, the autoplay card just above the screen's edge. With sound alone the
+   room this leaves goes to the cover, which otherwise comes out smaller than the video's picture. */
+@container lmpl-afs (max-aspect-ratio: 6/5) {
+    .lmpl-afs-info {
+        margin-bottom: 6px;
+    }
+}
+
+.lmpl-afs-autoplayswitch {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 10px 16px;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: #fff;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.lmpl-afs-autoplayswitch:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+}
+
+.lmpl-afs-autoplaytitle {
+    flex: 1;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.lmpl-afs-autoplayswitch .lmpl-afs-switch {
+    background: rgb(255 255 255 / 0.3);
+}
+
+.lmpl-afs-autoplayswitch[aria-checked="true"] .lmpl-afs-switch {
     background: #eab308;
 }
 
-.lmpl-afs-menutoggle[aria-checked="true"] .lmpl-afs-switch::after {
-    translate: 14px 0;
+.lmpl-afs-autoplayswitch[aria-checked="true"] .lmpl-afs-switch::after {
+    translate: 17px 0;
 }
 
 /* Too narrow for the whole transport (with the chapter skips, 296 px): they go, the ±10 and play stay. */

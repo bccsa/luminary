@@ -48,7 +48,13 @@ import {
 import { liftCues, liftLine, type LiftableCue } from "../ui/cueLift";
 import { cuesToLyrics, type LyricCue } from "../ui/lyrics";
 import { chapterMask, formatChapterOf, numberedChapter } from "../ui/chapterBar";
-import { hasChapterSkip, nextChapterTime, previousChapterTime } from "../ui/chapterSkip";
+import {
+    hasChapterSkip,
+    nextChapterTime,
+    previousChapterTime,
+    previousLeavesItem,
+    inFirstChapter,
+} from "../ui/chapterSkip";
 import {
     attachControlTooltips,
     clampTooltipLeft,
@@ -69,16 +75,19 @@ import {
     rosterTiles,
 } from "../ui/scrubPreview";
 import { TimelineScrub } from "../ui/timelineScrub";
+import { StripSpin } from "../ui/stripSpin";
 import ScrubThumbnail from "./ScrubThumbnail.vue";
 import ScrubRoster from "./ScrubRoster.vue";
+import { useWaveform, waveBars, type WaveBar } from "../ui/waveform";
 import ScrubPicture from "./ScrubPicture.vue";
 import NextUpThumb from "./NextUpThumb.vue";
 import AudioFullscreen from "./AudioFullscreen.vue";
 import { languageBadge } from "../ui/audioFullscreen";
 import BrowsePanel from "./BrowsePanel.vue";
+import ChoiceSheet from "./ChoiceSheet.vue";
 import { imageAttempts, toPlayerImage, type PlayerImageInput } from "../image";
 import { isYouTubeUrl } from "@luminary-media-converter/player-web";
-import type { PlayerUpNextItem } from "../upNext";
+import { moreNeighbours, type PlayerUpNextItem } from "../upNext";
 import { nextInstanceId } from "../ui/instanceId";
 
 interface Props {
@@ -122,6 +131,16 @@ interface Props {
     appearance?: "light" | "dark";
     /** Audio language to select automatically; a viewer's own choice outranks it. */
     preferredLanguage?: string;
+    /**
+     * The Data Saver level playback follows; given, the quality card ends with a switch for it, and a flip raises
+     * `nowplayingaction` (`dataSaver`, `light` or `off`), as the native now-playing screen's does.
+     */
+    dataSaver?: "off" | "light" | "strict";
+    /**
+     * Whether the next item plays on its own; given, full screen has an Autoplay button whose drawer flips it with
+     * `nowplayingaction` (`autoplay`, `on` or `off`).
+     */
+    autoplayNext?: boolean;
     /** Saves data on scrub sprite sheets: only the playhead's own is fetched ahead, once playback is under way; the rest as the pointer reaches them. */
     lazyThumbnails?: boolean;
     /** Options handed to the default `PlayerController`. */
@@ -143,6 +162,8 @@ const emit = defineEmits<{
     nextupselect: [id: string];
     /** The viewer closed the card, so nothing follows this video. */
     nextupdismiss: [];
+    /** The quality card's Data Saver switch was flipped: `dataSaver` with `light` or `off`. */
+    nowplayingaction: [action: "dataSaver" | "autoplay", value: "light" | "off" | "on"];
 }>();
 
 /**
@@ -179,6 +200,8 @@ const controlsHtml = computed(() =>
         instanceId,
         {
             browse: msg.value.browse,
+            autoplay: msg.value.autoplay,
+            view: msg.value.cameraLabel,
             quality: msg.value.qualityLabel,
             audio: msg.value.languageLabel,
             speed: msg.value.speedLabel,
@@ -187,6 +210,7 @@ const controlsHtml = computed(() =>
             volumeDown: msg.value.volumeDown,
             previousChapter: msg.value.previousChapter,
             nextChapter: msg.value.nextChapter,
+            live: msg.value.live,
         },
         props.nowPlaying?.title
             ? { title: props.nowPlaying.title, subtitle: props.nowPlaying.subtitle }
@@ -229,6 +253,7 @@ async function loadSource(source: PlayerSource): Promise<void> {
     const media = mediaEl.value;
     if (!media) return;
     const generation = ++loadGeneration;
+    startTrackUnread = true;
     sourceError.value = null;
 
     if (isYouTubeUrl(source.masterUrl)) {
@@ -264,8 +289,25 @@ function applyPreferredLanguage(): void {
     const target = findPreferredTrack(snapshot.audioTracks, preferred);
     if (!target) return;
     autoAppliedTrackId = target;
-    if (target === snapshot.activeAudioTrackId) return;
+    // Nothing to do when the state names it already, unless the engine is known to play another: until somebody
+    // chooses, the state names the first track listed, and the engine plays the stream's default.
+    const playing = engineAudioTrackId();
+    if (target === snapshot.activeAudioTrackId && (playing === undefined || playing === target))
+        return;
     instance.setAudioTrack(target);
+}
+
+/** The controller's id for the track the engine has enabled, joined by position as the menu's relay joins them. */
+function engineAudioTrackId(): string | undefined {
+    const tracks = mediaEl.value?.audioTracks;
+    const known = state.value.audioTracks;
+    if (!tracks || known.length !== tracks.length) return undefined;
+    let i = 0;
+    for (const track of tracks) {
+        if (track.enabled) return known[i]?.id;
+        i++;
+    }
+    return undefined;
 }
 
 watch([() => props.source, () => props.preferredLanguage], () => {
@@ -302,11 +344,27 @@ function onEngineAudioTrackChange(): void {
     const tracks = mediaEl.value?.audioTracks;
     if (isYouTube.value || !instance || !tracks) return;
     const known = state.value.audioTracks;
-    if (known.length !== tracks.length) return;
     let i = 0;
     for (const track of tracks) {
         if (track.enabled) {
-            const id = known[i]?.id;
+            const id = known.length === tracks.length ? known[i]?.id : undefined;
+            // The track the engine started this source on, not a pick: see `audioListSettling`. Only once the list
+            // has been rebuilt for it: until then it is the outgoing source's, and a change there is a pick.
+            if (audioListSettling && audioListRebuilt) {
+                audioListSettling = false;
+                // A load's first list, with no preferred language in it for the host to select: the track the engine
+                // starts on is the one that plays, and the state names the first track listed until it is told. On a
+                // new video the picture started for that track's language, the stream's default, so telling it moves
+                // no picture. Never after a re-attach, where the controller hands the viewer's choice back.
+                const awaited = [
+                    props.preferredLanguage,
+                    ...(props.source.preferredAudioLanguages ?? []),
+                ].some((lang) => !!lang && !!findPreferredTrack(known, lang));
+                if (startTrackUnread && !awaited && id && id !== state.value.activeAudioTrackId)
+                    instance.setAudioTrack(id);
+                startTrackUnread = false;
+                return;
+            }
             if (id && id !== state.value.activeAudioTrackId) instance.setAudioTrack(id);
             return;
         }
@@ -445,6 +503,23 @@ onMounted(() => {
 onBeforeUnmount(() => qualityCardObserver?.disconnect());
 let audioTrackList: EventTarget | undefined;
 let textTrackList: EventTarget | undefined;
+/**
+ * The audio list was bound for a new source and has not yet shown the track it starts on. Every attach (an angle
+ * switch, the audio toggle, a recovery) rebuilds the list with the stream's default enabled, and that `change`
+ * arrives before the controller hands the viewer's choice back. Relayed, the default would overwrite the choice,
+ * and move the picture to the default's language. From nothing to something after a load is not a pick, as on native.
+ * Raised on `loadstart`, lowered by the first `change` on the rebuilt list or, at the latest, on `loadeddata`.
+ */
+let audioListSettling = false;
+/**
+ * A track has been added to the audio list since `loadstart`. Until one is, the list still holds the outgoing
+ * source's tracks, and a pick made on it in those few milliseconds would otherwise lower `audioListSettling`: the
+ * rebuilt list's default would then be relayed as a pick.
+ */
+let audioListRebuilt = false;
+const onAudioTrackAdded = (): void => void (audioListRebuilt = true);
+/** A new `source` has not yet shown the track its engine starts on. A re-attach does not raise it again. */
+let startTrackUnread = false;
 
 /**
  * Listens to the element's audio and text track lists, for a choice made in the player's own menus.
@@ -453,6 +528,7 @@ let textTrackList: EventTarget | undefined;
  * controller, and the player's state would go on saying English.
  */
 function bindTrackLists(): void {
+    audioTrackList?.removeEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.removeEventListener("change", onEngineAudioTrackChange);
     textTrackList?.removeEventListener("change", onEngineTextTrackChange);
     textTrackList?.removeEventListener("change", placeCues);
@@ -460,6 +536,10 @@ function bindTrackLists(): void {
     const media = mediaEl.value;
     audioTrackList = media?.audioTracks as unknown as EventTarget | undefined;
     textTrackList = media?.textTracks as unknown as EventTarget | undefined;
+    // On `loadstart`, which comes before the engine rebuilds the list for the source.
+    audioListSettling = true;
+    audioListRebuilt = false;
+    audioTrackList?.addEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.addEventListener("change", onEngineAudioTrackChange);
     textTrackList?.addEventListener("change", onEngineTextTrackChange);
     textTrackList?.addEventListener("change", placeCues);
@@ -551,6 +631,9 @@ onMounted(() => {
     keepAlive = createKeepAlive(keepAliveEl.value);
 
     on("loadstart", bindTrackLists);
+    // The engine enables the default when it reads the manifest, long before data loads: a flag still up by now
+    // is one no `change` came for, and left up it would swallow the viewer's next pick.
+    on("loadeddata", () => (audioListSettling = false));
     bindTrackLists();
     applyFit();
     on("loadstart", applyFit);
@@ -570,7 +653,7 @@ onMounted(() => {
             containerEl.value,
             store,
             undefined,
-            () => pin.value !== null || browseOpen.value || nextUpHasFocus(),
+            () => pin.value !== null || browseOpen.value || autoplayOpen.value || nextUpHasFocus(),
         );
         controlsObserver = new MutationObserver(readControlsShown);
         controlsObserver.observe(containerEl.value, {
@@ -610,6 +693,7 @@ onBeforeUnmount(() => {
     removePressActivation = null;
     for (const [type, handler] of mediaListeners) mediaEl.value?.removeEventListener(type, handler);
     mediaListeners.length = 0;
+    audioTrackList?.removeEventListener("addtrack", onAudioTrackAdded);
     audioTrackList?.removeEventListener("change", onEngineAudioTrackChange);
     textTrackList?.removeEventListener("change", onEngineTextTrackChange);
     textTrackList?.removeEventListener("change", placeCues);
@@ -733,14 +817,71 @@ function onFullscreenChange(): void {
     if (active instanceof HTMLElement && containerEl.value?.contains(active)) active.blur();
 }
 
+type MediaMenuElement = HTMLElement & { open?: boolean; close?: (reason?: string) => void };
+/** The press that closed a setting card on the bare picture: the rest of it is the card's, not the picture's tap. */
+let swallowedPointer: number | null = null;
+/**
+ * A press outside an open setting card closes it and goes on to the control it landed on, so another button acts at
+ * once; on the card's own button it is left to that button, and on the bare picture it only closes the card.
+ */
+function closeCardsOnOutsidePress(event: PointerEvent): void {
+    swallowedPointer = null;
+    const target = event.target instanceof Element ? event.target : null;
+    const open = [
+        ...(containerEl.value?.querySelectorAll<MediaMenuElement>("media-menu") ?? []),
+    ].filter((card) => card.open);
+    if (!target || !open.length) return;
+    for (const card of open) {
+        if (card.contains(target) || target.closest(`[commandfor="${card.id}"]`)) return;
+        card.close?.("outside-press");
+    }
+    const onControl = target.closest(
+        "button, a, input, [role=slider], [role=dialog], media-time-slider, media-volume-slider, .lmpl-nextup",
+    );
+    if (onControl) return;
+    swallowedPointer = event.pointerId;
+    event.stopPropagation();
+}
+function onContainerDown(event: PointerEvent): void {
+    updateScrub(event);
+    closeCardsOnOutsidePress(event);
+}
+function onContainerUp(event: PointerEvent): void {
+    endScrub(event);
+    if (swallowedPointer !== null && event.pointerId === swallowedPointer) event.stopPropagation();
+}
+
 /**
  * The volume card's plus and minus buttons, caught on the container rather than bound one by one:
  * the controls are markup, not Vue elements, and a card in the top layer is still inside it for events.
  * Raising the volume of a muted player unmutes it, which is what pressing plus means.
  */
 function onControlsClick(event: MouseEvent): void {
+    if (event.target instanceof Element && event.target.closest("[data-data-saver]")) {
+        emit("nowplayingaction", "dataSaver", props.dataSaver === "off" ? "light" : "off");
+        return;
+    }
+    const rateItem =
+        event.target instanceof Element ? event.target.closest<HTMLElement>("[data-rate]") : null;
+    const angleItem =
+        event.target instanceof Element ? event.target.closest<HTMLElement>("[data-angle]") : null;
+    if (angleItem) {
+        void controller.value?.setAngle(angleItem.dataset.angle!);
+        (angleItem.closest("media-menu") as { close?: () => void } | null)?.close?.();
+        return;
+    }
+    if (rateItem) {
+        setRate(Number(rateItem.dataset.rate));
+        (rateItem.closest("media-menu") as { close?: () => void } | null)?.close?.();
+        return;
+    }
     if (event.target instanceof Element && event.target.closest("[data-browse-toggle]")) {
         toggleBrowse();
+        return;
+    }
+    if (event.target instanceof Element && event.target.closest("[data-autoplay-toggle]")) {
+        closeBrowse();
+        autoplayOpen.value = autoplayShown.value && isFullscreen.value;
         return;
     }
     const chapterStep =
@@ -889,6 +1030,8 @@ interface ScrubState {
         gap: number;
         /** Gap, in px, between the container's bottom edge and the time label above the timeline. */
         labelBottom: number;
+        /** The sound's waveform over the frames; null without one. */
+        waveBars: WaveBar[] | null;
     } | null;
 }
 
@@ -1097,6 +1240,7 @@ function followTouch(event: PointerEvent): boolean {
         if (isTouch(event) && onBar) {
             const duration = mediaEl.value?.duration ?? NaN;
             if (!Number.isFinite(duration) || duration <= 0) return true;
+            dropPinSpin();
             // The slider never sees it, so it cannot seek on release.
             event.stopPropagation();
             event.preventDefault();
@@ -1214,6 +1358,7 @@ function updateScrub(event: PointerEvent): void {
     const onBar = isOnBar(event.clientX, event.clientY, bar);
     // A press anywhere but the roster and the timeline (the fast way, which the roster is there to refine) closes a pinned roster.
     if (event.type === "pointerdown" && pin.value && !onBar) closePin();
+    if (event.type === "pointerdown" && onBar) dropPinSpin();
     if (event.type === "pointerdown" && onBar) {
         scrubbing = true;
         pauseForScrub();
@@ -1268,6 +1413,7 @@ function updateScrub(event: PointerEvent): void {
             tiles: roster.tiles,
             markerX: roster.markerX,
             tileWidth: roster.tileWidth,
+            waveBars: roster.waveBars,
             bottom: 0,
             height: roster.height,
             gap: heldGap ?? frame.bottom - restBarBottom,
@@ -1315,6 +1461,7 @@ function buildRoster(
     tileWidth: number;
     height: number;
     step: number;
+    waveBars: WaveBar[] | null;
 } | null {
     const sample = instance.thumbnailAt(0);
     if (!sample || !sample.w || !sample.h) return null;
@@ -1329,8 +1476,24 @@ function buildRoster(
         width: tile.width,
         cue: instance.thumbnailAt(tile.time),
     }));
-    return { tiles, markerX, tileWidth, height, step };
+    // The sound's waveform over the frames, at their own scale, so each bar stands over its moment.
+    const wave = waveform.value;
+    const bars =
+        wave && !state.value.live
+            ? waveBars(wave, {
+                  time,
+                  markerX,
+                  width,
+                  duration,
+                  step,
+                  pxPerSecond: tileWidth / step,
+              })
+            : null;
+    return { tiles, markerX, tileWidth, height, step, waveBars: bars };
 }
+
+/** The sound's loudness curve, drawn over the frames of the strips. */
+const waveform = useWaveform(computed(() => props.source.sidecars?.waveform?.url));
 
 // --- pinned roster ------------------------------------------------------------
 
@@ -1357,6 +1520,9 @@ interface PinDrag {
     moved: boolean;
 }
 const pinDrag = shallowRef<PinDrag | null>(null);
+/** A flick carries the strip on after the finger lifts; the video goes where it stops. */
+const pinSpin = new StripSpin();
+onBeforeUnmount(() => pinSpin.stop());
 
 /** The playhead, read every frame while a roster is pinned: `timeupdate` is a few times a second, which steps the strip. */
 const pinNow = ref(0);
@@ -1395,8 +1561,14 @@ function closePin(): void {
     putAwayPin();
 }
 
+/** A press on the timeline takes the video over: a spin left running would seek after it. */
+function dropPinSpin(): void {
+    if (pinSpin.stop()) pinDrag.value = null;
+}
+
 /** The strip goes, and playback is left as it is. */
 function putAwayPin(): void {
+    pinSpin.stop();
     pin.value = null;
     pinDrag.value = null;
     pinAnchor.value = null;
@@ -1434,13 +1606,17 @@ function onPinDown(event: PointerEvent): void {
     const view = pinnedView.value;
     if (!view) return;
     (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
-    if (isTouch(event)) timelineScrub.dragBegan(true, isPlaying());
-    else pauseForScrub();
+    // A press that catches a spin carries on its drag: the video is already held, and it is not a tap.
+    const caught = pinSpin.press(event.clientX);
+    if (!caught) {
+        if (isTouch(event)) timelineScrub.dragBegan(true, isPlaying());
+        else pauseForScrub();
+    }
     pinDrag.value = {
         startX: event.clientX,
         lastX: event.clientX,
         time: view.time,
-        moved: false,
+        moved: caught,
     };
 }
 
@@ -1450,6 +1626,7 @@ function onPinMove(event: PointerEvent): void {
     if (!drag || !(duration > 0)) return;
     const view = pinnedView.value;
     if (!view) return;
+    pinSpin.move(event.clientX);
     // The strip follows the finger one-to-one, at a scale that never changes during the drag.
     const time = drag.time - (event.clientX - drag.lastX) / (view.tileWidth / view.step);
     pinDrag.value = {
@@ -1463,10 +1640,15 @@ function onPinMove(event: PointerEvent): void {
 function onPinUp(event: PointerEvent): void {
     const drag = pinDrag.value;
     const view = pinnedView.value;
-    pinDrag.value = null;
     const touch = isTouch(event);
-    if (!drag || !view || event.type !== "pointerup")
+    // A phone's browser may cancel a drag it takes over: where the strip had got to is still where the viewer went.
+    const lifted = event.type === "pointerup" || (event.type === "pointercancel" && !!drag?.moved);
+    if (!drag || !view || !lifted) {
+        pinDrag.value = null;
         return touch ? timelineScrub.dragCancelled() : resumeFromScrub();
+    }
+    if (drag.moved && spinPin(drag.time, view.tileWidth / view.step, touch)) return;
+    pinDrag.value = null;
     let target = drag.time;
     if (!drag.moved) {
         // A tap: the frame under the finger, read off the strip's own scale.
@@ -1477,6 +1659,29 @@ function onPinUp(event: PointerEvent): void {
             (event.clientX - (frame?.left ?? 0) - view.markerX) / (view.tileWidth / view.step);
         target = Math.min(Math.max(0, target), Math.max(0, duration - 0.001));
     }
+    commitPin(target, touch);
+}
+
+/** A flicked strip runs on from `from` and the video goes where it stops; false when it was not flicked. */
+function spinPin(from: number, pxPerSecond: number, touch: boolean): boolean {
+    const last = Math.max(0, state.value.duration - 0.001);
+    return pinSpin.release(
+        (offset) => {
+            const drag = pinDrag.value;
+            if (!drag) return false;
+            const time = Math.min(Math.max(0, from - offset / pxPerSecond), last);
+            pinDrag.value = { ...drag, time };
+            return time > 0 && time < last;
+        },
+        () => {
+            const drag = pinDrag.value;
+            pinDrag.value = null;
+            if (drag) commitPin(drag.time, touch);
+        },
+    );
+}
+
+function commitPin(target: number, touch: boolean): void {
     if (touch) return timelineScrub.dragEnded(target);
     pinAnchor.value = target;
     armAnchorTimeout();
@@ -1559,6 +1764,13 @@ const chapters = computed<Chapter[]>(() => state.value.chapters ?? []);
 const hasBrowse = computed(() => chapters.value.length > 0 || (props.upNext?.length ?? 0) > 0);
 
 const browseOpen = ref(false);
+/** The Autoplay drawer, from the full-screen Autoplay button. */
+const autoplayOpen = ref(false);
+/** A live stream has no next item to carry on to, so it has no Autoplay button. */
+const autoplayShown = computed(
+    () =>
+        props.autoplayNext !== undefined && !state.value.live && state.value.duration !== Infinity,
+);
 const browsePanel = ref<InstanceType<typeof BrowsePanel> | null>(null);
 
 const currentChapter = computed(() => {
@@ -1592,16 +1804,29 @@ function toggleBrowse(): void {
  * Shown with a chapter boundary to skip to, as the 10 s skips: not on live, and not until the length is known.
  */
 const chapterSkipShown = computed(
-    () => hasChapterSkip(chapters.value) && !state.value.live && state.value.duration > 0,
+    () =>
+        (hasChapterSkip(chapters.value) ||
+            !!neighbours.value.previous ||
+            !!neighbours.value.next) &&
+        !state.value.live &&
+        state.value.duration > 0,
 );
-/** In the last chapter "next" has nowhere to go. */
+/** Past the last chapter, or back from the very start, the buttons go to the item beside this one in More. */
+const neighbours = computed(() => moreNeighbours(props.upNext ?? []));
+/** In the last chapter "next" has nowhere to go, unless More has an item after this one. */
 const nextChapterDisabled = computed(
-    () => nextChapterTime(chapters.value, state.value.currentTime) === null,
+    () =>
+        nextChapterTime(chapters.value, state.value.currentTime) === null && !neighbours.value.next,
 );
 
 /** Read from the element, which has the seek at once: presses in a row step chapter by chapter. */
 function skipChapter(step: -1 | 1): void {
     const now = mediaEl.value?.currentTime ?? state.value.currentTime;
+    const out =
+        step === 1
+            ? nextChapterTime(chapters.value, now) === null && neighbours.value.next
+            : previousLeavesItem(chapters.value, now) && neighbours.value.previous;
+    if (out) return void emit("upnextselect", out.id);
     const target =
         step === 1
             ? nextChapterTime(chapters.value, now)
@@ -1609,12 +1834,84 @@ function skipChapter(step: -1 | 1): void {
     if (target !== null) seek(target);
 }
 
-/** The controls are markup the component does not render, so "next" is disabled by hand. */
+/** At the very start with nothing before this item in More, "previous" has nowhere to go. */
+const previousChapterIdle = computed(
+    () => !neighbours.value.previous && inFirstChapter(chapters.value, state.value.currentTime),
+);
+
+/** The controls are markup the component does not render, so a button that would do nothing is disabled by hand. */
 watch(
-    [nextChapterDisabled, controlsHtml, chapterSkipShown, containerEl],
-    ([disabled]) => {
-        const next = containerEl.value?.querySelector<HTMLButtonElement>('[data-chapter-step="1"]');
-        if (next) next.disabled = disabled;
+    [nextChapterDisabled, previousChapterIdle, controlsHtml, chapterSkipShown, containerEl],
+    ([nextIdle, previousIdle]) => {
+        const find = (step: string) =>
+            containerEl.value?.querySelector<HTMLButtonElement>(`[data-chapter-step="${step}"]`);
+        for (const [button, idle] of [
+            [find("1"), nextIdle],
+            [find("-1"), previousIdle],
+        ] as const) {
+            if (!button) continue;
+            button.disabled = idle;
+        }
+    },
+    { flush: "post", immediate: true },
+);
+
+/** The video's cameras, for the full-screen View card; the sound-only rendering is not one. */
+const viewAngles = computed(() =>
+    state.value.angles.filter((angle) => angle.id !== AUDIO_ONLY_ANGLE_ID),
+);
+watch(
+    [viewAngles, () => state.value.activeAngleId, controlsHtml, containerEl],
+    () => {
+        const group = containerEl.value?.querySelector<HTMLElement>("[data-view-group]");
+        if (!group) return;
+        group.replaceChildren(
+            ...viewAngles.value.map((angle) => {
+                const item = document.createElement("button");
+                item.type = "button";
+                item.className = "lmpl-card-item";
+                item.setAttribute("role", "menuitemradio");
+                item.setAttribute("aria-checked", String(angle.id === state.value.activeAngleId));
+                item.dataset.angle = angle.id;
+                const radio = document.createElement("span");
+                radio.className = "lmpl-radio";
+                radio.setAttribute("aria-hidden", "true");
+                const label = document.createElement("span");
+                const name = angle.name ?? angle.id;
+                label.textContent = name.charAt(0).toLocaleUpperCase() + name.slice(1);
+                item.append(radio, label);
+                return item;
+            }),
+        );
+    },
+    { flush: "post", immediate: true },
+);
+
+/** The speed card's rows are markup: which one is chosen follows the player. */
+watch(
+    [() => state.value.playbackRate, controlsHtml, containerEl],
+    () => {
+        for (const item of containerEl.value?.querySelectorAll<HTMLElement>("[data-rate]") ?? [])
+            item.setAttribute(
+                "aria-checked",
+                String(Number(item.dataset.rate) === state.value.playbackRate),
+            );
+    },
+    { flush: "post", immediate: true },
+);
+
+/** The quality card's Data Saver switch is markup too: its state and words are written by hand. */
+watch(
+    [() => props.dataSaver, msg, controlsHtml, containerEl],
+    () => {
+        const toggle = containerEl.value?.querySelector<HTMLElement>("[data-data-saver]");
+        if (!toggle) return;
+        toggle.hidden = props.dataSaver === undefined;
+        toggle.setAttribute("aria-checked", String(!!props.dataSaver && props.dataSaver !== "off"));
+        const label = toggle.querySelector('[data-part="label"]');
+        if (label) label.textContent = msg.value.dataSaver;
+        const sub = toggle.querySelector('[data-part="default"]');
+        if (sub) sub.textContent = msg.value.dataSaverDefault;
     },
     { flush: "post", immediate: true },
 );
@@ -1682,6 +1979,7 @@ const awaitingDuration = computed(() => !state.value.live && !(state.value.durat
 
 /** Leaving fullscreen, nothing left to browse, or another video: the panel has no business staying. */
 watch([isFullscreen, hasBrowse, () => props.source], ([full, any]) => {
+    if (!full) autoplayOpen.value = false;
     if (!full || !any) browseOpen.value = false;
     else closeBrowse();
 });
@@ -2080,11 +2378,15 @@ defineExpose({
             'lmpl-windowed-bare': !mergedControls.windowedControls,
             'lmpl-is-fullscreen': isFullscreen,
             'lmpl-has-quality-choice': state.qualities.length > 1,
+            'lmpl-has-views': viewAngles.length > 1,
+            'lmpl-has-data-saver': dataSaver !== undefined,
             'lmpl-has-audio-choice': state.audioTracks.length > 1,
             'lmpl-has-subtitles': state.subtitleTracks.length > 0,
             'lmpl-captions-on': !!state.activeSubtitleTrackId,
             'lmpl-has-thumbs': state.thumbnailsReady,
             'lmpl-has-browse': hasBrowse,
+            'lmpl-has-autoplay': autoplayShown,
+            'lmpl-autoplay-off': autoplayNext === false,
             'lmpl-has-chapter-skip': chapterSkipShown,
             'lmpl-has-heading': !!nowPlaying?.title,
             'lmpl-audio-fs': audioFullscreen,
@@ -2093,6 +2395,7 @@ defineExpose({
             'lmpl-previewing': scrub !== null,
             'lmpl-is-busy': showsBusy,
             'lmpl-awaiting-duration': awaitingDuration,
+            'lmpl-live': state.live || state.duration === Infinity,
         }"
         :style="{
             '--lmpl-roster-h': `${rosterHeight}px`,
@@ -2110,10 +2413,10 @@ defineExpose({
                 @dblclick="onFrameDoubleClick"
                 @click="onControlsClick"
                 @pointermove="updateScrub"
-                @pointerdown.capture="updateScrub"
+                @pointerdown.capture="onContainerDown"
                 @pointerleave="hideScrub"
-                @pointerup.capture="endScrub"
-                @pointercancel.capture="endScrub"
+                @pointerup.capture="onContainerUp"
+                @pointercancel.capture="onContainerUp"
             >
                 <!-- Inside the container, so the artwork goes fullscreen with the picture. -->
                 <div
@@ -2226,6 +2529,11 @@ defineExpose({
                     @rate="setRate"
                     @audio-track="setAudioTrack"
                     @sleep="setSleep"
+                    :data-saver="dataSaver"
+                    @data-saver="
+                        (level: string) =>
+                            emit('nowplayingaction', 'dataSaver', level === 'off' ? 'off' : 'light')
+                    "
                 >
                     <template #cast>
                         <media-cast-button
@@ -2273,6 +2581,7 @@ defineExpose({
                 <template v-if="pinnedView">
                     <ScrubRoster
                         :tiles="pinnedView.tiles"
+                        :wave-bars="pinnedView.waveBars"
                         :tile-width="pinnedView.tileWidth"
                         :height="pinnedView.height"
                         :marker-x="pinnedView.markerX"
@@ -2302,6 +2611,7 @@ defineExpose({
                 <template v-if="scrub?.roster">
                     <ScrubRoster
                         :tiles="scrub.roster.tiles"
+                        :wave-bars="scrub.roster.waveBars"
                         :tile-width="scrub.roster.tileWidth"
                         :height="scrub.roster.height"
                         :marker-x="scrub.roster.markerX"
@@ -2347,6 +2657,14 @@ defineExpose({
                     @close="closeBrowse"
                     @pick-chapter="pickChapter"
                     @pick-upnext="pickUpNext"
+                />
+                <ChoiceSheet
+                    v-if="autoplayOpen && isFullscreen && autoplayShown"
+                    :title="msg.autoplay"
+                    :close-label="msg.closeBrowse"
+                    :rows="[{ label: msg.autoplay, checked: autoplayNext === true, toggle: true }]"
+                    @pick="emit('nowplayingaction', 'autoplay', autoplayNext ? 'off' : 'on')"
+                    @close="autoplayOpen = false"
                 />
                 <!-- The videos that may follow, offered near the end; rides above the controls while they show. -->
                 <div
