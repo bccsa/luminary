@@ -77,7 +77,7 @@ describe("buildControlsHtml", () => {
             [...row.children].map((e) =>
                 e.className.split(" ").find((c) => c.startsWith("lmpl-") && c !== "lmpl-group"),
             ),
-        ).toEqual(["lmpl-volume", "lmpl-options", "lmpl-spacer", "lmpl-remote"]);
+        ).toEqual(["lmpl-volume", "lmpl-live", "lmpl-options", "lmpl-spacer", "lmpl-remote"]);
         expect(row.querySelector(".lmpl-options .lmpl-opt")).not.toBeNull();
     });
 
@@ -249,6 +249,13 @@ describe("buildControlsHtml", () => {
         expect(label.hidden).toBe(true);
         expect(label.textContent).toBe("");
         expect(label.nextElementSibling?.className).toBe("lmpl-timeline-row");
+    });
+
+    it("has a Live label beside the volume, named from the labels and escaped", () => {
+        expect(render().querySelector(".lmpl-actions-row > .lmpl-live")!.textContent).toBe("Live");
+        const doc = document.implementation.createHTMLDocument("");
+        doc.body.innerHTML = buildControlsHtml(ALL, "p1", { live: "<b>En direct</b>" });
+        expect(doc.querySelector(".lmpl-live")!.textContent).toBe("<b>En direct</b>");
     });
 
     it("does not put an audio/video toggle in the player", () => {

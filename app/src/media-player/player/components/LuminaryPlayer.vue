@@ -195,6 +195,7 @@ const controlsHtml = computed(() =>
             volumeDown: msg.value.volumeDown,
             previousChapter: msg.value.previousChapter,
             nextChapter: msg.value.nextChapter,
+            live: msg.value.live,
         },
         props.nowPlaying?.title
             ? { title: props.nowPlaying.title, subtitle: props.nowPlaying.subtitle }
@@ -2226,6 +2227,7 @@ defineExpose({
             'lmpl-previewing': scrub !== null,
             'lmpl-is-busy': showsBusy,
             'lmpl-awaiting-duration': awaitingDuration,
+            'lmpl-is-live': state.live,
         }"
         :style="{
             '--lmpl-roster-h': `${rosterHeight}px`,

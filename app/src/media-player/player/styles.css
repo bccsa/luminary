@@ -2560,6 +2560,29 @@ media-quality-radio-group + .lmpl-card-toggle {
     opacity: 0;
 }
 
+/* A live stream has no length to scrub, skip through or speed up: it says Live where the timeline would be. */
+.lmpl-root.lmpl-is-live .lmpl-seek,
+.lmpl-root.lmpl-is-live .lmpl-chapter-skip,
+.lmpl-root.lmpl-is-live .lmpl-opt-speed,
+.lmpl-root.lmpl-is-live .lmpl-timeline-row,
+.lmpl-root.lmpl-is-live .lmpl-chapter-now {
+    display: none;
+}
+
+.lmpl-live {
+    display: none;
+}
+.lmpl-root.lmpl-is-live .lmpl-live {
+    display: inline-block;
+    margin-inline: calc(8px * var(--lmpl-s));
+    font-size: calc(13px * var(--lmpl-s));
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ff6b6b;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+}
+
 /* Until a finite video's length is known there is nothing to skip through or scrub, and no speed worth offering. */
 .lmpl-root.lmpl-awaiting-duration .lmpl-seek,
 .lmpl-root.lmpl-awaiting-duration .lmpl-chapter-skip,
