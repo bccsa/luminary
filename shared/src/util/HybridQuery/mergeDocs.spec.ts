@@ -32,6 +32,18 @@ describe("mergeById", () => {
         const merged = mergeById(a as any, b as any);
         expect(merged[0].tag).toBe("remote");
     });
+
+    it("on a timestamp tie, a wins when asked, and a newer b still replaces it", () => {
+        const a: Doc[] = [{ _id: "a", updatedTimeUtc: 5, tag: "local" }];
+        expect(
+            mergeById(a as any, [{ _id: "a", updatedTimeUtc: 5, tag: "remote" }] as any, true)[0]
+                .tag,
+        ).toBe("local");
+        expect(
+            mergeById(a as any, [{ _id: "a", updatedTimeUtc: 6, tag: "remote" }] as any, true)[0]
+                .tag,
+        ).toBe("remote");
+    });
 });
 
 describe("applySortLimit", () => {

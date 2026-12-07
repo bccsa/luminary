@@ -891,6 +891,38 @@ describe("HybridQuery", () => {
             expect(q.output.value.find((d) => d._id === "a")?.updatedTimeUtc).toBe(9);
         });
 
+        it("keeps a local save over the server's copy with the same updatedTimeUtc", async () => {
+            // A saved edit keeps its updatedTimeUtc until the server answers; the remote
+            // supplement still holds the version from before the save.
+            const local = [
+                { _id: "a", updatedTimeUtc: 5, publishDate: 30, type: "content", title: "edited" },
+            ];
+            mocks.mangoToDexieMock.mockResolvedValueOnce(local);
+            postHttpMock.mockResolvedValueOnce({
+                docs: [
+                    { _id: "b", updatedTimeUtc: 2, publishDate: 20, type: "content" },
+                    {
+                        _id: "a",
+                        updatedTimeUtc: 5,
+                        publishDate: 30,
+                        type: "content",
+                        title: "before",
+                    },
+                ],
+            });
+
+            const q = new HybridQuery({
+                selector: { type: "content" },
+                $sort: [{ publishDate: "desc" as const }],
+                $limit: 2,
+            });
+            await flush();
+
+            expect(postHttpMock).toHaveBeenCalled();
+            expect(q.output.value.map((d) => d._id)).toEqual(["a", "b"]);
+            expect((q.output.value[0] as any).title).toBe("edited");
+        });
+
         it("empty remote response is a harmless no-op merge", async () => {
             const local = [{ _id: "a", updatedTimeUtc: 1, type: "content" }];
             mocks.mangoToDexieMock.mockResolvedValueOnce(local);

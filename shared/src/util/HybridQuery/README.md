@@ -682,10 +682,11 @@ The watcher's `stop` handle is registered as a class disposer, so:
 - **Local replaced wholesale, remote persists.** In live mode each Dexie emission
   replaces `_local` entirely (so deletions drop out), while `_remote` is kept
   from the one-shot API fetch. In one-shot mode each is simply set once.
-- **Conflict resolution.** `mergeById(_local, _remote)` keeps the doc with the
-  higher `updatedTimeUtc` for any given `_id`; with `_local` seeding and
-  `_remote` layered on top, the remote copy wins `updatedTimeUtc` ties (argument
-  order is load-bearing — don't flip it).
+- **Conflict resolution.** `mergeById(_local, _remote, true)` keeps the doc with
+  the higher `updatedTimeUtc` for any given `_id`; on a tie the local copy wins.
+  A local save keeps its `updatedTimeUtc` until the server answers with a new
+  one, so the remote snapshot (fetched before the save) carries the same
+  timestamp but the old content.
 - **View shape.** `$sort` and `$limit` from the original query are re-applied on
   every recompute so the truncated view always reflects the current merged set.
 

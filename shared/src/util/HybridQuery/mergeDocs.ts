@@ -4,15 +4,22 @@ import type { MangoQuery } from "../MangoQuery/MangoTypes";
 /**
  * Merge two document arrays by `_id`, keeping the copy with the higher
  * `updatedTimeUtc` when the same `_id` appears in both. `a` seeds the result and
- * `b` is merged on top, so when timestamps tie `b` wins (treat `b` as the more
- * authoritative/fresher source, e.g. an API response layered over local docs).
+ * `b` is merged on top, so when timestamps tie `b` wins, unless `aWinsTies`.
  */
-export function mergeById<T extends BaseDocumentDto>(a: readonly T[], b: readonly T[]): T[] {
+export function mergeById<T extends BaseDocumentDto>(
+    a: readonly T[],
+    b: readonly T[],
+    aWinsTies = false,
+): T[] {
     const byId = new Map<string, T>();
     for (const doc of a) byId.set(doc._id, doc);
     for (const doc of b) {
         const existing = byId.get(doc._id);
-        if (existing === undefined || doc.updatedTimeUtc >= existing.updatedTimeUtc) {
+        if (
+            existing === undefined ||
+            doc.updatedTimeUtc > existing.updatedTimeUtc ||
+            (!aWinsTies && doc.updatedTimeUtc === existing.updatedTimeUtc)
+        ) {
             byId.set(doc._id, doc);
         }
     }

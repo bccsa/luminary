@@ -1212,11 +1212,10 @@ export class HybridQuery<T extends BaseDocumentDto = BaseDocumentDto> {
         if (this._holding) return;
         // UNION (not replace) across sources — the remote query may fetch only the
         // older tail (publishDate <= cutoff), so fresh local docs above the cutoff
-        // must be retained alongside it. Argument order is load-bearing: `_local`
-        // seeds and `_remote` layers on top, so the remote copy wins
-        // `updatedTimeUtc` ties (identical to the original local-then-remote merge
-        // sequence). Do NOT flip the args.
-        const merged = mergeById(this._local, this._remote);
+        // must be retained alongside it. The local copy wins `updatedTimeUtc` ties:
+        // a local save keeps the timestamp until the server answers, and the remote
+        // snapshot fetched before it would otherwise show the old version.
+        const merged = mergeById(this._local, this._remote, true);
 
         let result = merged;
         if (this._tombstones.size) {
