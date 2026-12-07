@@ -2737,10 +2737,28 @@ describe("MediaPlayer", () => {
             const wrapper = await playing();
             const stage = find(wrapper, "audioFullscreenStage");
             const height = window.innerHeight;
-            await stage.trigger("pointerdown", { clientY: 10, pointerId: 1 });
-            await stage.trigger("pointermove", { clientY: 10 + height * 0.3, pointerId: 1 });
-            await stage.trigger("pointerup", { clientY: 10 + height * 0.3, pointerId: 1 });
+            await stage.trigger("pointerdown", { clientY: 100, pointerId: 1 });
+            await stage.trigger("pointermove", { clientY: 100 + height * 0.3, pointerId: 1 });
+            await stage.trigger("pointerup", { clientY: 100 + height * 0.3, pointerId: 1 });
             expect(mediaPlayerView.value).toBe("mini");
+        });
+
+        it("leaves a pull from the very top to the phone's own pull-down", async () => {
+            const wrapper = await playing();
+            const stage = find(wrapper, "audioFullscreenStage");
+            const height = window.innerHeight;
+            await stage.trigger("pointerdown", { clientY: 10, pointerId: 1, pointerType: "touch" });
+            await stage.trigger("pointermove", {
+                clientY: 10 + height * 0.3,
+                pointerId: 1,
+                pointerType: "touch",
+            });
+            await stage.trigger("pointerup", {
+                clientY: 10 + height * 0.3,
+                pointerId: 1,
+                pointerType: "touch",
+            });
+            expect(mediaPlayerView.value).toBe("expanded");
         });
 
         it("leaves the timeline's and the open menus' presses alone", async () => {
