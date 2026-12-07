@@ -453,11 +453,79 @@ function audioLanguagesToStartWith(): string[] {
 const DATA_SAVER_MAX_HEIGHT = 360;
 
 /**
- * Minimised in a browser, nothing shows the picture: it drops to the lowest rendition in place (a browser's engine
- * cannot turn the picture off without a reload, which would break the sound), and goes back under the cap in force when
- * the player opens. A platform that turns the picture off itself, and a download, are left alone.
+ * Minimised in a browser, nothing shows the picture. Where the engine hands over between the sound alone and a picture
+ * without a gap, it switches to the sound alone after a moment, as the native players do, and back when the player
+ * opens; the viewer's Audio / Video choice is left as it is. Elsewhere it drops to the lowest rendition in place and
+ * goes back under the cap in force on open. A platform that turns the picture off itself, and a download, are left alone.
  */
 let cappedWhileMinimised = false;
+/** As the native players wait before the picture goes. */
+const MINIMISED_SOUND_DELAY_MS = 2000;
+/** Playing the sound alone only because the player is minimised: it is not the viewer's choice of sound. */
+const minimisedSound = ref(false);
+let angleBeforeSound: string | undefined;
+let minimisedSoundTimer: ReturnType<typeof setTimeout> | undefined;
+function soundWhileMinimisedAllowed(): boolean {
+    const handle = player.value;
+    const state = handle?.state;
+    if (!handle?.controller?.canHandOverWarm || handle.canTurnVideoOff || playback.value || !state)
+        return false;
+    if (state.live || state.duration === Infinity || state.isAudioOnly) return false;
+    if (state.activeAngleId === AUDIO_ONLY_ANGLE_ID || handle.airPlayActive) return false;
+    return !(typeof document !== "undefined" && document.pictureInPictureElement);
+}
+/** The switch to the sound alone, until it has landed: opening meanwhile waits for it before switching back. */
+let soundSwitch: Promise<unknown> | undefined;
+function minimisedNow(): boolean {
+    return !!props.minimised && !browserFullscreen.value;
+}
+function dropPictureWhileMinimised() {
+    minimisedSoundTimer = undefined;
+    if (!minimisedNow() || !soundWhileMinimisedAllowed()) return;
+    angleBeforeSound = player.value?.state?.activeAngleId ?? undefined;
+    minimisedSound.value = true;
+    soundSwitch = Promise.resolve(player.value?.controller?.setAngle(AUDIO_ONLY_ANGLE_ID)).catch(
+        () => undefined,
+    );
+}
+function bringPictureBack() {
+    clearTimeout(minimisedSoundTimer);
+    minimisedSoundTimer = undefined;
+    if (!minimisedSound.value) return;
+    const back = angleBeforeSound;
+    angleBeforeSound = undefined;
+    const switching = soundSwitch ?? Promise.resolve();
+    soundSwitch = undefined;
+    // The flag holds until the picture is back, so the toggle and the cover never flick to sound meanwhile.
+    const done = () => {
+        minimisedSound.value = false;
+        if (minimisedNow() && minimisedSoundTimer === undefined)
+            minimisedSoundTimer = setTimeout(dropPictureWhileMinimised, MINIMISED_SOUND_DELAY_MS);
+    };
+    // Strict, set while minimised, keeps the sound: the picture only comes back through Strict's confirm.
+    if (!back || playbackDataSaverLevel.value === "strict") {
+        void switching.then(done);
+        return;
+    }
+    void switching
+        .then(async () => {
+            if (player.value?.state?.activeAngleId === AUDIO_ONLY_ANGLE_ID)
+                await player.value.controller?.setAngle(back);
+        })
+        .catch(() => undefined)
+        .finally(done);
+}
+watch(
+    () => props.content?._id,
+    () => {
+        clearTimeout(minimisedSoundTimer);
+        minimisedSoundTimer = undefined;
+        minimisedSound.value = false;
+        angleBeforeSound = undefined;
+        soundSwitch = undefined;
+    },
+);
+onBeforeUnmount(() => clearTimeout(minimisedSoundTimer));
 // Full screen shows the picture even with the now-playing screen closed.
 const browserFullscreen = ref(false);
 const onFullscreenChange = () => {
@@ -474,6 +542,15 @@ watch(
         ] as const,
     ([minimised]) => {
         const controller = player.value?.controller;
+        if (controller?.canHandOverWarm && !player.value?.canTurnVideoOff) {
+            if (!minimised) bringPictureBack();
+            else if (!minimisedSound.value && minimisedSoundTimer === undefined)
+                minimisedSoundTimer = setTimeout(
+                    dropPictureWhileMinimised,
+                    MINIMISED_SOUND_DELAY_MS,
+                );
+            return;
+        }
         if (!controller?.canCapInPlace || player.value?.canTurnVideoOff || playback.value) return;
         if (minimised && !cappedWhileMinimised) {
             const heights = (player.value?.state?.qualities ?? [])
@@ -964,6 +1041,7 @@ const playingSource = computed<"downloaded" | "online" | undefined>(() => {
 
 defineExpose({
     player,
+    minimisedSound,
     inlineActive,
     syncDataSaverCap,
     playback,
