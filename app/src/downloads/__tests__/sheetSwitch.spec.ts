@@ -44,7 +44,10 @@ vi.mock("@/recommendation/defaultAffinityStore", () => ({
         mediaCompletionPercent: 90,
     })),
 }));
-vi.mock("@/userActivity/store", () => ({ ensureUserActivity: vi.fn() }));
+vi.mock("@/userActivity/store", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/userActivity/store")>()),
+    ensureUserActivity: vi.fn(),
+}));
 
 /** The native player as far as the page sees it: its props, its events, and a handle with reactive state. */
 const NativeStub = {
