@@ -133,7 +133,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
              LImage's box to the card's height without gaps. -->
         <template v-if="layout === 'card'">
             <div
-                class="relative w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
+                class="relative isolate w-28 shrink-0 overflow-hidden sm:w-36 [&>div>div]:!h-full [&>div]:h-full [&_img]:!h-full"
             >
                 <LImage
                     :image="content.parentImageData"
@@ -204,7 +204,7 @@ const summaryText = computed(() => props.content.summary?.trim() ?? "");
         </template>
 
         <div v-else class="avoid-inside ease-out-expo -m-2 p-2 active:shadow-inner">
-            <div class="relative">
+            <div class="relative isolate">
                 <LImage
                     :image="content.parentImageData"
                     :content-parent-id="content.parentId"

@@ -1041,6 +1041,20 @@
     background: rgb(0 0 0 / 0.55);
 }
 
+/* A little darker and more colourful than the screen's own wash, so the strip stands apart and the wave reads. */
+.lmpl-roster-wash {
+    filter: brightness(0.85) saturate(1.5);
+}
+
+/* One picture end to end: dividers would cut the wash into what look like separate frames. */
+.lmpl-roster-tile.lmpl-roster-tile-washed {
+    background: transparent;
+}
+
+.lmpl-roster-tile.lmpl-roster-tile-washed::after {
+    display: none;
+}
+
 /* The crop at its own size, scaled to the tile, drawn as a chapter's picture is. */
 .lmpl-roster-frame {
     position: absolute;

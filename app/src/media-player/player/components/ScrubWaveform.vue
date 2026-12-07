@@ -8,7 +8,6 @@ import {
     WAVE_OVER_FRAMES_HEIGHT,
     WAVE_OVER_FRAMES_UNPLAYED_EDGE,
     WAVE_OVER_FRAMES_UNPLAYED_FILL,
-    WAVE_ON_BRIGHT_EDGE,
     type WaveBar,
 } from "../ui/waveform";
 
@@ -31,8 +30,6 @@ const props = defineProps<{
     /** The strip's left edge and width, in px; the full width when omitted. */
     left?: number;
     stripWidth?: number;
-    /** Stretches over bright frames, in px: the wave is drawn dark there, as white would vanish. */
-    bright?: { left: number; width: number }[];
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -112,42 +109,31 @@ function draw(): void {
     if (props.bars.length < 2) return;
     context.lineWidth = 1.5;
     context.lineJoin = "round";
+    context.fillStyle = paint;
+    context.strokeStyle = paint;
     // What has played, left of the marker, and what has not, each with its own strength.
-    const paintRange = (from: number, to: number, fill: string, edge: string) => {
-        const sides = [
-            { from, to: Math.min(to, props.markerX), played: true },
-            { from: Math.max(from, props.markerX), to, played: false },
-        ];
-        for (const side of sides) {
-            if (side.to <= side.from) continue;
-            context.save();
-            context.beginPath();
-            context.rect(side.from, 0, side.to - side.from, props.height);
-            context.clip();
-            tracePath(context, foot, tallest, true);
-            context.fillStyle = fill;
-            context.globalAlpha = side.played
-                ? WAVE_OVER_FRAMES_FILL
-                : WAVE_OVER_FRAMES_UNPLAYED_FILL;
-            context.fill();
-            tracePath(context, foot, tallest, false);
-            context.strokeStyle = edge;
-            context.globalAlpha = side.played
-                ? WAVE_OVER_FRAMES_EDGE
-                : WAVE_OVER_FRAMES_UNPLAYED_EDGE;
-            context.stroke();
-            context.restore();
-        }
-    };
-    paintRange(0, width.value, paint, paint);
-    for (const tile of props.bright ?? []) {
-        context.clearRect(tile.left, 0, tile.width, props.height);
-        paintRange(tile.left, tile.left + tile.width, "#000", WAVE_ON_BRIGHT_EDGE);
+    const sides = [
+        { from: 0, to: props.markerX, played: true },
+        { from: props.markerX, to: width.value, played: false },
+    ];
+    for (const side of sides) {
+        if (side.to <= side.from) continue;
+        context.save();
+        context.beginPath();
+        context.rect(side.from, 0, side.to - side.from, props.height);
+        context.clip();
+        tracePath(context, foot, tallest, true);
+        context.globalAlpha = side.played ? WAVE_OVER_FRAMES_FILL : WAVE_OVER_FRAMES_UNPLAYED_FILL;
+        context.fill();
+        tracePath(context, foot, tallest, false);
+        context.globalAlpha = side.played ? WAVE_OVER_FRAMES_EDGE : WAVE_OVER_FRAMES_UNPLAYED_EDGE;
+        context.stroke();
+        context.restore();
     }
     context.globalAlpha = 1;
 }
 
-watch(() => [props.bars, props.markerX, props.height, props.bright, width.value], draw, {
+watch(() => [props.bars, props.markerX, props.height, width.value], draw, {
     flush: "post",
 });
 

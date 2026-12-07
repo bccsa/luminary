@@ -5,10 +5,8 @@ import {
     WAVE_GAP_PX,
     WAVE_MIN_AMP,
     WAVE_TEXTURE,
-    WAVE_BRIGHT_LUMA,
     WAVE_TILE_PX,
     clearWaveformCache,
-    frameLuma,
     parseWaveform,
     useWaveform,
     waveBars,
@@ -262,16 +260,5 @@ describe("useWaveform", () => {
         url.value = undefined;
         await settle();
         expect(waveform.value).toBeNull();
-    });
-});
-
-describe("a frame's brightness under the wave", () => {
-    it("reads white as bright and dark as dark, weighing green above red and blue", () => {
-        expect(frameLuma([255, 255, 255, 255])).toBeCloseTo(1);
-        expect(frameLuma([0, 0, 0, 255, 0, 0, 0, 255])).toBe(0);
-        expect(frameLuma([0, 255, 0, 255])).toBeGreaterThan(frameLuma([255, 0, 0, 255]));
-        expect(frameLuma([240, 240, 235, 255])).toBeGreaterThan(WAVE_BRIGHT_LUMA);
-        expect(frameLuma([60, 60, 70, 255])).toBeLessThan(WAVE_BRIGHT_LUMA);
-        expect(frameLuma([])).toBe(0);
     });
 });

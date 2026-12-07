@@ -2,9 +2,9 @@
 import { computed } from "vue";
 import type { ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import { rosterTileBox } from "../ui/scrubPreview";
-import { frameIsBright, frameToneVersion } from "../ui/frameTone";
 import type { WaveBar } from "../ui/waveform";
 import ScrubWaveform from "./ScrubWaveform.vue";
+import ThumbHashWash from "../../wash/ThumbHashWash.vue";
 
 /**
  * The strip of frames shown under the timeline while it is held: the stretch of the video around the
@@ -29,6 +29,8 @@ const props = defineProps<{
     /** The strip's left edge and width, in px; the full width when omitted. */
     left?: number;
     stripWidth?: number;
+    /** The cover's ThumbHash, base64: a strip without frames lies on its wash, stretched end to end. */
+    wash?: string;
 }>();
 
 const pixelRatio = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
@@ -81,15 +83,6 @@ const rosterStyle = computed(() => ({
 }));
 
 const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
-
-/** The tiles bright enough under the wave that it is drawn dark over them. */
-const brightTiles = computed(() => {
-    void frameToneVersion.value;
-    if (!props.waveBars?.length) return [];
-    return props.tiles
-        .filter((tile) => tile.cue && frameIsBright(tile.cue))
-        .map((tile) => ({ left: tile.left, width: tile.width ?? props.tileWidth }));
-});
 </script>
 
 <template>
@@ -99,10 +92,12 @@ const brightTiles = computed(() => {
         :style="rosterStyle"
         :aria-hidden="interactive ? undefined : 'true'"
     >
+        <ThumbHashWash v-if="wash" :hash="wash" stretch class="lmpl-roster-wash" />
         <div
             v-for="tile in tiles"
             :key="tile.key"
             class="lmpl-roster-tile"
+            :class="{ 'lmpl-roster-tile-washed': wash && !tile.cue }"
             :style="tileStyle(tile)"
         >
             <div
@@ -117,7 +112,6 @@ const brightTiles = computed(() => {
             :bars="waveBars"
             :marker-x="markerX"
             :height="height"
-            :bright="brightTiles"
         />
         <div class="lmpl-roster-vignette"></div>
         <div class="lmpl-roster-marker" :style="markerStyle"></div>
