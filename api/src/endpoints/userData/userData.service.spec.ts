@@ -4,11 +4,11 @@ import { UserDataService } from "./userData.service";
 import { UserQueryService } from "./userQuery.service";
 import { UserChangeRequestService } from "./userChangeRequest.service";
 import { UserDataDbService } from "./userDataDb.service";
-import { MAX_ACTIVITY_ID_LENGTH } from "../dto/userActivity.constants";
-import configuration, { DEFAULT_USER_ACTIVITY_LIMITS } from "../configuration";
-import { UserActivityType } from "../enums";
+import { MAX_ACTIVITY_ID_LENGTH } from "../../dto/userActivity.constants";
+import configuration, { DEFAULT_USER_ACTIVITY_LIMITS } from "../../configuration";
+import { UserActivityType } from "../../enums";
 import { USER_ACTIVITY_SOURCE, userActivityDocumentId } from "./activityIdentity";
-import { ownerKey } from "../auth/ownerKey";
+import { ownerKey } from "../../auth/ownerKey";
 
 describe("User-data services", () => {
     const user = { groups: [], jwtPayload: { iss: "https://issuer.example", sub: "subject-123" } };

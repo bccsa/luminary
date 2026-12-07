@@ -4,9 +4,9 @@ import * as nano from "nano";
 import { ConfigService } from "@nestjs/config";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { UserDataDbService } from "./userDataDb.service";
-import { UserActivityDto } from "../dto/UserActivityDto";
+import { UserActivityDto } from "../../dto/UserActivityDto";
 import { userActivityDocumentId } from "./activityIdentity";
-import { UserActivityType } from "../enums";
+import { UserActivityType } from "../../enums";
 
 describe("UserDataDbService (mocked nano)", () => {
     const missing = () => Object.assign(new Error("missing"), { statusCode: 404 });

@@ -12,7 +12,7 @@ import { AclPermission, DocType, PublishStatus } from "./enums";
 import { PermissionSystem } from "./permissions/permissions.service";
 import { isExpiredContent, stripExpiredContent } from "./util/stripExpiredContent";
 import { ChangeReqAckDto } from "./dto/ChangeReqAckDto";
-import { UserDataService } from "./userData/userData.service";
+import { UserDataService } from "./endpoints/userData/userData.service";
 import { SYNC_PAGINATION } from "./validation/query/syncPagination";
 import { Socket, Server } from "socket.io";
 import { ChangeReqDto } from "./dto/ChangeReqDto";

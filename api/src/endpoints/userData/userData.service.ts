@@ -1,5 +1,5 @@
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { UserActivityDto } from "../dto/UserActivityDto";
+import { UserActivityDto } from "../../dto/UserActivityDto";
 import { UserDataDbService } from "./userDataDb.service";
 
 /** Source availability and response conversion shared by reads and writes. */

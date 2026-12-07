@@ -10,7 +10,7 @@ import { ChangeRequestService } from "./changeRequest.service";
 import { processChangeRequest } from "../changeRequests/processChangeRequest";
 import { DbService } from "../db/db.service";
 import { IdentityCacheService } from "../auth/identityCache.service";
-import { UserChangeRequestService } from "../userData/userChangeRequest.service";
+import { UserChangeRequestService } from "./userData/userChangeRequest.service";
 import { ChangeRequestController } from "./changeRequest.controller";
 import { ChangeRequestRateLimiterService } from "../ratelimit/changeRequestRateLimiter.service";
 import { FastifyReply, FastifyRequest } from "fastify";

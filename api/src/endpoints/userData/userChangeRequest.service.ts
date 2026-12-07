@@ -2,15 +2,19 @@ import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { instanceToPlain, plainToInstance } from "class-transformer";
 import { maxLength, validate } from "class-validator";
-import { UserActivityDto, USER_ACTIVITY_DTO_CLASSES } from "../dto/UserActivityDto";
-import type { BaseUserActivityDto } from "../dto/BaseUserActivityDto";
-import { ChangeReqAckDto } from "../dto/ChangeReqAckDto";
-import { AckStatus, UserActivityType } from "../enums";
+import { UserActivityDto, USER_ACTIVITY_DTO_CLASSES } from "../../dto/UserActivityDto";
+import type { BaseUserActivityDto } from "../../dto/BaseUserActivityDto";
+import { ChangeReqAckDto } from "../../dto/ChangeReqAckDto";
+import { AckStatus, UserActivityType } from "../../enums";
 import { UserDataDbService } from "./userDataDb.service";
-import { removeEmptyValues } from "../util/removeEmptyValues";
+import { removeEmptyValues } from "../../util/removeEmptyValues";
 import { isUserActivityType, userActivityDocumentId } from "./activityIdentity";
 import type { ClassConstructor } from "class-transformer";
-import { DEFAULT_USER_ACTIVITY_LIMITS, UserActivityLimits, UserDataConfig } from "../configuration";
+import {
+    DEFAULT_USER_ACTIVITY_LIMITS,
+    UserActivityLimits,
+    UserDataConfig,
+} from "../../configuration";
 
 import { UserDataService } from "./userData.service";
 

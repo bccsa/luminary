@@ -5,12 +5,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { WINSTON_MODULE_PROVIDER } from "nest-winston";
 import { Logger } from "winston";
-import { DatabaseConfig, UserDataConfig } from "../configuration";
-import { UserActivityDto } from "../dto/UserActivityDto";
-import { isEqualDoc } from "../util/isEqualDoc";
-import { loadIndexNames } from "../db/indexNameRegistry";
+import { DatabaseConfig, UserDataConfig } from "../../configuration";
+import { UserActivityDto } from "../../dto/UserActivityDto";
+import { isEqualDoc } from "../../util/isEqualDoc";
+import { loadIndexNames } from "../../db/indexNameRegistry";
 import { USER_ACTIVITY_TYPES } from "./activityIdentity";
-import { USER_DESIGN_DOCS_DIR } from "../db/databaseAssets";
+import { USER_DESIGN_DOCS_DIR } from "../../db/databaseAssets";
 
 let indexNames: ReadonlySet<string>;
 export function getUserDataIndexNames(): ReadonlySet<string> {

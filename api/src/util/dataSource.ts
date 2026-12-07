@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { USER_ACTIVITY_SOURCE } from "../userData/activityIdentity";
+import { USER_ACTIVITY_SOURCE } from "../endpoints/userData/activityIdentity";
 
 /** Omission selects shared data; an unrecognized source must never fall back to it. */
 export function resolveDataSource(value: unknown): typeof USER_ACTIVITY_SOURCE | undefined {

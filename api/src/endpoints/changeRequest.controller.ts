@@ -19,7 +19,7 @@ import { removeDangerousKeys } from "../util/removeDangerousKeys";
 import { patchFileData } from "../util/patchFileData";
 import { requireUserDataOwner } from "../auth/requestContext";
 import { resolveDataSource } from "../util/dataSource";
-import { UserChangeRequestService } from "../userData/userChangeRequest.service";
+import { UserChangeRequestService } from "./userData/userChangeRequest.service";
 
 @Controller("changerequest")
 export class ChangeRequestController {

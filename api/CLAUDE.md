@@ -54,7 +54,7 @@ Events you must observe in any cache or in-memory state:
 
 Writes go through `upsertDoc(doc)` which auto-generates `DeleteCmd` docs when `memberOf` changes or `deleteReq` is set. `insertDoc` retries on `Document update conflict` with jittered backoff. `executeFindQuery` is the only path that calls `nano`'s `db.find` directly — all permission/expiry/status filtering happens upstream of it.
 
-### Owner-scoped activity (`src/userData/`)
+### Owner-scoped activity (`src/endpoints/userData/`)
 
 `UserDataDbService` is independent of `DbService`: it has no change feed or database-creation
 loop. It enables only after both `DB_USERDATA_DATABASE` and `USER_DATA_ID_SECRET` are configured,

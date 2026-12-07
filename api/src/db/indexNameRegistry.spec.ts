@@ -1,6 +1,6 @@
 import * as path from "path";
 import { CONTENT_DESIGN_DOCS_DIR } from "./databaseAssets";
-import { getUserDataIndexNames } from "../userData/userDataDb.service";
+import { getUserDataIndexNames } from "../endpoints/userData/userDataDb.service";
 import {
     loadIndexNames,
     getIndexNameRegistry,

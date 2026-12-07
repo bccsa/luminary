@@ -270,13 +270,13 @@ Inert until configured: the source is served and advertised only when `DB_USERDA
 1. `configuration.ts`, `.env.example`: the two settings.
 2. Provisioning: add the creation command (`PUT /<db>?partitioned=true`) to `scripts/setup-dev.sh` and the API README. At startup the API checks that the database exists and is partitioned. If not, it logs a clear error and leaves the source off; it does not retry forever.
 3. `auth/ownerKey.ts`: the HMAC helper that resolves the owner from `request.user.jwtPayload`. Anonymous callers get 401. Every user-data path goes through it; it is where a device check would go later.
-4. `userData/userDataDb.service.ts`: a small standalone service.
+4. `endpoints/userData/userDataDb.service.ts`: a small standalone service.
    - A lazy `nano` handle on the user-data database.
    - Applies the design docs from its own directory. Do not reuse `upsertDesignDocs`.
    - `partitionedFind(ownerKey, query)`.
    - An upsert that reads the stored doc, keeps the stored copy when its `activityTimeUtc` is later, skips identical docs (`isEqualDoc`), sets `updatedTimeUtc`, and retries on conflict the way `DbService.insertDoc` does.
 5. `db/userDataDesignDocs/sync-userActivity-index.json`, modelled on `db/designDocs/sync-user-index.json`. Add the directory to the `nest-cli.json` assets. The index name is fixed by how `syncBatch` builds `use_index`.
-6. `userData/userData.service.ts`; register in `app.module.ts`; startup check and design docs in `main.ts`.
+6. `endpoints/userData/userData.service.ts`; register in `app.module.ts`; startup check and design docs in `main.ts`.
    - **Query:** require `type` to be `userActivity`, run in the caller's partition, strip the id prefix. It must accept `updatedTimeUtc` bounds of `0` and `Number.MAX_SAFE_INTEGER`; the engine sends both.
    - **Change request:** always answer with a `ChangeReqAckDto` over HTTP 200. A stale write returns `rejected` with the stored doc in `docs`. Never answer a bad doc with HTTP 4xx: `HttpReq` turns that into `undefined` and the client's queue stalls behind it.
    - **Validation:** `whitelist` without `forbidNonWhitelisted`, because docs carry `_rev` and `updatedTimeUtc`. The `_id` is length-capped and must start with its `activityType:`. Do not assume UUIDs; content ids such as `page-privacy-policy` exist. Cap the size of a passage's text. Cap `activityTimeUtc` at the server clock.
@@ -351,7 +351,7 @@ Commands:
 
 - `cd shared && npm run test && npm run build`
 - `cd app && npm run type-check` — checks application, Vite configuration and Vitest TypeScript projects; running Vitest alone does not type-check specs.
-- `cd api && npm run typecheck && npm test -- src/userData`, plus the adjusted `query.controller`, `changeRequest.service` and `changeRequest.controller` specs.
+- `cd api && npm run typecheck && npm test -- src/endpoints/userData`, plus the adjusted `query.controller`, `changeRequest.service` and `changeRequest.controller` specs.
 - `cd app && npx vitest run src/userActivity src/pages/Activity src/components/common src/util`. Note that `npm run test:unit` in `app/` is watch mode and never exits.
 - The CouchDB-backed API specs and the Playwright E2E suite need a local CouchDB and MinIO (see `api/README.md`). The repository owner runs E2E.
 

@@ -1,5 +1,5 @@
 import { v5 as uuidv5 } from "uuid";
-import { UserActivityType } from "../enums";
+import { UserActivityType } from "../../enums";
 
 export const USER_ACTIVITY_SOURCE = "user";
 export const USER_ACTIVITY_TYPES = Object.values(UserActivityType);

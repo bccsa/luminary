@@ -22,11 +22,11 @@ import { IdentityCacheService } from "./auth/identityCache.service";
 import { QueryRateLimiterService } from "./ratelimit/queryRateLimiter.service";
 import { ChangeRequestRateLimiterService } from "./ratelimit/changeRequestRateLimiter.service";
 import { SidecarRateLimiterService } from "./ratelimit/sidecarRateLimiter.service";
-import { UserDataDbService } from "./userData/userDataDb.service";
-import { UserDataService } from "./userData/userData.service";
-import { UserQueryService } from "./userData/userQuery.service";
-import { UserChangeRequestService } from "./userData/userChangeRequest.service";
-import { UserQueryController } from "./userData/userQuery.controller";
+import { UserDataDbService } from "./endpoints/userData/userDataDb.service";
+import { UserDataService } from "./endpoints/userData/userData.service";
+import { UserQueryService } from "./endpoints/userData/userQuery.service";
+import { UserChangeRequestService } from "./endpoints/userData/userChangeRequest.service";
+import { UserQueryController } from "./endpoints/userData/userQuery.controller";
 import { QueryRequestService } from "./endpoints/queryRequest.service";
 
 let winstonTransport: winston.transport;

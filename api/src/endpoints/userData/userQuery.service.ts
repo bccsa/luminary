@@ -3,7 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { UserDataDbService } from "./userDataDb.service";
 import { UserDataService } from "./userData.service";
 import { isUserActivityType } from "./activityIdentity";
-import { applySyncPagination } from "../validation/query/syncPagination";
+import { applySyncPagination } from "../../validation/query/syncPagination";
 
 @Injectable()
 export class UserQueryService {

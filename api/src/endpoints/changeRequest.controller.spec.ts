@@ -6,7 +6,7 @@ import * as request from "supertest";
 import multipart from "@fastify/multipart";
 import { ChangeRequestController } from "./changeRequest.controller";
 import { ChangeRequestService } from "./changeRequest.service";
-import { UserChangeRequestService } from "../userData/userChangeRequest.service";
+import { UserChangeRequestService } from "./userData/userChangeRequest.service";
 import { IdentityCacheService } from "../auth/identityCache.service";
 import { ConfigService } from "@nestjs/config";
 import { DocType } from "../enums";

@@ -13,7 +13,7 @@ import { S3Service } from "./s3/s3.service";
 import { warmIndexNameRegistry } from "./db/indexNameRegistry";
 import { addSecurityHeaders } from "./util/securityHeaders";
 import { reconcileLanguageTranslationSeeds } from "./db/languageSeedReconciliation";
-import { UserDataDbService } from "./userData/userDataDb.service";
+import { UserDataDbService } from "./endpoints/userData/userDataDb.service";
 
 export async function bootstrap() {
     const app = await NestFactory.create<NestFastifyApplication>(
