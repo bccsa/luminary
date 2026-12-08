@@ -7,6 +7,7 @@ import { useDexieLiveQuery } from "../util";
 import { syncLocalChanges } from "./syncLocalChanges";
 import type { ApiFtsResult } from "../fts/types";
 import { effectScope, type EffectScope } from "vue";
+import type { EditorialProposalDetail, EditorialProposalSummary } from "../types";
 
 /**
  * Query for the server-side full-text search endpoint (`POST /fts`).
@@ -154,6 +155,51 @@ class RestApi {
         }
         (query as ChangeRequestQuery).apiVersion = "0.0.0";
         return await this.http.post("changerequest", query);
+    }
+
+    /** Lists permission-filtered proposals without adding them to the local document store. */
+    async listEditorialProposals(
+        cursor?: string,
+    ): Promise<{ proposals: EditorialProposalSummary[]; nextCursor?: string }> {
+        return this.http.getWithQueryParams(
+            "editorial-proposals",
+            { apiVersion: "0.0.0", limit: "20", ...(cursor ? { cursor } : {}) },
+            { throwOnError: true },
+        );
+    }
+
+    /** Reads complete proposal text for review, with optional bounded follow-up pages. */
+    async getEditorialProposal(id: string, textPage = 0): Promise<EditorialProposalDetail> {
+        return this.http.getWithQueryParams(
+            `editorial-proposals/${encodeURIComponent(id)}`,
+            {
+                apiVersion: "0.0.0",
+                textPage: String(textPage),
+                ...(textPage === 0 ? { fullText: "true" } : {}),
+            },
+            { throwOnError: true },
+        );
+    }
+
+    /** Sends an immediate, version-checked decision; failures are never queued as offline edits. */
+    async reviewEditorialProposal(
+        id: string,
+        version: string,
+        decision: "apply" | "reject",
+        comment = "",
+        confirmSourceRemoval = false,
+    ): Promise<EditorialProposalSummary> {
+        return this.http.post(
+            `editorial-proposals/${encodeURIComponent(id)}/review`,
+            {
+                apiVersion: "0.0.0",
+                version,
+                decision,
+                comment,
+                ...(confirmSourceRemoval ? { confirmSourceRemoval: true } : {}),
+            },
+            { throwOnError: true },
+        );
     }
 
     async getStorageStatus(bucketId: string): Promise<StorageStatusResponse | undefined> {

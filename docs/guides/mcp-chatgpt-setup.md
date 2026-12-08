@@ -584,8 +584,146 @@ do not claim an exhaustive or confirmed match. Oversized analyses return an erro
 can reduce the candidate set or inspect full text with `fetch` and `fetch_text`.
 
 **Checkpoint:** you can review article findings and suggested matches, and no content has
-been changed. CMS proposals, approval controls, moving translations and deleting duplicate
-articles belong to later phases. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+been changed. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+
+## Submit an article edit for review
+
+The second editorial phase adds proposals: suggested edits stored separately from the
+article. Refresh the connector's tools after updating and restarting the API. Confirm
+`propose_translation_change`, `get_change_proposal` and `list_change_proposals` are available.
+
+1. Choose a test draft you can read and translate, such as **MCP Edited Draft**. Confirm its
+   current title and body in the CMS.
+2. In a new chat, select the Luminary connector and send:
+
+   > Fetch the English translation of "MCP Edited Draft" and read all its text pages.
+   > Propose a clearer title using `propose_translation_change`, with its current version
+   > and a reason for the editor. Submit a proposal only. Do not save, publish or apply
+   > the article edit. Show the proposal ID and its status.
+
+3. Confirm the response reports `pending` and `applied: false`. Reload the article in the
+   CMS: its original title and text should remain unchanged.
+4. Ask:
+
+   > List my visible change proposals, then read proposal `<proposal-id>` using
+   > `get_change_proposal`. Show the reason, before and after values, and whether the
+   > article has changed since the proposal was submitted. Retrieve every text page if
+   > the proposal changes the body. Do not apply anything.
+
+5. To check outdated proposals, edit the test draft yourself in the CMS. Read the proposal
+   again: it should now report `stale: true` and retain the original suggested values.
+
+You need **Translate** permission for both the article's Post group and the specific Language
+group. A proposal for published content also leaves it unchanged. The server saves proposals
+in the database; they survive an API restart and are visible to other permitted editors
+using the same provider. Use **Article proposals** in the CMS to review them. They are
+separate records and do not appear as new drafts in Posts.
+
+All explicit proposals wait for review. The existing tools for directly saving drafts and
+confirming live edits continue to work. Automatic routing based on edit size is not enabled
+in this phase. Moving translations and deleting duplicate articles remain later work.
+See the [proposal contract](../../api/docs/mcp.md#editorial-change-proposals) for limits.
+
+## Review and apply a proposal in the CMS
+
+1. Open the CMS connected to the same API and sign in with the provider used for the
+   proposal. Select **Article proposals** in the sidebar, or follow its `reviewUrl` from
+   the AI response. For local development the list is at
+   `http://localhost:4175/editorial-proposals`.
+2. Choose **Pending** in the status filter and open the proposal. Use **Load more** if it
+   is not on the loaded pages. The page may need to pass a page of inaccessible records.
+3. Read the reason and compare **Before** with **Proposed** for every field. If the body
+   changed, the page retrieves all of it before enabling approval. Use **Show formatting
+   markup** to inspect headings, links and formatting in the HTML.
+4. To accept it, select **I have reviewed all proposed changes…**, then **Approve and apply**.
+   This immediately saves the edit. A published article is updated immediately, so the
+   reviewer must also have **Publish** permission. Publication state and dates stay the same.
+5. Open the article and verify the saved result. The proposal now appears under **Applied**
+   and records who reviewed it and when. ChatGPT can read the same outcome with
+   `get_change_proposal`; it cannot approve the proposal itself.
+6. To decline another proposal, enter a review comment and select **Reject proposal**.
+   Confirm it appears under **Rejected** and the article remains unchanged.
+
+For a conflict test, create a fresh proposal, then change its article in the CMS before
+approving. Refresh the proposal: it should warn that the article changed and prevent
+approval. Request a new proposal based on the current article, or reject the old one.
+
+If approval is interrupted, reload the proposal. **Approval in progress** means the server
+has not confirmed the final outcome. Use **Finish approval** to recover it. The server
+checks whether the edit was already saved before retrying, so it preserves any subsequent
+article edits. An approval that has not yet written can be retried by the editor who
+started it. Keep the API and CMS online during review.
+
+Reviewers use their existing **CMS View**, **Translate** and, for published articles,
+**Publish** permissions. They do not need MCP access. Users may review their own proposals
+when those permissions allow it. The next section covers the separate regrouping proposal.
+
+## Group an orphaned translation with its English article
+
+Refresh the connector's discovered tools and confirm `propose_article_regrouping` appears.
+Your Auth0 settings and connector URL stay the same. Start with disposable test drafts:
+
+1. Ask ChatGPT:
+
+   > Create two separate Blog test articles in a group I can edit: “MCP Regroup English”
+   > with one English draft containing “This is a regrouping test.”, and “MCP Regroup Orphan”
+   > with one French draft containing “Ceci est un test de regroupement.” Do not publish.
+   > Show both article IDs and both translation IDs.
+
+2. Ask it to audit the French article and use `find_article_matches` with the English test
+   article as an explicit candidate. Read the complete texts and confirm the matching
+   meaning yourself. The French source should have no English translation, and the
+   destination should have no French translation.
+3. Send:
+
+   > Fetch the latest French translation, English reference translation and destination
+   > article versions. Use `propose_article_regrouping` to move the French translation
+   > under “MCP Regroup English”. Give the reason and set `deleteEmptySource: true`.
+   > Submit a proposal only. Show its status, proposal ID and CMS review URL.
+
+4. In the CMS, open **Article proposals** and select the regrouping proposal. Compare the
+   source and English reference, groups, tags and inherited settings. Open both article
+   links to check their full content. The move preserves the translation's ID, text, web
+   address, publication dates and local media fields; it adopts the destination's article
+   settings. Different shared media or dependent localized images must be resolved first.
+5. Select the matching/settings confirmation. If removing the empty old article was
+   requested, also select the separate cleanup confirmation. Click **Approve and apply**.
+6. Verify the French translation now appears on the English article in the CMS. Then ask:
+
+   > Read regrouping proposal `<proposal-id>`, fetch the same French translation ID, and
+   > audit the destination article. Show its new parent, both available translations and
+   > the source cleanup outcome. Report a retained parent accurately; do not call it deleted.
+
+The test source should be removed when it is unchanged, empty, has no incoming references
+and owns no images, media or private attachments. Otherwise the translation still moves
+and the old article is retained with an explanation. No storage files are deleted.
+
+After the basic test, check these cases with fresh test articles/proposals:
+
+- **Existing French translation:** put a French translation on the destination first.
+  The server must refuse regrouping instead of overwriting it.
+- **Outdated proposal:** edit the English reference or an article's settings after submitting.
+  Refresh the proposal; approval must be unavailable until a new proposal is prepared.
+- **Rejection:** reject a pending regrouping proposal with a reason and verify that both
+  articles remain unchanged.
+- **Saved activity:** in the updated app, like/read a published source translation before
+  regrouping. After approval, its history card and liked state must still work; removing
+  the like must remain effective after reopening. Highlights keep their original passage.
+- **Referenced source:** before proposing, add a link to the source article ID in another
+  draft's body. The move should succeed but cleanup should retain the referenced parent.
+- **Image-owning source:** add an article image in the CMS before proposing. Review the
+  inherited-image change. Cleanup must retain the old article and its image files.
+
+Moving published content requires Publish access to both articles. A change of visibility
+groups also requires Assign access; requested cleanup requires Delete access to the source.
+You need read/Translate access for every involved language.
+
+For an interrupted operation, reload and use **Finish approval**. If it reports an article
+lock that needs an administrator, stop retrying and follow the
+[maintainer recovery procedure](../../api/docs/mcp.md#maintainer-recovery-after-an-api-process-stops-mid-write).
+Locks are intentionally not expired automatically. Deployment managers must update all API
+instances and install the new views before enabling this tool; see the
+[deployment details](../../api/docs/mcp.md#coordinating-writes-and-deploying-regrouping).
 
 ## Restarting development later
 

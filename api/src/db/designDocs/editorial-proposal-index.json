@@ -1,0 +1,22 @@
+{
+    "_id": "_design/editorial-proposal-index",
+    "language": "query",
+    "views": {
+        "editorial-proposal-index": {
+            "map": {
+                "fields": { "providerId": "desc", "createdTimeUtc": "desc", "_id": "desc" },
+                "partial_filter_selector": { "type": { "$eq": "editorialProposal" } }
+            },
+            "reduce": "_count",
+            "options": {
+                "def": {
+                    "fields": [
+                        { "providerId": "desc" },
+                        { "createdTimeUtc": "desc" },
+                        { "_id": "desc" }
+                    ]
+                }
+            }
+        }
+    }
+}

@@ -100,13 +100,17 @@ was.
 | `list_documents` | Documents of one other type (languages, redirects, groups, users, …) |
 | `audit_article` | Read-only comparison of an article's translations: headings, structure, formatting, localised media, missing or duplicate languages |
 | `find_article_matches` | Read-only suggestions for reference articles that may belong with a separately stored translation; evidence and review flags, never an automatic match |
+| `propose_translation_change` | Store a pending translation edit and reason for editor review; leaves article content unchanged |
+| `propose_article_regrouping` | Propose moving an orphaned translation to its matching English article, with optional safe empty-parent cleanup; CMS approval required |
+| `get_change_proposal` | Inspect a proposal, its before/after values and whether its source has changed; large bodies are paged |
+| `list_change_proposals` | List proposals visible through the current provider, article and language permissions |
 | `save_post` / `save_tag` | Create a post/tag, or change its groups, tags and settings (not images or media) |
 | `save_translation` | Create a draft translation, or edit one (paginated bodies via `textChunks`) |
 | `set_publish_status` | Publish, schedule, unpublish, set expiry (always confirmed) |
 | `save_redirect` | Create or change a redirect (always confirmed). Slugs keep only letters, digits, `-` and `_`, lowercased, as in the CMS |
 | `save_language` | Create or change a language and its UI strings (always confirmed; not the default language) |
 
-Rules every write follows:
+Rules for direct article writes:
 - Updates need the `version` from the latest read. A stale version returns a `conflict` with the
   current document.
 - Writes go through the same validation as CMS saves.
@@ -211,7 +215,251 @@ timestamp and document ID without changing existing sync indexes or client curso
 Refresh the AI connector's discovered tool list after deploying. If its interface provides no
 tool refresh control, create a fresh custom connector with the same URL and OAuth settings.
 Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
-for prompts to review the results. CMS approval and article regrouping remain later phases.
+for prompts to review the results. Editors can review translation edits and regrouping
+proposals in the CMS.
+
+## Editorial change proposals
+
+The second workflow phase adds persistent proposals for **existing Post translations**. A
+proposal is a request for editor review. Submission creates a `pending` record without
+changing the article. The CMS review phase adds approval/application and rejection.
+Moving translations uses the separate regrouping contract below. Changing publication state
+or dates remains outside the text-edit proposal contract.
+
+1. Fetch the translation and read all its text pages.
+2. Call `propose_translation_change` with its current `version`, a `reason` (1–2,000 characters),
+   and a `changes` object containing only changed fields. Supported fields are `title`,
+   `summary`, `author`, `text`, `slug`, `seoTitle` and `seoString`. Body HTML is sanitized with
+   the same allowlist as article saves. A complete body is limited to 900,000 characters;
+   proposals for larger existing bodies must be reviewed in the CMS. Slugs use lowercase
+   letters, digits and hyphens.
+3. Keep the returned proposal `id` and open `reviewUrl` when a CMS URL is configured.
+   `applied: false` means the proposal is not confirmed as applied; an `applying` status
+   requires recovery before the outcome is known. An identical submission retry against the same source, parent scope and author returns
+   that proposal instead of creating a duplicate or replacing it.
+4. Use `get_change_proposal` with `id`. Non-body fields include exact before/after values;
+   an originally absent field has `before: null`. If body text changed, fetch every `textPage`
+   from zero through `text.totalPages - 1` and concatenate each side in order. Pages contain
+   at most 20,000 characters per side and may split an HTML element: they are **fragments**,
+   unlike `fetch_text`'s block-based pages.
+5. Use `list_change_proposals` with `limit` (1–20, default 10) and then `nextCursor`. A page
+   can be empty because permission filtering hid its records; follow `nextCursor` anyway.
+   Ordering uses submission time plus UUID, so tied timestamps cannot skip proposals.
+
+Example tool arguments (replace the translation ID and version with current values):
+
+```json
+{
+  "translationId": "<content-id>",
+  "version": "<version-from-fetch>",
+  "reason": "Align the section heading with the English article for editor review.",
+  "changes": { "title": "Proposed translated title" }
+}
+```
+
+Submitting and reading proposals require a linked Luminary user, readable target and parent,
+and existing `Translate` permission on both the article and its language. The submitting
+provider and user ID are taken from verified authentication. Proposals for published text
+may be submitted without `Publish`: submission cannot publish or change that text.
+Application checks the applying editor's current permissions separately.
+
+Each record retains the original groups and language scope. Reads require both original
+and current access; a proposal is hidden after access loss, even if its ID is known. Current
+source/parent revisions, editable versions, language and media context are compared with the
+submission fingerprint to report `stale`. Staleness never modifies the stored before/after
+values. An outdated pending proposal cannot be applied; prepare a new one from the current article.
+
+`changedCharacters` estimates the span between the first and last changed characters per
+field. It is conservative for separated edits and is not a semantic assessment. `impact`
+distinguishes draft from published content. **Every explicit proposal awaits review,
+regardless of size.** Existing direct draft saves and confirmed live-save tools retain their
+behavior; this phase does not impose a new automatic size threshold on those tools.
+
+Storage uses the existing singleton `DbService` and a dedicated `editorialProposal` document
+type. Ship `db/designDocs/editorial-proposal-index.json` with the API; normal startup creates
+the provider/time/UUID index. Ordinary `/query`, by-ID document reads, change requests and
+socket updates exclude proposals. Existing client sync contracts therefore remain unchanged
+(ADR 0005). A proposal insert never runs the article-processing pipeline or creates public
+edit-history records containing the proposed text. Restart the API after adding the index
+asset, then refresh the connector's discovered tools.
+
+## CMS proposal review
+
+Open **Article proposals** in the CMS sidebar, or `/editorial-proposals/<proposal-id>`.
+The page lists proposals by status, compares complete before/after values and loads every
+changed body page before offering approval. Body text is rendered as escaped text; a toggle
+shows the original formatting markup. Neither the reason nor article HTML can execute code
+in the review page. Rejection requires a comment; approval requires explicit confirmation.
+
+The dedicated CMS endpoints use the normal CMS API audience and `AuthGuard`:
+
+| Request | Purpose |
+|---|---|
+| `GET /editorial-proposals?apiVersion=0.0.0&limit=20&cursor=…` | Bounded provider-scoped list; follow `nextCursor` even after an empty filtered page |
+| `GET /editorial-proposals/<id>?apiVersion=0.0.0&textPage=0` | Complete metadata, review permissions, conditional `reviewVersion`, non-body changes and one body page |
+| `POST /editorial-proposals/<id>/review` | `{apiVersion, version: reviewVersion, decision: "apply" or "reject", comment}` |
+
+The CMS detail request adds `fullText=true` on page zero and receives both complete body
+values in one response. The proposal body-size limits still apply. This avoids repeatedly
+reading the same large proposal and source documents for a full CMS comparison. MCP tools
+retain bounded 20,000-character pages and cannot request this CMS option.
+
+Provider and reviewer IDs come from verified CMS authentication; unknown decision fields
+are rejected. Responses are `no-store` and these actions use a per-identity rate-limit bucket.
+They run immediately online, outside the offline change queue. Interactive HTTP errors retain
+the server message, including outdated-version and permission failures.
+
+Review requires a linked user, `CmsView` and `Translate` on the original and current article
+and language scopes. A reviewer needs no `McpView`. Applying a change to published content
+also requires `Publish`; the normal change-request validation runs again, including the
+existing all-translations permission check for linked-date articles. Existing permissions
+also allow the proposer to review their own proposal; there is no separate approver role.
+
+Approval applies only the recorded translation fields. Publication state and dates remain
+unchanged, and sibling dates are not propagated by an editorial approval. Processing still
+sanitizes HTML, validates slugs, computes FTS/word counts and records the applying editor.
+A slug collision that would force draft status or silently rename the slug stops the
+approval. Slug reversions that remove an existing redirect require the normal article editor.
+
+The server conditionally changes `pending` to `applying` before writing, so simultaneous
+approve/reject decisions cannot both succeed. It rechecks the article/parent fingerprint
+immediately before saving and writes the target with the checked CouchDB `_rev`, with
+conflict retries disabled. A newer article revision therefore prevents this proposal from
+overwriting that edit. Related documents are not part of a multi-document transaction.
+
+CouchDB cannot commit a proposal record and an article atomically. The article write includes
+a server-owned `editorialApproval` receipt. Ordinary saves preserve it. If saving the final
+proposal status fails after the article was written, retrying approval uses that receipt to
+finish the status update without applying the patch again or overwriting later CMS edits.
+Another proposal cannot replace an unresolved receipt, and deletion of that translation
+waits for approval recovery. For an uncertain failure, retain `applying`, reload and use
+**Finish approval**; the initiating reviewer can retry an operation that has not yet written.
+The final states are `applied` and `rejected`, with reviewer, time and comment retained.
+
+Deploy all API instances with this review implementation before enabling the updated CMS.
+Existing pending proposals require no migration. MCP can submit/list/inspect proposals and
+report their current outcome; approval endpoints are not exposed as MCP tools. Automatic
+routing of direct saves by edit size remains separate work.
+
+## Regrouping orphaned translations
+
+`propose_article_regrouping` creates a proposal with `kind: "regroup_translation"`. It moves
+one existing **Post translation** when approved in the CMS; submission is additive and
+changes no article. Existing proposals without `kind` retain their text-edit behavior.
+
+The source must have no English translation. Source and destination must share the Post
+type (Blog or Page). The destination must contain the selected, unique English translation
+and have no translation in the source language. Duplicate language records on either
+article must be resolved first. Match scores are evidence only: an editor must verify the
+full translations' meaning before approving.
+
+Fetch the source Content, destination Post and selected English Content, then submit:
+
+```json
+{
+  "translationId": "<orphaned-content-id>",
+  "version": "<source-content-version>",
+  "destinationArticleId": "<matching-post-id>",
+  "destinationVersion": "<destination-post-version>",
+  "referenceTranslationId": "<english-content-id>",
+  "referenceVersion": "<english-content-version>",
+  "reason": "These are translations of the same article; I compared their complete text.",
+  "deleteEmptySource": true
+}
+```
+
+`deleteEmptySource` defaults to false. The CMS shows both articles, their groups/tags,
+inherited layout and image changes, and the requested cleanup. Approval requires the normal
+review checkbox; cleanup additionally requires its own checkbox and the REST decision's
+`confirmSourceRemoval: true`. MCP cannot supply a review decision or perform deletion.
+
+Creation needs readable source/destination/reference documents and Edit/Translate access
+to both articles. Inspecting all involved languages requires their read/Translate grants.
+Application rechecks the live permission graph: Edit on every source/destination group,
+Translate on both articles and involved languages, Publish on both articles if any involved
+translation is published, Group Assign on both scopes if membership changes, and Delete on
+all source groups when cleanup is requested. Stored original scopes remain required after
+the move. No permission or separate approver role is granted by this feature.
+
+The move retains the Content ID, language, title, body, slug, publication state/dates and
+localised image/audio/video fields. Parent-derived groups, tags, images and layout become
+the destination's. Shared media URLs/buckets must match, and encrypted collections need
+valid equivalent parent-owned keys; plaintext keys never leave the server. A localized
+image that depends on different parent image data/storage blocks the operation. The server
+will not silently edit content or generate a new slug during regrouping.
+
+Source/destination revisions, child revisions and language scopes are bound into the
+proposal fingerprint. Limits are 100 translations per parent and 250 distinct groups/tags
+in the reviewed plan. Child checks use the fresh `editorial-children` metadata view rather
+than loading every article body. The checked Content revision is saved once with the
+existing approval receipt; both parents' published-language lists are then repaired with
+fresh conditional writes. A changed visibility scope emits an eviction at the committed
+move's timestamp, so it cannot remove an equally new moved copy on a client with both grants.
+
+Cleanup rechecks the actual source children, including ones hidden from the submitting
+client. It deletes only the unchanged empty Post, never cascades to translations or runs
+S3 deletion. It retains a parent that has children, images, shared media, a known private
+sidecar, or incoming references. The `editorial-references` view covers `parentId`, `postId`,
+`contentId`, `tags`, `relatedPosts`, `relatedContent`, `references` and HTML links containing
+UUID or `post-…` path/query components. Derived tag caches and audit records do not block
+cleanup; affected tag caches are repaired. Other legacy ID formats are retained for manual
+link review. External links and references in other databases are outside this index.
+
+The final response separates move success (`applied`) from `regroup.cleanup` (`deleted` or
+`retained`) and supplies `cleanupReason`. A retained parent is a successful move. If an
+operation is interrupted after the Content write, **Finish approval** uses its receipt to
+repair remaining metadata/cleanup without moving it again or overwriting later text edits.
+
+Reader activity is preserved without rewriting private activity records. The moved Content
+receives server-owned `previousParentIds`; completion shares those identities with its new
+siblings, and later translations inherit them. The app uses current or former parent IDs
+for likes/history and viewed-content ranking, still applying normal language, publication
+and access filters. Highlights and reading positions keep the unchanged Content ID. Old
+clients ignore the additive field and need an app update to follow former parent IDs.
+History is bounded to 128 distinct former IDs; oversized combinations require maintainer
+review. Aliases deliberately do not count as incoming references for source cleanup.
+
+### Coordinating writes and deploying regrouping
+
+Deploy **all API instances together**, draining article writers while upgrading; older
+instances do not participate in the new coordination protocol. Package and apply both
+`db/designDocs/editorial-children.json` and `editorial-references.json` through normal startup
+before exposing the new tool. Deploy the updated app so reader activity follows former
+article IDs, then refresh connector discovery. Existing pending text-edit
+proposals require no migration, and normal client DTO changes remain additive (ADR 0005).
+
+Article change requests and regrouping acquire private, conditional CouchDB sidecar locks
+in sorted order. They cover modified parents/tags and supported relationship/link IDs, with
+a 256-ID ceiling per operation. Validation runs before lock allocation and access is checked
+again inside the locks. Ordinary requests cannot change an existing Content parent or
+language; parent moves are allowed only by the server-controlled regrouping validator.
+Busy coordination returns HTTP 503 rather than a rejected ack, keeping ordinary client edits
+queued. An already retired source produces a permanent conflict instead of resurrecting it.
+
+Locks have IDs `sidecar-<article-id>-editorialMutationLock`, type `sidecar`, and a private
+variant absent from the public SidecarType enum. They cannot be queried, synced or fetched
+through `/sidecar`. They are released on handled outcomes and **never expire or get stolen**,
+including by another attempt at the same proposal. After successful removal, `retiredInto`
+and `retiredBy` remain on the private lock record to prevent stale clients recreating or
+adding links to the deleted source ID. Never delete these retirement guards during recovery.
+
+### Maintainer recovery after an API process stops mid-write
+
+A hard process stop or failed lock release can leave a lock intentionally held. This affects
+the locked articles/references, not every article. Do not repeatedly force approval or clear
+a lock while another writer might still run.
+
+1. Drain/stop **all** API instances and any direct database writers before changing lock state.
+2. In CouchDB, inspect the affected `sidecar-…-editorialMutationLock` documents. `data.owner`
+   is the proposal ID for a reviewed operation, or a request UUID for an ordinary save.
+   Inspect the matching proposal, the current Content `editorialApproval` receipt, parent
+   membership and any completed cleanup. Do not assume a failed response means no write occurred.
+3. Using the latest CouchDB revision, set only the stranded lock's `data` to `{}` and save.
+   Preserve its `_id`, type, parent fields, `retiredInto` and `retiredBy`. Do not modify HLS
+   encryption sidecars. Review and resolve incomplete ordinary saves before resubmitting them.
+4. Restart the API instances. For an `applying` proposal, use **Finish approval** in the CMS;
+   it checks the saved receipt and completes the remaining stages. Ordinary pending edits
+   remain in their client queue and can be retried after reviewing the current article.
 
 ## Limits and logs
 
@@ -219,6 +467,8 @@ for prompts to review the results. CMS approval and article regrouping remain la
   change-request limiters still apply underneath.
 - Every write logs one `MCP write` line: user, provider, client id, tool, document, result, and
   whether it was confirmed. A change the user turned down logs `MCP write not applied`.
+- Proposal submissions log `MCP editorial proposal submitted` with provider, user, client,
+  proposal and target IDs and retry status. Article bodies and reasons are not logged.
 
 ## Troubleshooting
 
@@ -238,6 +488,7 @@ for prompts to review the results. CMS approval and article regrouping remain la
 - `src/mcp/mcp.controller.ts`: routes, token checks, the `McpView` gate, Fastify ↔ web request bridge.
 - `src/mcp/mcp.service.ts`: per-request server, instructions, confirmation signing.
 - `src/mcp/tools/`: read and write tools.
+- `src/editorial/editorialProposal.service.ts`: private proposal storage and permission checks.
 - `src/mcp/changeSummary.ts` + `confirmLiveChange.ts`: the confirmation text and the elicitation round trip.
 - `src/endpoints/requestPipeline.ts`: validation, caps and rate limits shared with REST.
 - `src/endpoints/query.service.ts`: `filterReadable`, the predicate form of the read permission filter.

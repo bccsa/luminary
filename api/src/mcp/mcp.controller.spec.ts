@@ -20,6 +20,8 @@ import configuration from "../configuration";
 import { AckStatus, AclPermission, DocType, PublishStatus } from "../enums";
 import { docVersion } from "./mcpDocs";
 import { TEXT_CHUNK_CHARS } from "./textPaging";
+import { EditorialProposalService } from "../editorial/editorialProposal.service";
+import { RegroupingProposalService } from "../editorial/regroupingProposal.service";
 
 const RESOURCE = "http://localhost/mcp/prov-1";
 const PROVIDER = {
@@ -212,6 +214,11 @@ describe("McpController (HTTP + MCP tools)", () => {
         elicited = [];
         db = {
             on: jest.fn(),
+            insertDoc: jest.fn(async (doc: any) => {
+                if (docs.has(doc._id)) throw new Error("Document update conflict.");
+                docs.set(doc._id, structuredClone(doc));
+                return { id: doc._id, ok: true, rev: "1-test" };
+            }),
             getDoc: jest.fn(async (id: string) => ({
                 docs: docs.has(id) ? [structuredClone(docs.get(id))] : [],
             })),
@@ -229,6 +236,23 @@ describe("McpController (HTTP + MCP tools)", () => {
                     ),
                 };
             }),
+            getArticleChildren: jest.fn(async (parentId: string) =>
+                [...docs.values()]
+                    .filter(
+                        (doc) =>
+                            doc.type === DocType.Content &&
+                            doc.parentId === parentId &&
+                            !doc.deleteReq,
+                    )
+                    .slice(0, 101)
+                    .map((doc) => ({
+                        id: doc._id,
+                        revision: doc._rev,
+                        language: doc.language,
+                        status: doc.status,
+                        title: doc.title,
+                    })),
+            ),
             // Enough of Mango for the tools' queries: equality, the permission filter on
             // memberOf, the paging bound on updatedTimeUtc, sort and limit.
             executeFindQuery: jest.fn(async (query: any) => {
@@ -295,6 +319,8 @@ describe("McpController (HTTP + MCP tools)", () => {
             controllers: [McpController],
             providers: [
                 McpService,
+                EditorialProposalService,
+                RegroupingProposalService,
                 QueryService,
                 QueryRateLimiterService,
                 ChangeRequestRateLimiterService,
@@ -484,6 +510,98 @@ describe("McpController (HTTP + MCP tools)", () => {
         });
     });
 
+    describe("editorial proposals", () => {
+        it("submits and reads a regrouping proposal through MCP without moving or deleting articles", async () => {
+            const source = { ...structuredClone(POST), _id: "post-orphan" };
+            const destination = { ...structuredClone(POST), _id: "post-destination" };
+            const translation = {
+                ...structuredClone(DRAFT),
+                _id: "content-orphan",
+                language: LANG_FRA._id,
+                parentId: source._id,
+            };
+            const reference = {
+                ...structuredClone(DRAFT),
+                _id: "content-reference",
+                parentId: destination._id,
+            };
+            for (const doc of [source, destination, translation, reference]) docs.set(doc._id, doc);
+            const client = await connect("editor-token");
+            const response = await call(client, "propose_article_regrouping", {
+                translationId: translation._id,
+                version: docVersion(translation),
+                destinationArticleId: destination._id,
+                destinationVersion: docVersion(destination),
+                referenceTranslationId: reference._id,
+                referenceVersion: docVersion(reference),
+                reason: "The French and English articles match",
+                deleteEmptySource: true,
+            });
+            expect(response.isError).not.toBe(true);
+            expect(response.structuredContent).toMatchObject({
+                kind: "regroup_translation",
+                status: "pending",
+                applied: false,
+            });
+            const fetched = await call(client, "get_change_proposal", {
+                id: response.structuredContent.id,
+            });
+            expect(fetched.structuredContent.regroup.destinationId).toBe(destination._id);
+            expect(fetched.structuredContent.regroup.sourceRevision).toBeUndefined();
+            expect(docs.get(translation._id).parentId).toBe(source._id);
+            expect(docs.has(source._id)).toBe(true);
+            expect(changeRequest).not.toHaveBeenCalled();
+            await client.close();
+        });
+        it("submits, lists and reads a proposal over MCP without changing the draft", async () => {
+            const client = await connect("editor-token");
+            const original = structuredClone(docs.get(DRAFT._id));
+            const created = await call(client, "propose_translation_change", {
+                translationId: DRAFT._id,
+                version: docVersion(original),
+                reason: "Improve the heading",
+                changes: { title: "Suggested draft title" },
+            });
+            expect(created.isError).not.toBe(true);
+            const proposal = created.structuredContent;
+            expect(proposal).toMatchObject({ status: "pending", applied: false, stale: false });
+            const listed = await call(client, "list_change_proposals", {});
+            expect(listed.structuredContent.proposals.map((p: any) => p.id)).toContain(proposal.id);
+            const fetched = await call(client, "get_change_proposal", { id: proposal.id });
+            expect(fetched.structuredContent.changes.title).toEqual({
+                before: DRAFT.title,
+                after: "Suggested draft title",
+            });
+            docs.get(DRAFT._id).title = "Later CMS change";
+            const stale = await call(client, "get_change_proposal", { id: proposal.id });
+            expect(stale.structuredContent.stale).toBe(true);
+            expect(changeRequest).not.toHaveBeenCalled();
+            expect(db.insertDoc).toHaveBeenCalledTimes(1);
+            expect(original.title).toBe(DRAFT.title);
+            expect(docs.get(DRAFT._id).title).toBe("Later CMS change");
+            await client.close();
+        });
+
+        it("requires Translate permission and refuses client-selected approval state", async () => {
+            const reader = await connect("reader-token");
+            const args = {
+                translationId: DRAFT._id,
+                version: docVersion(DRAFT),
+                reason: "Fix title",
+                changes: { title: "Suggestion" },
+            };
+            expect((await call(reader, "propose_translation_change", args)).isError).toBe(true);
+            await reader.close();
+            const editor = await connect("editor-token");
+            expect(
+                (await call(editor, "propose_translation_change", { ...args, status: "approved" }))
+                    .isError,
+            ).toBe(true);
+            expect(db.insertDoc).not.toHaveBeenCalled();
+            await editor.close();
+        });
+    });
+
     describe("read tools", () => {
         it("lists the v1 tools", async () => {
             const client = await connect("editor-token");
@@ -494,6 +612,10 @@ describe("McpController (HTTP + MCP tools)", () => {
                     "fetch_text",
                     "audit_article",
                     "find_article_matches",
+                    "propose_translation_change",
+                    "propose_article_regrouping",
+                    "get_change_proposal",
+                    "list_change_proposals",
                     "list_content",
                     "list_documents",
                     "save_language",
