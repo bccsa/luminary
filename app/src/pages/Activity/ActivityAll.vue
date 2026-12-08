@@ -5,7 +5,6 @@ import { useI18n } from "vue-i18n";
 import { type ContentDto, type HighlightRange, type UserActivityEntry } from "luminary-shared";
 import ActivityCard from "./ActivityCard.vue";
 import ActivitySection from "./ActivitySection.vue";
-import { activityArticleSelector, findActivityArticle } from "@/userActivity/articleIdentity";
 import { groupByActivityDate } from "./activityGroups";
 import { useContentQueryWithState } from "@/composables/useContentQuery";
 import { useUserActivityWithState } from "@/userActivity/useUserActivity";
@@ -26,7 +25,7 @@ const highlightedIds = computed(() =>
 // Likes and views name a post, highlights name one of its translations, so the two are
 // looked up separately. The first follows the reader's languages; the second cannot, since
 // they read that translation whether or not they still display its language.
-const postsQuery = useContentQueryWithState(() => [activityArticleSelector(parentIds.value)], {
+const postsQuery = useContentQueryWithState(() => [{ parentId: { $in: parentIds.value } }], {
     includeScheduled: false,
     keepPreviousResult: true,
 });
@@ -57,24 +56,18 @@ type Entry = {
  * per thing the reader did to it. A highlight gets one card per saved passage. An activity
  * whose content is not available is left out.
  */
-const entries = computed<Entry[]>(() => {
-    const seen = new Set<string>();
-    return activity.value.flatMap((row) => {
+const entries = computed<Entry[]>(() =>
+    activity.value.flatMap((row) => {
         const content = row.contentId
             ? translations.value.find((c) => c._id === row.contentId)
-            : findActivityArticle(posts.value, row.parentId);
+            : posts.value.find((c) => c.parentId === row.parentId);
         if (!content) return [];
-        if (row.type !== "highlighted") {
-            const key = `${row.type}-${content.parentId}`;
-            if (seen.has(key)) return [];
-            seen.add(key);
-            return [{ row, content }];
-        }
+        if (row.type !== "highlighted") return [{ row, content }];
         const ranges = row.payload?.ranges ?? [];
         const excerpts = highlightExcerpts(content.text, ranges);
         return ranges.map((range, i) => ({ row, content, range, excerpt: excerpts[i] }));
-    });
-});
+    }),
+);
 
 const sections = computed(() => groupByActivityDate(entries.value, (e) => e.row.updatedTimeUtc));
 </script>

@@ -5,9 +5,6 @@ import { DbService } from "../db/db.service";
 import { ChangeReqDto } from "../dto/ChangeReqDto";
 
 jest.mock("./validateChangeRequest", () => ({ validateChangeRequest: jest.fn() }));
-jest.mock("./validateChangeRequestAccess", () => ({
-    validateChangeRequestAccess: jest.fn(async () => ({ validated: true })),
-}));
 jest.mock("./documentProcessing/processPostTagDto", () => ({
     __esModule: true,
     default: jest.fn(),
@@ -25,21 +22,11 @@ const doc = () => ({
 const changeRequest = () => ({ id: 1, doc: doc() }) as unknown as ChangeReqDto;
 
 /** `upsertOk: false` stands in for a write that did not land. */
-const stubDb = (upsertOk = true) => {
-    // Keep records by ID so the real coordination helper can acquire and release
-    // its private lock without mistaking the test Post for a lock record.
-    const records = new Map<string, any>([["post-1", { _id: "post-1", type: "post" }]]);
-    return {
-        getDoc: jest.fn(async (id: string) => ({
-            docs: records.has(id) ? [structuredClone(records.get(id))] : [],
-        })),
-        insertDoc: jest.fn(async (record: any) => {
-            records.set(record._id, structuredClone(record));
-            return { ok: true, id: record._id };
-        }),
+const stubDb = (upsertOk = true) =>
+    ({
+        getDoc: jest.fn().mockResolvedValue({ docs: [{ _id: "post-1", type: "post" }] }),
         upsertDoc: jest.fn().mockResolvedValue({ ok: upsertOk, id: "post-1" }),
-    } as unknown as DbService;
-};
+    }) as unknown as DbService;
 
 /** Lets a test register work as processPostTagDto would, and see when it ran. */
 const registering = (task: AfterCommitTask) =>

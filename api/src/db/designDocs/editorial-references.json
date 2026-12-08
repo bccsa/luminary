@@ -1,8 +1,0 @@
-{
-    "_id": "_design/editorial-references",
-    "views": {
-        "editorial-references": {
-            "map": "function(doc) { if (!doc.type || [\"sidecar\",\"crypto\",\"editorialProposal\",\"change\",\"deleteCmd\"].indexOf(doc.type) >= 0) return; var ids = {}; function add(v) { if (typeof v === \"string\" && v.length && v.length <= 128) ids[v] = true; } [\"parentId\",\"postId\",\"contentId\",\"tags\",\"relatedPosts\",\"relatedContent\",\"references\"].forEach(function(k) { var v=doc[k]; if(Array.isArray(v)) v.forEach(add); else add(v); }); var re=/href\\s*=\\s*[\"']([^\"']*)[\"']/gi, match; while ((match=re.exec(doc.text || \"\")) !== null) { var href=match[1]; try {href=decodeURIComponent(href);} catch(e) {} href.split(/[/?#=&]/).forEach(function(p) {if (/^(?:[a-f0-9]{8}-[a-f0-9-]{27,}|post-[\\w-]+)$/i.test(p)) add(p);}); } Object.keys(ids).forEach(function(id) { emit(id, null); }); }"
-        }
-    }
-}

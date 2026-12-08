@@ -18,49 +18,6 @@ function mockResponse(status: number, body?: object, statusText = "") {
 }
 
 describe("HttpReq", () => {
-    describe("interactive error reporting", () => {
-        it("preserves the server's conflict message and authenticated request headers", async () => {
-            mockFetch.mockResolvedValue(
-                mockResponse(409, { message: "The article changed during review" }),
-            );
-            setCustomHeader("Authorization", "Bearer cms-token");
-            setCustomHeader("x-auth-provider-id", "provider-1");
-            const http = new HttpReq("https://api.example.com");
-            await expect(
-                http.post(
-                    "editorial-proposals/1/review",
-                    { decision: "apply" },
-                    { throwOnError: true },
-                ),
-            ).rejects.toMatchObject({ status: 409, message: "The article changed during review" });
-            expect(mockFetch.mock.calls[0][1].headers).toMatchObject({
-                Authorization: "Bearer cms-token",
-                "x-auth-provider-id": "provider-1",
-            });
-        });
-
-        it("does not cache interactive reads and surfaces a network failure", async () => {
-            mockFetch.mockRejectedValue(new Error("Network unavailable"));
-            const http = new HttpReq("https://api.example.com");
-            await expect(
-                http.getWithQueryParams("editorial-proposals", {}, { throwOnError: true }),
-            ).rejects.toThrow("Network unavailable");
-            expect(mockFetch.mock.calls[0][1].cache).toBe("no-store");
-        });
-
-        it("reports a server outage while retaining the existing global server-error signal", async () => {
-            mockFetch.mockResolvedValue(
-                mockResponse(503, { message: "Reload and retry approval" }),
-            );
-            await expect(
-                new HttpReq("https://api.example.com").post("review", {}, { throwOnError: true }),
-            ).rejects.toMatchObject({ status: 503, message: "Reload and retry approval" });
-            expect(serverError.value).toEqual({
-                status: 503,
-                message: "Reload and retry approval",
-            });
-        });
-    });
     beforeEach(() => {
         mockFetch.mockReset();
         serverError.value = null;

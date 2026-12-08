@@ -96,17 +96,6 @@ export const router = createRouter({
                         },
                     },
                 },
-                {
-                    path: "editorial-proposals/:id?",
-                    name: "editorial-proposals",
-                    component: () =>
-                        import("../pages/EditorialProposals/EditorialProposalsPage.vue"),
-                    meta: {
-                        title: "Article proposals",
-                        onlineOnly: true,
-                        canAccess: { docType: DocType.Post, permission: AclPermission.CmsView },
-                    },
-                },
                 // Generic content document edit route
                 {
                     path: ":docType/edit/:tagOrPostType/:id/:languageCode?",

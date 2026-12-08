@@ -22,8 +22,12 @@ import { recordAffinity } from "@/recommendation/affinityStore";
 import { affinityConfig } from "@/recommendation/defaultAffinityStore";
 import { notifyHighlightsChanged } from "@/recommendation/highlightStore";
 import { hasContentProgress } from "@/contentProgress";
-import { recordUserActivity, userActivityVersion } from "@/userActivity/store";
-import { isArticleLiked, toggleArticleLike } from "@/userActivity/articleIdentity";
+import {
+    hasUserActivity,
+    recordUserActivity,
+    removeUserActivity,
+    userActivityVersion,
+} from "@/userActivity/store";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { HeartIcon as HeartIconSolid, TagIcon, SunIcon } from "@heroicons/vue/24/solid";
 import {
@@ -562,14 +566,16 @@ const is404 = computed(() => {
 
 // Function to toggle the like for the current content
 const toggleLike = async () => {
-    const article = content.value;
-    if (!article?.parentId) return;
+    const parentId = content.value?.parentId;
+    if (!parentId) return;
 
     // Read the stored state rather than the displayed one: `isLiked` is refreshed
     // asynchronously, so a quick second tap would otherwise act on a stale value.
-    if (!(await toggleArticleLike(article))) {
+    if (await hasUserActivity({ type: "liked", parentId })) {
+        await removeUserActivity({ type: "liked", parentId });
         recordAffinity(content.value?.parentTags, affinityConfig.value.eventWeight.bookmarkRemoved);
     } else {
+        await recordUserActivity({ type: "liked", parentId });
         // Liking is explicit, unambiguous intent — weight it above a plain open.
         recordAffinity(content.value?.parentTags, affinityConfig.value.eventWeight.bookmark);
     }
@@ -579,10 +585,9 @@ const toggleLike = async () => {
 // re-read whenever the content changes or any activity is written.
 const isLiked = ref(false);
 watch(
-    [content, userActivityVersion],
-    async ([article]) => {
-        const liked = article ? await isArticleLiked(article) : false;
-        if (content.value === article) isLiked.value = liked;
+    [() => content.value?.parentId, userActivityVersion],
+    async ([parentId]) => {
+        isLiked.value = parentId ? await hasUserActivity({ type: "liked", parentId }) : false;
     },
     { immediate: true },
 );

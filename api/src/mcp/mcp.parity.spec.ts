@@ -13,8 +13,6 @@ import { McpRateLimiterService } from "../ratelimit/mcpRateLimiter.service";
 import { PermissionSystem } from "../permissions/permissions.service";
 import { AckStatus, AclPermission, DocType } from "../enums";
 import { McpService } from "./mcp.service";
-import { EditorialProposalService } from "../editorial/editorialProposal.service";
-import { RegroupingProposalService } from "../editorial/regroupingProposal.service";
 import { McpSession } from "./mcpContext";
 import { hasMcpAccess } from "./mcpAuth";
 import { docVersion } from "./mcpDocs";
@@ -61,8 +59,6 @@ describe("MCP permission parity (seeded data)", () => {
             new ChangeRequestRateLimiterService(config),
             new McpRateLimiterService(config),
             db,
-            new EditorialProposalService(db, queryService),
-            new RegroupingProposalService(db, queryService),
             logger,
         );
         // Let the services load their language caches.

@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import { type ContentDto, type UserActivityEntry } from "luminary-shared";
 import ActivityCard from "./ActivityCard.vue";
 import ActivitySection from "./ActivitySection.vue";
-import { activityArticleSelector, findActivityArticle } from "@/userActivity/articleIdentity";
 import { groupByActivityDate } from "./activityGroups";
 import { useContentQueryWithState } from "@/composables/useContentQuery";
 import { useUserActivityWithState } from "@/userActivity/useUserActivity";
@@ -15,7 +14,7 @@ const { t } = useI18n();
 const { rows: viewed, loaded } = useUserActivityWithState("viewed");
 const parentIds = computed(() => viewed.value.map((row) => row.parentId));
 
-const contentQuery = useContentQueryWithState(() => [activityArticleSelector(parentIds.value)], {
+const contentQuery = useContentQueryWithState(() => [{ parentId: { $in: parentIds.value } }], {
     includeScheduled: false,
     keepPreviousResult: true,
 });
@@ -25,15 +24,12 @@ const shown = useShownOnceLoaded(() => loaded.value && hasAnswered(contentQuery)
 type Entry = { row: UserActivityEntry; content: ContentDto };
 
 /** Newest first, as the table returns them; an activity whose content is unavailable is left out. */
-const entries = computed<Entry[]>(() => {
-    const seen = new Set<string>();
-    return viewed.value.flatMap((row) => {
-        const item = findActivityArticle(content.value, row.parentId);
-        if (!item || seen.has(item.parentId)) return [];
-        seen.add(item.parentId);
-        return [{ row, content: item }];
-    });
-});
+const entries = computed<Entry[]>(() =>
+    viewed.value.flatMap((row) => {
+        const item = content.value.find((c) => c.parentId === row.parentId);
+        return item ? [{ row, content: item }] : [];
+    }),
+);
 
 const sections = computed(() => groupByActivityDate(entries.value, (e) => e.row.updatedTimeUtc));
 </script>

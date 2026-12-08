@@ -577,8 +577,8 @@ describe("validateChangeRequestAccess", () => {
         it("can reject a new document with an invalid language", async () => {
             const testChangeReq_invalidLanguage = plainToClass(ChangeReqDto, {
                 doc: {
-                    // Use a new ID so the existing-translation identity guard does not
-                    // intercept this test of a missing Language document.
+                    // Exercise language validation for a new translation independently
+                    // of any stored translation's identity.
                     _id: "test-new-content-invalid-language",
                     type: "content",
                     memberOf: ["group-private-content"],

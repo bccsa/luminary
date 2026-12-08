@@ -58,25 +58,4 @@ describe("processContentDto — parent fields", () => {
 
         expect(doc.parentMediaBucketId).toBe("media-bucket");
     });
-    it("ignores submitted history and inherits stored identities from sibling translations", async () => {
-        const db = mockDb();
-        jest.mocked(db.getContentByParentId).mockResolvedValue({
-            docs: [{ ...content(), _id: "sibling", previousParentIds: ["former-parent"] }],
-        } as any);
-        const doc = { ...content(), previousParentIds: ["forged"] };
-        await processContentDto(doc, db);
-        expect(doc.previousParentIds).toEqual(["former-parent"]);
-    });
-
-    it("rejects excessive stored history before updating any translation", async () => {
-        const db = mockDb();
-        const previous = {
-            ...content(),
-            previousParentIds: Array.from({ length: 129 }, (_, i) => `former-${i}`),
-        };
-        await expect(processContentDto(content(), db, undefined, previous)).rejects.toThrow(
-            "too much regrouping history",
-        );
-        expect(db.upsertDoc).not.toHaveBeenCalled();
-    });
 });

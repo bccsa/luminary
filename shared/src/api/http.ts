@@ -2,16 +2,6 @@ import { serverError } from "../config";
 
 const customHeaders: Record<string, string> = {};
 
-/** An HTTP failure whose server message can be shown by an interactive caller. */
-export class HttpRequestError extends Error {
-    constructor(
-        message: string,
-        readonly status: number,
-    ) {
-        super(message);
-    }
-}
-
 /**
  * Set a global HTTP header that will be sent with every request made through HttpReq.
  * Headers set this way are in-memory only and do not persist across page reloads —
@@ -32,23 +22,11 @@ export function removeCustomHeader(name: string) {
  * Handle HTTP responses, signalling 5xx errors via the serverError ref so
  * consumers can show a localized notification.
  */
-async function handleResponse(res: Response, throwOnError = false) {
+async function handleResponse(res: Response) {
     if (res.ok) {
         return res.json().catch((err) => {
-            if (throwOnError)
-                throw new Error(
-                    "The server returned an unreadable response. Reload before trying again.",
-                );
             console.log(err.message);
         });
-    }
-
-    if (throwOnError) {
-        const body = await res.json().catch(() => undefined);
-        const message =
-            typeof body?.message === "string" ? body.message : `Request failed (${res.status})`;
-        if (res.status >= 500) serverError.value = { status: res.status, message };
-        throw new HttpRequestError(message, res.status);
     }
 
     if (res.status >= 500) {
@@ -81,11 +59,7 @@ export class HttpReq<T> {
         return regex.test(this.apiUrl) ? this.apiUrl : `${schema}${this.apiUrl}`;
     }
 
-    async getWithQueryParams(
-        endpoint: string,
-        params: Record<string, string>,
-        options: { throwOnError?: boolean } = {},
-    ) {
+    async getWithQueryParams(endpoint: string, params: Record<string, string>) {
         const headers: any = { ...customHeaders };
 
         try {
@@ -93,16 +67,14 @@ export class HttpReq<T> {
             const res = await fetch(`${this.getUrl()}/${endpoint}?${queryParams}`, {
                 method: "GET",
                 headers: headers,
-                ...(options.throwOnError ? { cache: "no-store" as const } : {}),
             });
-            return await handleResponse(res, options.throwOnError);
+            return await handleResponse(res);
         } catch (err) {
-            if (options.throwOnError) throw err;
             console.log(err);
         }
     }
 
-    async post(endpoint: string, query: T | FormData, options: { throwOnError?: boolean } = {}) {
+    async post(endpoint: string, query: T | FormData) {
         try {
             const isFormData = query instanceof FormData;
             const headers: any = {
@@ -114,9 +86,8 @@ export class HttpReq<T> {
                 headers,
                 body: isFormData ? query : JSON.stringify(query),
             });
-            return await handleResponse(res, options.throwOnError);
+            return await handleResponse(res);
         } catch (err) {
-            if (options.throwOnError) throw err;
             console.log(err);
         }
     }

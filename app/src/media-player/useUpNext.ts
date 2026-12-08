@@ -1,4 +1,3 @@
-import { hasArticleHistory } from "@/userActivity/articleIdentity";
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
 import {
     decay,
@@ -190,8 +189,8 @@ export function useUpNext(
         );
         // Stable: within each group the ranking's order stands.
         const related = [
-            ...ranked.filter((doc) => !hasArticleHistory(doc, viewedParentIds.value)),
-            ...ranked.filter((doc) => hasArticleHistory(doc, viewedParentIds.value)),
+            ...ranked.filter((doc) => !viewedParentIds.value.has(doc.parentId)),
+            ...ranked.filter((doc) => viewedParentIds.value.has(doc.parentId)),
         ].slice(0, UP_NEXT_LIMIT);
 
         // In the content's own order, the series first.

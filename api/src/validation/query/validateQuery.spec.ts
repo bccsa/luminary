@@ -373,13 +373,7 @@ describe("validateQuery", () => {
         });
 
         it("allows $elemMatch on the allowlisted array fields", () => {
-            for (const field of [
-                "memberOf",
-                "availableTranslations",
-                "parentTags",
-                "tags",
-                "previousParentIds",
-            ]) {
+            for (const field of ["memberOf", "availableTranslations", "parentTags", "tags"]) {
                 const q: any = validHybridQuery();
                 q.selector[field] = { $elemMatch: { $in: ["x"] } };
                 expect(validateQuery(q).valid).toBe(true);

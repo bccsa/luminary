@@ -25,9 +25,6 @@ import { SidecarRateLimiterService } from "./ratelimit/sidecarRateLimiter.servic
 import { McpRateLimiterService } from "./ratelimit/mcpRateLimiter.service";
 import { McpController } from "./mcp/mcp.controller";
 import { McpService } from "./mcp/mcp.service";
-import { EditorialProposalService } from "./editorial/editorialProposal.service";
-import { EditorialProposalController } from "./editorial/editorialProposal.controller";
-import { RegroupingProposalService } from "./editorial/regroupingProposal.service";
 
 let winstonTransport: winston.transport;
 if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
@@ -63,7 +60,6 @@ if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
         }),
     ],
     controllers: [
-        EditorialProposalController,
         AppController,
         ChangeRequestController,
         QueryController,
@@ -83,8 +79,6 @@ if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
         ChangeRequestRateLimiterService,
         McpRateLimiterService,
         McpService,
-        EditorialProposalService,
-        RegroupingProposalService,
         FtsSearchService,
         ChangeRequestService,
         AuthIdentityService,

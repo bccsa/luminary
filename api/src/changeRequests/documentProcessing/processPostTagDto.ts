@@ -3,7 +3,6 @@ import { PostDto } from "../../dto/PostDto";
 import { TagDto } from "../../dto/TagDto";
 import { DbService } from "../../db/db.service";
 import { DocType, SidecarType } from "../../enums";
-import { ConflictException } from "@nestjs/common";
 import { deleteImage, processImage } from "./processImageDto";
 import { processMedia } from "./processMediaDto";
 import { deleteMediaCollection } from "./deleteMediaCollection";
@@ -43,20 +42,6 @@ export default async function processPostTagDto(
     // Cascade delete for Post and Tag documents to content documents
     if (doc.deleteReq) {
         const contentDocs = await db.getContentByParentId(doc._id);
-        const approvalIds = [
-            ...new Set(
-                contentDocs.docs
-                    .map((content) => (content as ContentDto).editorialApproval?.proposalId)
-                    .filter(Boolean),
-            ),
-        ];
-        if (approvalIds.length) {
-            const approvals = await db.getDocs(approvalIds, [DocType.EditorialProposal]);
-            if (approvals.docs.some((proposal: any) => proposal.status === "applying"))
-                throw new ConflictException(
-                    "Finish the pending article approval before deleting this article.",
-                );
-        }
         for (const contentDoc of contentDocs.docs) {
             contentDoc.deleteReq = true;
             await db.upsertDoc(contentDoc);
