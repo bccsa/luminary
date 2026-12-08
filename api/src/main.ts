@@ -13,6 +13,8 @@ import { S3Service } from "./s3/s3.service";
 import { warmIndexNameRegistry } from "./db/indexNameRegistry";
 import { addSecurityHeaders } from "./util/securityHeaders";
 import { reconcileLanguageTranslationSeeds } from "./db/languageSeedReconciliation";
+import configuration from "./configuration";
+import { sharedBucketWarning } from "./ratelimit/sharedBucketWarning";
 
 export async function bootstrap() {
     const app = await NestFactory.create<NestFastifyApplication>(
@@ -26,6 +28,9 @@ export async function bootstrap() {
     );
 
     addSecurityHeaders(app.getHttpAdapter().getInstance());
+
+    const sharedBucket = sharedBucketWarning(configuration(), process.env.TRUST_PROXY === "true");
+    if (sharedBucket) console.warn(sharedBucket);
 
     // Register multipart plugin for file uploads
     await app.register(multipart, {
