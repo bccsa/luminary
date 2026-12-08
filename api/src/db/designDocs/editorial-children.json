@@ -1,0 +1,8 @@
+{
+    "_id": "_design/editorial-children",
+    "views": {
+        "editorial-children": {
+            "map": "function(doc) { if (doc.type === \"content\" && doc.parentId && !doc.deleteReq) emit(doc.parentId, { id:doc._id, revision:doc._rev, language:doc.language, status:doc.status, previousParentIds:doc.previousParentIds || [], title:(doc.title || \"\").slice(0,500) }); }"
+        }
+    }
+}

@@ -1,4 +1,4 @@
-import { Injectable, Inject } from "@nestjs/common";
+import { Injectable, Inject, ConflictException } from "@nestjs/common";
 import * as nano from "nano";
 import { DeleteReason, DocType, PublishStatus, Uuid } from "../enums";
 import { ConfigService } from "@nestjs/config";
@@ -280,8 +280,8 @@ export class DbService extends EventEmitter {
         this.db.changesReader
             .start({ includeDocs: true, since: this.lastSeq })
             .on("change", (update) => {
-                // Keep private records out of sync, including proposals already stored
-                // by the separate editorial workflow.
+                // Private payloads and pending editorial edits must never reach
+                // ordinary document sync or socket listeners.
                 if (
                     update.doc &&
                     update.doc.type &&
@@ -431,6 +431,13 @@ export class DbService extends EventEmitter {
                         throw new Error(err.message || err.reason || String(err));
                     }
                 } else {
+                    if (
+                        maxRetries === 0 &&
+                        (err.statusCode === 409 || err.reason === "Document update conflict.")
+                    )
+                        throw new ConflictException(
+                            "The document changed while saving. Reload it before trying again.",
+                        );
                     throw new Error(err.message || err.reason || String(err));
                 }
             }
@@ -441,7 +448,7 @@ export class DbService extends EventEmitter {
      * Insert or update a document with given ID.
      * @param doc - CouchDB document with an _id field
      */
-    async upsertDoc(doc: any): Promise<DbUpsertResult> {
+    async upsertDoc(doc: any, expectedRevision?: string): Promise<DbUpsertResult> {
         if (!doc._id) {
             throw new Error(
                 "Invalid document: The passed document does not have an '_id' property",
@@ -453,6 +460,17 @@ export class DbService extends EventEmitter {
         let existing: _baseDto; // if no existing document, this will be undefined
         if (res.docs && res.docs.length > 0) {
             existing = res.docs[0];
+        }
+        if (expectedRevision !== undefined && existing?._rev !== expectedRevision)
+            throw new ConflictException(
+                "The article changed during review; no proposal edit was saved.",
+            );
+        // Ordinary saves preserve the server's approval receipt, including while
+        // a reviewer retries finalizing an interrupted operation.
+        if (doc.type === DocType.Content && expectedRevision === undefined) {
+            if ((existing as ContentDto)?.editorialApproval)
+                doc.editorialApproval = (existing as ContentDto).editorialApproval;
+            else delete doc.editorialApproval;
         }
 
         // Check that the document type is not changed
@@ -466,6 +484,17 @@ export class DbService extends EventEmitter {
 
         // Generate delete command if the document is set to be deleted, and delete the document
         if (doc.deleteReq) {
+            const receipt =
+                doc.type === DocType.Content
+                    ? (existing as ContentDto)?.editorialApproval
+                    : undefined;
+            if (receipt) {
+                const approval = (await this.getDoc(receipt.proposalId)).docs?.[0] as any;
+                if (approval?.status === "applying")
+                    throw new ConflictException(
+                        "Finish the pending article approval before deleting this translation.",
+                    );
+            }
             await this.insertDeleteCmd({
                 reason: DeleteReason.Deleted,
                 doc: doc as _baseDto,
@@ -589,7 +618,10 @@ export class DbService extends EventEmitter {
 
         // Passed document is different than document in DB: update
         const changes = this.calculateDiff(docPlain, existing);
-        const insertResult = await this.insertDoc(docPlain);
+        const insertResult = await this.insertDoc(
+            docPlain,
+            expectedRevision === undefined ? 50 : 0,
+        );
         insertResult.updatedTimeUtc = docPlain.updatedTimeUtc;
         insertResult.changes = changes;
         return insertResult;
@@ -664,6 +696,8 @@ export class DbService extends EventEmitter {
          * `previousSlugs`, or the vacated slug on a rename).
          */
         slugOverride?: string;
+        /** Match a committed move's timestamp so its newer copy supersedes the eviction. */
+        updatedTimeUtc?: number;
     }): Promise<DbUpsertResult> {
         if (!options.prevDoc) {
             return {
@@ -683,7 +717,7 @@ export class DbService extends EventEmitter {
                 options.doc.type === DocType.Content
                     ? (options.doc as unknown as ContentDto).parentType
                     : options.doc.type,
-            updatedTimeUtc: Date.now(),
+            updatedTimeUtc: options.updatedTimeUtc ?? Date.now(),
             deleteReason: options.reason,
         } as DeleteCmdDto;
 
@@ -807,7 +841,7 @@ export class DbService extends EventEmitter {
      * Delete a document from the database
      * @param docId - Document ID to be deleted
      */
-    async deleteDoc(docId: string): Promise<DbUpsertResult> {
+    async deleteDoc(docId: string, expectedRevision?: string): Promise<DbUpsertResult> {
         await this.ensureConnected();
         const existingDoc = await this.getDoc(docId);
         if (existingDoc.docs.length < 1) {
@@ -819,7 +853,9 @@ export class DbService extends EventEmitter {
             };
         }
 
-        const res = await this.db.destroy(docId, existingDoc.docs[0]._rev);
+        if (expectedRevision !== undefined && existingDoc.docs[0]._rev !== expectedRevision)
+            throw new ConflictException("The article changed before cleanup; it was retained.");
+        const res = await this.db.destroy(docId, expectedRevision ?? existingDoc.docs[0]._rev);
         return {
             id: docId,
             ok: res.ok,
@@ -1052,6 +1088,28 @@ export class DbService extends EventEmitter {
             docs: queryRes.rows.map((row) => row.doc).filter((doc) => doc.type == DocType.Content),
             warnings: queryRes.warnings,
         } as DbQueryResult;
+    }
+
+    /** Fresh, bounded child metadata for structural checks; never loads article bodies. */
+    async getArticleChildren(parentId: string): Promise<any[]> {
+        await this.ensureConnected();
+        const result = await this.db.view("editorial-children", "editorial-children", {
+            key: parentId,
+            limit: 101,
+            update: true,
+        });
+        return result.rows.map((row) => row.value);
+    }
+
+    /** Authoritative incoming relationship/link references; derived tag caches are excluded. */
+    async getArticleReferences(parentId: string): Promise<string[]> {
+        await this.ensureConnected();
+        const result = await this.db.view("editorial-references", "editorial-references", {
+            key: parentId,
+            limit: 2,
+            update: true,
+        });
+        return result.rows.map((row) => row.id).filter((id) => id !== parentId);
     }
 
     /**
