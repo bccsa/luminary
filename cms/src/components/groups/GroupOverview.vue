@@ -15,8 +15,15 @@ import {
     useHybridQueryWithState,
 } from "luminary-shared";
 import { computed, ref, watch } from "vue";
-import { availablePermissionsPerDocType, validDocTypes } from "./permissions";
-import { filterGroupAcl, isAclFilterActive } from "./aclFilter";
+import { validDocTypes } from "./permissions";
+import {
+    aclFilterLabel as label,
+    docTypeFilterOptions as docTypeOptions,
+    isAclFilterActive,
+    permissionOptionsFor,
+    prunePermissions,
+} from "./aclFilter";
+import { computeEffectiveAccess } from "./effectiveAccess";
 import LCombobox from "@/components/forms/LCombobox.vue";
 import LTag from "@/components/content/LTag.vue";
 import EditGroup from "./EditGroup.vue";
@@ -131,17 +138,23 @@ const aclFilter = computed(() => ({
     permissions: queryOptions.value.filterPermissions,
 }));
 
-const label = (value: string) =>
-    value.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+const permissionOptions = computed(() => permissionOptionsFor(queryOptions.value.filterDocTypes));
 
-const docTypeOptions = validDocTypes.map((t) => ({ id: t, label: label(t), value: t }));
-const permissionOptions = [...new Set(Object.values(availablePermissionsPerDocType).flat())].map(
-    (p) => ({ id: p, label: label(p), value: p }),
+// Permissions the chosen doc types don't offer could never match, so they are dropped
+watch(
+    () => queryOptions.value.filterDocTypes,
+    (types) => {
+        const pruned = prunePermissions(types, queryOptions.value.filterPermissions);
+        if (pruned.length !== queryOptions.value.filterPermissions.length)
+            queryOptions.value.filterPermissions = pruned;
+    },
+    { deep: true },
 );
 
-const aclFilteredGroups = computed(() => filterGroupAcl(editable.value, aclFilter.value));
+const effectiveAccess = computed(() => computeEffectiveAccess(editable.value, aclFilter.value));
 
-const filteredGroups = computed(() => {
+/** Groups left after the name search and group filter; the graph hides the rest. */
+const searchedGroups = computed(() => {
     let result = [...editable.value];
 
     if (queryOptions.value.search) {
@@ -157,11 +170,14 @@ const filteredGroups = computed(() => {
         });
     }
 
+    return result;
+});
+
+const filteredGroups = computed(() => {
+    let result = [...searchedGroups.value];
+
     if (isAclFilterActive(aclFilter.value)) {
-        const matching = new Set(
-            aclFilteredGroups.value.filter((g) => g.acl.length > 0).map((g) => g._id),
-        );
-        result = result.filter((group) => matching.has(group._id));
+        result = result.filter((group) => effectiveAccess.value.targetIds.has(group._id));
     }
 
     result.sort((a, b) => {
@@ -181,18 +197,10 @@ const filteredGroups = computed(() => {
 
     return result;
 });
-const isFiltering = computed(
-    () =>
-        !!queryOptions.value.search ||
-        queryOptions.value.filterGroupIds.length > 0 ||
-        isAclFilterActive(aclFilter.value),
+// The doc type/permission filter highlights in the graph instead of hiding groups
+const isSearching = computed(
+    () => !!queryOptions.value.search || queryOptions.value.filterGroupIds.length > 0,
 );
-
-/** The list's groups with their ACLs narrowed to the doc type/permission filter; drives the graph. */
-const graphShownGroups = computed(() => {
-    const shown = new Set(filteredGroups.value.map((group) => group._id));
-    return aclFilteredGroups.value.filter((group) => shown.has(group._id));
-});
 
 const newGroupId = ref("");
 const createGroup = async () => {
@@ -381,7 +389,9 @@ const hasAnyContent = computed(() => editable.value.length > 0);
                     v-if="currentTab === 'graph'"
                     class="h-full w-full"
                     :all-groups="editable"
-                    :shown-groups="isFiltering ? graphShownGroups : undefined"
+                    :shown-groups="isSearching ? searchedGroups : undefined"
+                    v-model:doc-types="queryOptions.filterDocTypes"
+                    v-model:permissions="queryOptions.filterPermissions"
                     @open="handleGraphSelect"
                 />
             </KeepAlive>

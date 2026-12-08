@@ -15,6 +15,7 @@ import {
     type NodePosition,
 } from "./types";
 import { chartLaneKey, useGroupAccessGraph } from "./useGroupAccessGraph";
+import { focusEffectiveAccess, type EffectiveAccess } from "../effectiveAccess";
 
 type LayoutOptions = {
     selectedGroupId: Ref<string | null>;
@@ -23,6 +24,8 @@ type LayoutOptions = {
     manualNodePositions: Ref<Record<string, NodePosition>>;
     sourceHandlePosition: Ref<Position>;
     targetHandlePosition: Ref<Position>;
+    /** Doc type/permission filter highlight; null when no filter is active */
+    filterAccess: Ref<EffectiveAccess | null>;
 };
 
 /**
@@ -42,7 +45,14 @@ export function useGroupGraphLayout(
         manualNodePositions,
         sourceHandlePosition,
         targetHandlePosition,
+        filterAccess,
     } = opts;
+    // With a filter active, a selected group narrows it to the access that group takes part in
+    const activeFilter = computed(() => {
+        const filter = filterAccess.value;
+        if (!filter || !selectedGroupId.value) return filter;
+        return focusEffectiveAccess(filter, selectedGroupId.value);
+    });
     const isTopToBottom = computed(() => layoutDirection.value === "TB");
 
     const chartNodes = computed<ChartNode[]>(() => {
@@ -50,11 +60,15 @@ export function useGroupGraphLayout(
         const groupsByLane = new Map<string, GroupDto[]>();
 
         const toChartNode = (group: GroupDto, position: { x: number; y: number }): ChartNode => {
-            const dimmed =
-                !!selectedGroupId.value &&
-                group._id !== selectedGroupId.value &&
-                !selectedAccess.value.upstreamNodes.has(group._id) &&
-                !selectedAccess.value.downstreamNodes.has(group._id);
+            const filter = activeFilter.value;
+            const dimmed = filter
+                ? group._id !== selectedGroupId.value &&
+                  !filter.accessorIds.has(group._id) &&
+                  !filter.targetIds.has(group._id)
+                : !!selectedGroupId.value &&
+                  group._id !== selectedGroupId.value &&
+                  !selectedAccess.value.upstreamNodes.has(group._id) &&
+                  !selectedAccess.value.downstreamNodes.has(group._id);
 
             return {
                 id: group._id,
@@ -68,12 +82,20 @@ export function useGroupGraphLayout(
                     name: group.name || "(unnamed group)",
                     groupId: group._id,
                     selected: group._id === selectedGroupId.value,
-                    accessState: selectedAccess.value.downstreamNodes.has(group._id)
-                        ? "downstream"
-                        : selectedAccess.value.upstreamNodes.has(group._id)
-                          ? "upstream"
+                    // Under a filter the filter roles replace the selection's up/downstream colours
+                    accessState: filter
+                        ? undefined
+                        : selectedAccess.value.downstreamNodes.has(group._id)
+                          ? "downstream"
+                          : selectedAccess.value.upstreamNodes.has(group._id)
+                            ? "upstream"
+                            : undefined,
+                    inherited: !filter && selectedAccess.value.inheritedNodes.has(group._id),
+                    filterRole: filter?.accessorIds.has(group._id)
+                        ? "accessor"
+                        : filter?.targetIds.has(group._id)
+                          ? "target"
                           : undefined,
-                    inherited: selectedAccess.value.inheritedNodes.has(group._id),
                     dimmed,
                 },
             };
@@ -219,40 +241,51 @@ export function useGroupGraphLayout(
 
     const chartEdges = computed(() => {
         const chartNodeIds = new Set(allGroups().map((group) => group._id));
+        const filter = activeFilter.value;
         return edges.value
             .filter((edge) => chartNodeIds.has(edge.source) && chartNodeIds.has(edge.target))
             .map((edge) => {
-                const direct = selectedAccess.value.directEdges.has(edge.id);
-                const inherited = selectedAccess.value.inheritedEdges.has(edge.id);
-                const downstream = selectedAccess.value.downstreamEdges.has(edge.id);
-                const upstream = selectedAccess.value.upstreamEdges.has(edge.id);
+                const direct = filter
+                    ? filter.directEdgeIds.has(edge.id)
+                    : selectedAccess.value.directEdges.has(edge.id);
+                const inherited = filter
+                    ? filter.inheritedEdgeIds.has(edge.id)
+                    : selectedAccess.value.inheritedEdges.has(edge.id);
+                const downstream = !filter && selectedAccess.value.downstreamEdges.has(edge.id);
+                const upstream = !filter && selectedAccess.value.upstreamEdges.has(edge.id);
                 const active = direct || inherited;
                 const dark = isDarkTheme.value;
-                const stroke = downstream
-                    ? dark
-                        ? "#38bdf8"
-                        : "#0284c7"
-                    : upstream
-                      ? dark
-                          ? "#a78bfa"
-                          : "#7c3aed"
-                      : dark
-                        ? "#475569"
-                        : "#cbd5e1";
+                const stroke =
+                    filter && active
+                        ? dark
+                            ? "#34d399"
+                            : "#059669"
+                        : downstream
+                          ? dark
+                              ? "#38bdf8"
+                              : "#0284c7"
+                          : upstream
+                            ? dark
+                                ? "#a78bfa"
+                                : "#7c3aed"
+                            : dark
+                              ? "#475569"
+                              : "#cbd5e1";
 
                 return {
                     id: edge.id,
                     source: edge.source,
                     target: edge.target,
                     type: "bezier",
-                    animated: active,
+                    // Filter results can light up hundreds of edges, so they stay still and thin
+                    animated: active && !filter,
                     selectable: false,
                     focusable: false,
                     interactionWidth: 0,
                     markerEnd: {
                         type: MarkerType.ArrowClosed,
-                        width: 16,
-                        height: 16,
+                        width: filter ? 12 : 16,
+                        height: filter ? 12 : 16,
                         color: active ? stroke : dark ? "#64748b" : "#94a3b8",
                     },
                     style: {
@@ -260,10 +293,18 @@ export function useGroupGraphLayout(
                         // Both direct + inherited edges animate (active path flows), so
                         // each dash period must divide VueFlow's 10-unit `dashdraw` travel
                         // or the dashes teleport every cycle: "1 9" and "5 5" are period 10.
-                        strokeDasharray: direct ? "1 9" : inherited ? "5 5" : undefined,
-                        strokeLinecap: direct ? ("round" as const) : undefined,
-                        strokeWidth: direct ? 3.2 : active ? 2.8 : 1.2,
-                        opacity: active ? 1 : 0.2,
+                        ...(filter
+                            ? {
+                                  strokeDasharray: inherited && !direct ? "4 4" : undefined,
+                                  strokeWidth: direct ? 1.6 : 1.2,
+                                  opacity: direct ? 0.7 : inherited ? 0.25 : 0.06,
+                              }
+                            : {
+                                  strokeDasharray: direct ? "1 9" : inherited ? "5 5" : undefined,
+                                  strokeLinecap: direct ? ("round" as const) : undefined,
+                                  strokeWidth: direct ? 3.2 : active ? 2.8 : 1.2,
+                                  opacity: active ? 1 : 0.2,
+                              }),
                     },
                 };
             });
