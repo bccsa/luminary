@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { computed, defineComponent, h, nextTick } from "vue";
 import waitForExpect from "wait-for-expect";
 import MediaPlayerWrapper from "../MediaPlayerWrapper.vue";
@@ -9,6 +9,7 @@ import { VideoPlayerKey } from "@/build-time/contracts/video-player/token";
 import { shareImageUrl } from "@/composables/useSocialShare";
 import { userDataSaverEnabled, youtubeAlwaysAllow } from "@/globalConfig";
 import { fallbackArtworkDataUrl } from "@/util/fallbackArtwork";
+import { mediaSourceFor } from "@/util/mediaSource";
 import {
     connectionSpeed,
     hasMeasuredConnectionSpeed,
@@ -24,6 +25,16 @@ import {
  * assert on it would be testing someone else's library through a keyhole.
  */
 const seekMock = vi.hoisted(() => vi.fn());
+/** The player's controller, holding a height cap in place as hls.js and ExoPlayer do. */
+const controllerMock = vi.hoisted(() => ({
+    canCapInPlace: true,
+    setMaxHeight: vi.fn(() => true),
+    setQuality: vi.fn(),
+}));
+/** What the player's state says, for the watchers that read it; `undefined` is a player with none yet. */
+const playerStateMock = vi.hoisted(() => ({
+    current: undefined as undefined | Record<string, unknown>,
+}));
 const playMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 const pauseMock = vi.hoisted(() => vi.fn());
 const enterFullscreenMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -68,6 +79,10 @@ vi.mock("@luminary-media-converter/player-web", async () => {
             ],
             setup(_props, { expose }) {
                 expose({
+                    get state() {
+                        return playerStateMock.current;
+                    },
+                    controller: controllerMock,
                     seek: seekMock,
                     play: playMock,
                     pause: pauseMock,
@@ -87,6 +102,10 @@ vi.mock("@/composables/useBucketInfo", () => ({
 }));
 // The app's player UI re-exports the mocked engine's stand-ins.
 vi.mock("@/media-player/player", () => import("@luminary-media-converter/player-web"));
+vi.mock("@/media-player/player/components/LuminaryPlayer.vue", async () => ({
+    __esModule: true,
+    default: (await import("@luminary-media-converter/player-web")).LuminaryPlayer,
+}));
 
 vi.mock("luminary-shared", async (importOriginal) => ({
     ...(await importOriginal<typeof import("luminary-shared")>()),
@@ -100,6 +119,8 @@ vi.mock("@/contentProgress", () => ({
     setMediaProgress: setMediaProgressMock,
     getMediaProgress: getMediaProgressMock,
     isMediaFinished: isMediaFinishedMock,
+    MIN_MEDIA_PROGRESS_SECONDS: 60,
+    mediaProgressKey: (mediaId: string, contentId: string) => `${mediaId}|${contentId}`,
 }));
 
 const recordAffinityMock = vi.hoisted(() => vi.fn());
@@ -212,6 +233,14 @@ describe("MediaPlayerWrapper", () => {
         });
     });
 
+    it("offers the waveform file beside the master", async () => {
+        const wrapper = await mountPlayer();
+
+        expect(stub(wrapper).props("source").sidecars.waveform).toEqual({
+            url: "https://bucket.example.com/media/abc/waveform.json",
+        });
+    });
+
     it("offers English to a viewer in another language too: their chapters are the English ones", async () => {
         const wrapper = await mountPlayer({}, { language: "fr" });
 
@@ -266,6 +295,113 @@ describe("MediaPlayerWrapper", () => {
                 expect(stub(await mountPlayer()).props("source").maxHeight).toBe(360);
             });
 
+            it("asks for the cap in place, and moves it at once with the setting", async () => {
+                controllerMock.setMaxHeight.mockClear();
+                userDataSaverEnabled.value = true;
+                const wrapper = await mountPlayer();
+                expect(stub(wrapper).props("source")).toMatchObject({
+                    maxHeight: 360,
+                    maxHeightInPlace: true,
+                });
+                userDataSaverEnabled.value = false;
+                await flushPromises();
+                expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(null);
+                expect(wrapper.vm.syncDataSaverCap()).toBe(false);
+                userDataSaverEnabled.value = true;
+                await flushPromises();
+                expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(360);
+            });
+
+            describe("the quality cap while minimised, and in full screen", () => {
+                const heights = [720, 480, 360, 240, 144];
+                const setFullscreen = async (on: boolean) => {
+                    const element = on ? document.body : null;
+                    Object.defineProperty(document, "fullscreenElement", {
+                        configurable: true,
+                        get: () => element,
+                    });
+                    document.dispatchEvent(new Event("fullscreenchange"));
+                    await flushPromises();
+                };
+                beforeEach(() => {
+                    playerStateMock.current = {
+                        qualities: heights.map((height) => ({ id: String(height), height })),
+                    };
+                    controllerMock.setMaxHeight.mockClear();
+                });
+                afterEach(async () => {
+                    playerStateMock.current = undefined;
+                    await setFullscreen(false);
+                });
+
+                it("drops to the lowest rendition when minimised, and back when opened", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await wrapper.setProps({ minimised: false });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(null);
+                });
+
+                it("lifts the minimised cap for full screen, and puts it back on leaving it", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await setFullscreen(true);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(null);
+                    await setFullscreen(false);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                });
+
+                it("in full screen, lifts the minimised cap only as far as Data Saver allows", async () => {
+                    userDataSaverEnabled.value = true;
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                    await setFullscreen(true);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(360);
+                });
+
+                it("never caps a player that goes full screen while open", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await setFullscreen(true);
+                    await wrapper.setProps({ minimised: true });
+                    expect(controllerMock.setMaxHeight).not.toHaveBeenCalled();
+                    await setFullscreen(false);
+                    expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                });
+            });
+
+            it("where the engine cannot cap in place, reloads in place to set or lift the cap", async () => {
+                controllerMock.canCapInPlace = false;
+                try {
+                    userDataSaverEnabled.value = false;
+                    const wrapper = await mountPlayer();
+                    expect(stub(wrapper).props("source").maxHeight).toBeUndefined();
+                    userDataSaverEnabled.value = true;
+                    expect(wrapper.vm.syncDataSaverCap()).toBe(true);
+                    await flushPromises();
+                    expect(stub(wrapper).props("source")).toMatchObject({
+                        maxHeight: 360,
+                        preservePosition: true,
+                    });
+                    expect(wrapper.vm.syncDataSaverCap()).toBe(false);
+                    userDataSaverEnabled.value = false;
+                    expect(wrapper.vm.syncDataSaverCap()).toBe(true);
+                    await flushPromises();
+                    expect(stub(wrapper).props("source").maxHeight).toBeUndefined();
+                } finally {
+                    controllerMock.canCapInPlace = true;
+                }
+            });
+
             it("turns background chunk warming off under Data Saver, and leaves it on otherwise", async () => {
                 expect(stub(await mountPlayer()).props("controllerOptions")).toMatchObject({
                     prefetch: { enabled: true },
@@ -284,11 +420,19 @@ describe("MediaPlayerWrapper", () => {
                 expect(stub(await mountPlayer()).props("source").bandwidthEstimate).toBe(2_500_000);
             });
 
-            it("offers no estimate until a real reading exists, rather than the optimistic default", async () => {
+            it("always sends an estimate: the browser's downlink before a reading, else one megabit", async () => {
                 connectionSpeed.value = 10;
                 hasMeasuredConnectionSpeed.value = false;
+                expect(stub(await mountPlayer()).props("source").bandwidthEstimate).toBe(1_000_000);
 
-                expect(stub(await mountPlayer()).props("source").bandwidthEstimate).toBeUndefined();
+                vi.stubGlobal("navigator", { ...navigator, connection: { downlink: 4.5 } });
+                try {
+                    expect(stub(await mountPlayer()).props("source").bandwidthEstimate).toBe(
+                        4_500_000,
+                    );
+                } finally {
+                    vi.unstubAllGlobals();
+                }
             });
 
             it("does not reload the stream when a later probe changes the speed", async () => {
@@ -411,6 +555,19 @@ describe("MediaPlayerWrapper", () => {
             expect(stub(wrapper).props("source").masterUrl).toBe(ABSOLUTE);
         });
 
+        it("asks for a key it could not get again once the network is back", async () => {
+            fetchHlsKeyMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+            const wrapper = await mountPlayer({
+                parentMedia: { hlsUrl: RELATIVE, hlsKey_id: "sidecar-1" },
+            });
+            expect(stub(wrapper).props("source").keyHex).toBeUndefined();
+
+            fetchHlsKeyMock.mockResolvedValueOnce(KEY_HEX);
+            window.dispatchEvent(new Event("online"));
+
+            await waitForExpect(() => expect(stub(wrapper).props("source").keyHex).toBe(KEY_HEX));
+        });
+
         it("still plays when the key cannot be had", async () => {
             // "Not encrypted" and "not yours to have" are the same answer here:
             // play what the playlists give, and let playback fail if it must.
@@ -500,13 +657,14 @@ describe("MediaPlayerWrapper", () => {
             expect(setMediaProgressMock).not.toHaveBeenCalled();
         });
 
-        it("restores a saved position slightly behind where the viewer left", async () => {
+        it("loads from a saved position slightly behind where the viewer left, rather than seeking there", async () => {
             getMediaProgressMock.mockReturnValue(300);
             const wrapper = await mountPlayer();
 
             stub(wrapper).vm.$emit("loadedmetadata");
 
-            expect(seekMock).toHaveBeenCalledWith(270);
+            expect(stub(wrapper).props("source")).toMatchObject({ startPosition: 270 });
+            expect(seekMock).not.toHaveBeenCalled();
         });
 
         it("starts a finished media over instead of resuming it", async () => {
@@ -534,13 +692,13 @@ describe("MediaPlayerWrapper", () => {
             const wrapper = await mountPlayer({}, { autoplay: true });
             stub(wrapper).vm.$emit("loadedmetadata");
             expect(playMock).toHaveBeenCalledTimes(1);
-            expect(seekMock).toHaveBeenCalledTimes(1);
+            expect(stub(wrapper).props("source")).toMatchObject({ startPosition: 270 });
 
             // Audio to video, or back: the player loads again, and a paused video stays paused.
             stub(wrapper).vm.$emit("loadedmetadata");
             stub(wrapper).vm.$emit("loadedmetadata");
             expect(playMock).toHaveBeenCalledTimes(1);
-            expect(seekMock).toHaveBeenCalledTimes(1);
+            expect(seekMock).not.toHaveBeenCalled();
         });
 
         it("does not seek for a position not worth resuming", async () => {
@@ -650,6 +808,10 @@ describe("MediaPlayerWrapper", () => {
             expect(wrapper.findComponent(NativeStub).props("source")).toEqual({
                 masterUrl: ABSOLUTE,
                 keyHex: undefined,
+                maxHeightInPlace: true,
+                // The viewer's language, so playback starts on the view for it.
+                preferredAudioLanguages: ["en"],
+                bandwidthEstimate: 1_000_000,
                 sidecars: {
                     chapters: [
                         { lang: "en", url: "https://bucket.example.com/media/abc/chapters/en.vtt" },
@@ -657,6 +819,7 @@ describe("MediaPlayerWrapper", () => {
                     thumbnails: {
                         url: "https://bucket.example.com/media/abc/thumbnails/thumbnails.vtt",
                     },
+                    waveform: { url: "https://bucket.example.com/media/abc/waveform.json" },
                 },
             });
         });
@@ -669,17 +832,18 @@ describe("MediaPlayerWrapper", () => {
             player.vm.$emit("loadedmetadata");
             player.vm.$emit("ended");
 
-            expect(seekMock).toHaveBeenCalledWith(270);
+            expect(player.props("source")).toMatchObject({ startPosition: 270 });
             expect(exitFullscreenMock).toHaveBeenCalled();
         });
 
-        it("hands a player that takes it the title and the post's image for the lock screen", async () => {
+        it("hands a player that takes it the title, the post's image and the progress key for the lock screen", async () => {
             const wrapper = await mountWithService(true);
 
             expect(wrapper.findComponent(NativeStub).props("nowPlaying")).toEqual({
                 title: mockEnglishContentDto.title,
                 subtitle: mockEnglishContentDto.author,
                 artworkUrl: shareImageUrl(content(), "https://bucket.example.com"),
+                progressKey: `${mediaSourceFor(content())}|${content()._id}`,
             });
         });
 
@@ -693,6 +857,7 @@ describe("MediaPlayerWrapper", () => {
                 subtitle: mockEnglishContentDto.author,
                 artworkUrl: shareImageUrl(content(), "https://bucket.example.com"),
                 fallbackArtworkUrl: "data:image/jpeg;base64,AAAA",
+                progressKey: `${mediaSourceFor(content())}|${content()._id}`,
             });
         });
 

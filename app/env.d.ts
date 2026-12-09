@@ -17,7 +17,6 @@ interface ImportMetaEnv {
     readonly VITE_SENTRY_DSN: string;
 
     readonly VITE_SENTRY_ENVIRONMENT?: string;
-
 }
 
 interface ImportMeta {
@@ -32,10 +31,7 @@ declare module "virtual:demo-banner" {
     import type { DemoBannerService } from "@/build-time/contracts/demo-banner/contract";
 
     export const DemoBannerKey: InjectionKey<DemoBannerService>;
-    export function installDemoBanner(
-        app: App,
-        options?: { bannerComponent?: Component },
-    ): void;
+    export function installDemoBanner(app: App, options?: { bannerComponent?: Component }): void;
 }
 
 declare module "virtual:platform-chrome" {
@@ -60,6 +56,15 @@ declare module "virtual:app-lifecycle" {
     export function notifyUiReady(): void;
 }
 
+declare module "virtual:share" {
+    import type { App } from "vue";
+    import type { InjectionKey } from "vue";
+    import type { ShareService } from "@/build-time/contracts/share/contract";
+
+    export const ShareKey: InjectionKey<ShareService>;
+    export function installShare(app: App): void;
+}
+
 declare module "virtual:screen-wake" {
     import type { App } from "vue";
     import type { InjectionKey } from "vue";
@@ -76,6 +81,25 @@ declare module "virtual:video-player" {
 
     export const VideoPlayerKey: InjectionKey<VideoPlayerService>;
     export function installVideoPlayer(app: App): void;
+}
+
+declare module "virtual:downloads" {
+    import type { App } from "vue";
+    import type { InjectionKey } from "vue";
+    import type { DownloadsService } from "@/build-time/contracts/downloads/contract";
+
+    export const DownloadsKey: InjectionKey<DownloadsService>;
+    /** A promise settles once the service is provided or known absent; it never rejects. */
+    export function installDownloads(app: App): void | Promise<void>;
+}
+
+declare module "virtual:app-promo" {
+    import type { App } from "vue";
+    import type { InjectionKey } from "vue";
+    import type { AppPromoService } from "@/build-time/contracts/app-promo/contract";
+
+    export const AppPromoKey: InjectionKey<AppPromoService>;
+    export function installAppPromo(app: App): void | Promise<void>;
 }
 
 declare module "virtual:app-update" {

@@ -14,6 +14,11 @@ import {
     setReadingProgress,
     syncContentProgressFromStorage,
     watchContentProgressStorage,
+    applyBackgroundMediaProgress,
+    mediaProgressKey,
+    markMediaCompleted,
+    isMediaCompleted,
+    isContentProgressDone,
 } from "@/contentProgress";
 
 describe("contentProgress.ts", () => {
@@ -109,6 +114,132 @@ describe("contentProgress.ts", () => {
 
         expect(getMediaProgress("mediaIdInf", "contentIdInf")).toBe(0);
         expect(getMediaDuration("mediaIdInf", "contentIdInf")).toBe(0);
+    });
+
+    describe("progress kept while the app was in the background", () => {
+        const key = mediaProgressKey("mediaId", "contentId");
+
+        it("applies a position kept after the page's last save", () => {
+            setMediaProgress("mediaId", "contentId", 124, 600);
+            const savedAt = contentProgressAsRef.value[0].updatedAt + 1;
+
+            const applied = applyBackgroundMediaProgress({
+                key,
+                position: 289,
+                duration: 600,
+                savedAt,
+            });
+
+            expect(getMediaProgress("mediaId", "contentId")).toBe(289);
+            expect(applied).toEqual({ contentId: "contentId", from: 124, to: 289, duration: 600 });
+        });
+
+        it("applies one for media the page never saved", () => {
+            applyBackgroundMediaProgress({ key, position: 289, duration: 600, savedAt: 1 });
+            expect(getMediaProgress("mediaId", "contentId")).toBe(289);
+        });
+
+        it("keeps a page save made since", () => {
+            setMediaProgress("mediaId", "contentId", 300, 600);
+            const savedAt = contentProgressAsRef.value[0].updatedAt - 1;
+
+            const applied = applyBackgroundMediaProgress({
+                key,
+                position: 289,
+                duration: 600,
+                savedAt,
+            });
+
+            expect(getMediaProgress("mediaId", "contentId")).toBe(300);
+            expect(applied).toBeUndefined();
+        });
+
+        it("marks media that played to its end as finished", () => {
+            applyBackgroundMediaProgress({
+                key,
+                position: 600,
+                duration: 600,
+                savedAt: Date.now(),
+            });
+            expect(isMediaFinished("mediaId", "contentId")).toBe(true);
+        });
+
+        it("ignores a position too early to resume, and a key it did not make", () => {
+            applyBackgroundMediaProgress({ key, position: 30, duration: 600, savedAt: Date.now() });
+            applyBackgroundMediaProgress({
+                key: "nonsense",
+                position: 289,
+                duration: 600,
+                savedAt: Date.now(),
+            });
+            expect(hasContentProgress("contentId")).toBe(false);
+        });
+    });
+
+    describe("the completed mark", () => {
+        it("is set at the end of a partial download below the finished line, keeping full-item time", () => {
+            markMediaCompleted("mediaId", "contentId", 500, 600);
+
+            expect(isMediaCompleted("mediaId", "contentId")).toBe(true);
+            expect(isMediaFinished("mediaId", "contentId")).toBe(false);
+            expect(getMediaProgress("mediaId", "contentId")).toBe(500);
+            expect(getMediaDuration("mediaId", "contentId")).toBe(600);
+        });
+
+        it("is not set at or past the finished line: the item is finished", () => {
+            markMediaCompleted("mediaId", "contentId", 580, 600);
+
+            expect(isMediaCompleted("mediaId", "contentId")).toBe(false);
+            expect(isMediaFinished("mediaId", "contentId")).toBe(true);
+        });
+
+        it("is cleared by the next progress write that is not an end", () => {
+            markMediaCompleted("mediaId", "contentId", 500, 600);
+            setMediaProgress("mediaId", "contentId", 510, 600);
+
+            expect(isMediaCompleted("mediaId", "contentId")).toBe(false);
+        });
+
+        it("leaves the entry with nothing to continue, while it is not finished", () => {
+            markMediaCompleted("mediaId", "contentId", 500, 600);
+            const entry = contentProgressAsRef.value[0];
+
+            expect(isContentProgressDone(entry)).toBe(true);
+            expect(isContentProgressFinished(entry)).toBe(false);
+        });
+
+        it("still has something to continue while its reading is unfinished", () => {
+            markMediaCompleted("mediaId", "contentId", 500, 600);
+            setReadingProgress("contentId", 40);
+
+            expect(isContentProgressDone(contentProgressAsRef.value[0])).toBe(false);
+        });
+
+        it("is set from a background record that reached the end below the finished line", () => {
+            applyBackgroundMediaProgress({
+                key: mediaProgressKey("mediaId", "contentId"),
+                position: 500,
+                duration: 600,
+                savedAt: Date.now(),
+                ended: true,
+            });
+
+            expect(isMediaCompleted("mediaId", "contentId")).toBe(true);
+            expect(getMediaProgress("mediaId", "contentId")).toBe(500);
+        });
+
+        it("is not set by a background record that did not reach the end", () => {
+            markMediaCompleted("mediaId", "contentId", 400, 600);
+            const savedAt = contentProgressAsRef.value[0].updatedAt + 1;
+            applyBackgroundMediaProgress({
+                key: mediaProgressKey("mediaId", "contentId"),
+                position: 450,
+                duration: 600,
+                savedAt,
+            });
+
+            expect(isMediaCompleted("mediaId", "contentId")).toBe(false);
+        });
     });
 
     describe("Reading Progress", () => {

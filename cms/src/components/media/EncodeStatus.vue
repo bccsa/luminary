@@ -24,6 +24,8 @@ type Props = {
     /** Per-stage progress, which is the only thing that distinguishes uploading. */
     pipelineProgress?: EncoderPipelineProgress;
     error?: string;
+    /** Running, but too old for this bucket's encode settings, so nothing was opened. */
+    needsUpdate?: boolean;
 };
 const props = defineProps<Props>();
 
@@ -88,31 +90,54 @@ const percentage = computed(() => {
 
 <template>
     <div
-        v-if="error || status || outdated || availability != 'available'"
+        v-if="error || status || needsUpdate || outdated || availability != 'available'"
         class="flex flex-col gap-2 py-1"
     >
         <div v-if="status" data-test="encoder-status">
             <div v-if="percentage != undefined" class="flex items-center gap-2">
-                <div class="h-1.5 flex-1 overflow-hidden rounded-full dark:bg-slate-700">
+                <div
+                    class="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-slate-700"
+                >
                     <div
-                        class="h-full rounded-full bg-zinc-700 transition-[width] duration-500"
+                        class="h-full rounded-full bg-zinc-700 transition-[width] duration-500 dark:bg-zinc-300"
                         :style="{ width: `${percentage}%` }"
                         data-test="encoder-progress-bar"
                     />
                 </div>
-                <span class="whitespace-nowrap text-xs font-medium tabular-nums text-zinc-700">
+                <span
+                    class="whitespace-nowrap text-xs font-medium tabular-nums text-zinc-700 dark:text-zinc-300"
+                >
                     {{ label }} {{ percentage }}%
                 </span>
             </div>
-            <span v-else class="text-xs font-medium text-zinc-700">{{ label }}</span>
+            <span v-else class="text-xs font-medium text-zinc-700 dark:text-zinc-300">{{
+                label
+            }}</span>
 
-            <p v-if="running" class="mt-1 text-xs text-zinc-500" data-test="encoder-leave-hint">
+            <p
+                v-if="running"
+                class="mt-1 text-xs text-zinc-500 dark:text-zinc-400"
+                data-test="encoder-leave-hint"
+            >
                 You can save and come back — this keeps running.
             </p>
         </div>
 
         <MediaNotice v-if="error" state="error" data-test="encoder-error">
             {{ shownError }}
+        </MediaNotice>
+
+        <MediaNotice v-else-if="needsUpdate" state="error" data-test="encoder-needs-update">
+            This bucket groups media in blocks for offline downloads, which needs a newer Luminary
+            Media Convert.
+            <a
+                :href="ENCODER_DOWNLOAD_URL"
+                target="_blank"
+                rel="noopener"
+                class="font-medium underline underline-offset-2 hover:text-red-900 dark:hover:text-red-200"
+                data-test="encoder-download"
+                >Download the current version</a
+            >, install it over the old one, then try again.
         </MediaNotice>
 
         <!-- Outdated outranks the availability notices: the encoder answered, so
@@ -123,7 +148,7 @@ const percentage = computed(() => {
                 :href="ENCODER_DOWNLOAD_URL"
                 target="_blank"
                 rel="noopener"
-                class="font-medium underline underline-offset-2 hover:text-yellow-900"
+                class="font-medium underline underline-offset-2 hover:text-yellow-900 dark:hover:text-yellow-200"
                 data-test="encoder-download"
                 >Download the current version</a
             >, then install it over the old one.
@@ -142,7 +167,7 @@ const percentage = computed(() => {
             Luminary Media Convert did not answer.
             <a
                 :href="ENCODER_PROTOCOL_URL"
-                class="font-medium underline underline-offset-2 hover:text-yellow-900"
+                class="font-medium underline underline-offset-2 hover:text-yellow-900 dark:hover:text-yellow-200"
                 data-test="encoder-launch"
                 >Open it</a
             >
@@ -152,7 +177,7 @@ const percentage = computed(() => {
                 :href="ENCODER_DOWNLOAD_URL"
                 target="_blank"
                 rel="noopener"
-                class="font-medium underline underline-offset-2 hover:text-yellow-900"
+                class="font-medium underline underline-offset-2 hover:text-yellow-900 dark:hover:text-yellow-200"
                 data-test="encoder-download"
                 >Download it</a
             >.
@@ -166,7 +191,7 @@ const percentage = computed(() => {
             Luminary Media Convert is not running.
             <a
                 :href="ENCODER_PROTOCOL_URL"
-                class="font-medium underline underline-offset-2 hover:text-zinc-900"
+                class="font-medium underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-50"
                 data-test="encoder-launch"
                 >Open it</a
             >
@@ -175,7 +200,7 @@ const percentage = computed(() => {
                 :href="ENCODER_DOWNLOAD_URL"
                 target="_blank"
                 rel="noopener"
-                class="font-medium underline underline-offset-2 hover:text-zinc-900"
+                class="font-medium underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-50"
                 data-test="encoder-download"
                 >download it</a
             >

@@ -119,13 +119,13 @@ Unlike `useFtsSearch` it does **not** touch the offline index and does **not** f
 
 ### FtsSearchResult
 
-| Property         | Type                  | Description                                                                              |
-| ---------------- | --------------------- | --------------------------------------------------------------------------------------- |
-| `docId`          | `string`              | The document ID                                                                         |
-| `score`          | `number`              | BM25 score plus word match bonus                                                        |
-| `wordMatchScore` | `number`              | Boost-weighted count of full query words matched                                        |
-| `doc`            | `ContentDto`          | The matched document, trimmed of `fts`/`ftsTokenCount` and so display-only — never persist it. `ftsSearchLocal`/`ftsSearchManyLocal` are the exception: called directly they return the full doc |
-| `source`         | `"local" \| "api"`    | Which engine produced the result (set by the router)                                    |
+| Property         | Type               | Description                                                                                                                                                                                      |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docId`          | `string`           | The document ID                                                                                                                                                                                  |
+| `score`          | `number`           | BM25 score plus word match bonus                                                                                                                                                                 |
+| `wordMatchScore` | `number`           | Boost-weighted count of full query words matched                                                                                                                                                 |
+| `doc`            | `ContentDto`       | The matched document, trimmed of `fts`/`ftsTokenCount` and so display-only — never persist it. `ftsSearchLocal`/`ftsSearchManyLocal` are the exception: called directly they return the full doc |
+| `source`         | `"local" \| "api"` | Which engine produced the result (set by the router)                                                                                                                                             |
 
 The `useFtsSearch` composable additionally exposes `source: Ref<"local" \| "api">` and `isPartial: Ref<boolean>` (see Routing).
 
@@ -190,7 +190,7 @@ Each search query:
 3. **High-df pruning**: keeps only the most discriminative (lowest-df) trigrams within a df budget — common trigrams add many matches but little ranking signal
 4. Computes IDF for each kept trigram
 5. Collects matching doc IDs (in parallel) across the kept trigrams
-6. **Language pre-filter**: when a `languageId` is given, restricts the matched IDs to that language *before* loading (an index-only ID scan), so docs in other languages aren't read
+6. **Language pre-filter**: when a `languageId` is given, restricts the matched IDs to that language _before_ loading (an index-only ID scan), so docs in other languages aren't read
 7. Loads the matched docs and parses TF from their `fts` arrays
 8. Computes BM25 score using TF, IDF, and document length normalization
 9. Adds the word-match bonus for full query words in high-boost fields and re-ranks — within fixed **blocks of `WORDMATCH_BLOCK` (150) by BM25**, only for the blocks the page overlaps, to bound the HTML-stripping cost and keep a result's position independent of the page; `wordMatchTopK` limits the bonus to the top K by BM25 overall
@@ -200,11 +200,11 @@ Each search query:
 
 ### Corpus Stats
 
-Corpus statistics (total token count, document count) are maintained for BM25's average document length calculation:
+Corpus statistics (total token count, document count) are maintained for BM25's average document length calculation. They are kept in `luminaryInternals`, so they survive a restart, and rescanned only when the docs really changed:
 
-- Recomputed after each `bulkPut` containing ContentDtos
-- Debounced recompute (10s) after document deletions
-- Recomputed on startup
+- Debounced recompute (10s) after a `bulkPut` that added, changed or expired Content, and after document deletions (`deleteRevoked()` only when it removed docs)
+- Each scheduled recompute first writes a `corpusStatsStale` mark; a finished scan clears it, unless the docs changed again while it ran
+- On startup, a scan runs only when there are no stats yet or the mark is still there (the app closed before its scan)
 
 Each recompute also stores every trigram's document frequency (df), in the same transaction as the stats; searches read these instead of counting the `*fts` index, falling back to counting when none are stored. Between a write and the debounced recompute, pruning and IDF therefore use the last recompute's frequencies rather than live counts: a trigram new to the corpus has df 0, so it is always kept and gets the maximum IDF.
 

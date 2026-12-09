@@ -12,6 +12,7 @@ import type { ContentDto, Uuid } from "luminary-shared";
 import { useContentQuery } from "@/composables/useContentQuery";
 import LImage from "@/components/images/LImage.vue";
 import type { UpNextTag } from "./useUpNext";
+import { useDownloads } from "@/build-time/contracts/downloads/token";
 
 const props = defineProps<{
     /** The whole series, the playing one in it: it is marked where it stands, and does nothing when tapped. */
@@ -27,6 +28,9 @@ const props = defineProps<{
     selectedTag?: Uuid | null;
 }>();
 const { t } = useI18n();
+/** Where there are downloads, each item carries its badge, as the app's other tiles do. */
+const downloads = useDownloads();
+const DownloadBadge = computed(() => downloads.value?.ui.DownloadBadge);
 
 const sections = computed(() =>
     [
@@ -100,11 +104,7 @@ const tagsFor = (content: ContentDto): ContentDto[] => {
                 :data-test="`mediaPlayerUpNextTag-${tag.id}`"
                 @click="chooseTag(tag.id)"
             >
-                <ListBulletIcon
-                    v-if="tag.series"
-                    class="h-4 w-4 shrink-0"
-                    aria-hidden="true"
-                />
+                <ListBulletIcon v-if="tag.series" class="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span class="truncate">{{ tag.title }}</span>
             </button>
         </div>
@@ -128,10 +128,7 @@ const tagsFor = (content: ContentDto): ContentDto[] => {
                 {{ section.label }}
             </h3>
             <ul class="flex flex-col gap-3 px-4">
-                <li
-                    v-for="item in section.items"
-                    :key="item._id"
-                >
+                <li v-for="item in section.items" :key="item._id">
                     <button
                         type="button"
                         class="group flex w-full gap-2 overflow-hidden rounded-lg bg-white text-left shadow ring-1 transition hover:shadow-lg dark:bg-slate-800"
@@ -174,6 +171,9 @@ const tagsFor = (content: ContentDto): ContentDto[] => {
                             >
                                 <PlayIcon class="h-7 w-7 text-black blur-sm" />
                                 <PlayIcon class="absolute h-7 w-7 text-white" />
+                            </div>
+                            <div v-if="DownloadBadge" class="absolute right-1 top-1">
+                                <component :is="DownloadBadge" :parent-id="item.parentId" />
                             </div>
                         </div>
 

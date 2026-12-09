@@ -69,7 +69,6 @@ describe("EditAclByGroup.vue", () => {
             display: "block",
             visibility: "visible",
         });
-
     });
 
     beforeEach(() => {
@@ -158,16 +157,14 @@ describe("EditAclByGroup.vue", () => {
         await wrapper.find('[data-test="display-card"]').trigger("click");
         await wrapper.vm.$nextTick();
 
-        const trigger = wrapper
-            .findAll("button")
-            .find((b) => b.text().includes("Add / Remove"))!;
+        const trigger = wrapper.findAll("button").find((b) => b.text().includes("Add / Remove"))!;
         await trigger.trigger("click");
         await wrapper.vm.$nextTick();
 
         await waitForExpect(() => {
-            expect(
-                wrapper.findAll("button").some((b) => b.text().trim() === "Redirect"),
-            ).toBe(true);
+            expect(wrapper.findAll("button").some((b) => b.text().trim() === "Redirect")).toBe(
+                true,
+            );
         });
 
         const toggle = wrapper.findAll("button").find((b) => b.text().trim() === "Redirect")!;
@@ -178,6 +175,24 @@ describe("EditAclByGroup.vue", () => {
         )!;
         expect(entry.permission).toContain(AclPermission.CmsView);
         expect(entry.permission).not.toContain(AclPermission.View);
+    });
+
+    it("abbreviates Delete and Download apart in the permission summary", async () => {
+        const group = _.cloneDeep(mockGroupDtoPublicContent);
+        group.acl = [
+            {
+                groupId: mockGroupDtoPublicUsers._id,
+                type: DocType.Post,
+                permission: [AclPermission.View, AclPermission.Delete, AclPermission.Download],
+            },
+        ];
+        const wrapper = await createWrapper(group, mockGroupDtoPublicUsers, group, [], true);
+
+        const abbreviations = wrapper
+            .findAll('[data-test="permissionAbbreviation"]')
+            .map((s) => s.text());
+
+        expect(abbreviations).toEqual(["V", "D", "Dl"]);
     });
 
     it("correctly duplicates an ACL group", async () => {

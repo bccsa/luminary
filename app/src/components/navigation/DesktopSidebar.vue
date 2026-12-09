@@ -12,6 +12,7 @@ import {
     ShieldCheckIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
+    ArrowDownTrayIcon,
 } from "@heroicons/vue/24/outline";
 import {
     HeartIcon as FilledHeartIcon,
@@ -19,6 +20,7 @@ import {
     UserIcon,
     ArrowRightEndOnRectangleIcon,
     ArrowLeftEndOnRectangleIcon,
+    ArrowDownTrayIcon as FilledArrowDownTrayIcon,
 } from "@heroicons/vue/24/solid";
 import defaultLogo from "@/assets/logo.svg?url";
 import defaultLogoDark from "@/assets/logo-dark.svg?url";
@@ -36,11 +38,13 @@ import {
 import { isConnected } from "luminary-shared";
 import { useNotificationStore, type Notification } from "@/stores/notification";
 import { useHydrated } from "@/composables/useHydrated";
+import { useDownloads } from "@/build-time/contracts/downloads/token";
 
 const { t } = useI18n();
 const { openSearch, isSearchOpen } = useSearchOverlay();
 const { collapsed, toggleCollapsed } = useDesktopSidebar();
 const { user, logout, loginWithRedirect, isAuthenticated } = useAuthWithPrivacyPolicy();
+const downloads = useDownloads();
 
 const LOGO = import.meta.env.VITE_LOGO || defaultLogo;
 const LOGO_DARK = import.meta.env.VITE_LOGO_DARK || defaultLogoDark;
@@ -159,11 +163,7 @@ const handleLogin = () => {
                 class="h-4 w-4 -translate-x-0.5"
                 aria-hidden="true"
             />
-            <ChevronRightIcon
-                v-else
-                class="h-4 w-4 translate-x-0.5"
-                aria-hidden="true"
-            />
+            <ChevronRightIcon v-else class="h-4 w-4 translate-x-0.5" aria-hidden="true" />
         </button>
 
         <!-- Logo — outer padding mirrors the nav container; inner padding mirrors a nav item -->
@@ -174,28 +174,12 @@ const handleLogin = () => {
                 :title="collapsed ? t('menu.home') : undefined"
             >
                 <template v-if="collapsed">
-                    <img
-                        class="h-8 w-8 dark:hidden"
-                        :src="LOGO_SMALL"
-                        alt=""
-                    />
-                    <img
-                        class="hidden h-8 w-8 dark:block"
-                        :src="LOGO_SMALL_DARK"
-                        alt=""
-                    />
+                    <img class="h-8 w-8 dark:hidden" :src="LOGO_SMALL" alt="" />
+                    <img class="hidden h-8 w-8 dark:block" :src="LOGO_SMALL_DARK" alt="" />
                 </template>
                 <template v-else>
-                    <img
-                        class="h-8 dark:hidden"
-                        :src="LOGO"
-                        alt=""
-                    />
-                    <img
-                        class="hidden h-8 dark:block"
-                        :src="LOGO_DARK"
-                        alt=""
-                    />
+                    <img class="h-8 dark:hidden" :src="LOGO" alt="" />
+                    <img class="hidden h-8 dark:block" :src="LOGO_DARK" alt="" />
                 </template>
             </RouterLink>
         </div>
@@ -223,11 +207,7 @@ const handleLogin = () => {
                         :class="navIconClass"
                         aria-hidden="true"
                     />
-                    <span
-                        v-if="!collapsed"
-                        :class="navLabelClass"
-                        >{{ item.name }}</span
-                    >
+                    <span v-if="!collapsed" :class="navLabelClass">{{ item.name }}</span>
                 </a>
             </RouterLink>
 
@@ -245,18 +225,10 @@ const handleLogin = () => {
                     :class="navIconClass"
                     aria-hidden="true"
                 />
-                <span
-                    v-if="!collapsed"
-                    :class="navLabelClass"
-                    >{{ t("menu.search") }}</span
-                >
+                <span v-if="!collapsed" :class="navLabelClass">{{ t("menu.search") }}</span>
             </span>
 
-            <RouterLink
-                :to="{ name: 'activity' }"
-                v-slot="{ isActive, href, navigate }"
-                custom
-            >
+            <RouterLink :to="{ name: 'activity' }" v-slot="{ isActive, href, navigate }" custom>
                 <a
                     :href="href"
                     :class="navItemClasses(isActive)"
@@ -268,10 +240,49 @@ const handleLogin = () => {
                         :class="navIconClass"
                         aria-hidden="true"
                     />
+                    <span v-if="!collapsed" :class="navLabelClass">{{
+                        t("profile_menu.activity")
+                    }}</span>
+                </a>
+            </RouterLink>
+
+            <RouterLink
+                v-if="downloads"
+                :to="{ name: 'downloads' }"
+                v-slot="{ isActive, href, navigate }"
+                custom
+            >
+                <a
+                    :href="href"
+                    :class="[navItemClasses(isActive), 'relative']"
+                    :title="t('profile_menu.downloads')"
+                    data-test="sidebar-downloads"
+                    @click="navigate"
+                >
+                    <component
+                        :is="isActive ? FilledArrowDownTrayIcon : ArrowDownTrayIcon"
+                        :class="navIconClass"
+                        aria-hidden="true"
+                    />
+                    <span v-if="!collapsed" :class="[navLabelClass, 'flex-1']">{{
+                        t("profile_menu.downloads")
+                    }}</span>
                     <span
-                        v-if="!collapsed"
-                        :class="navLabelClass"
-                        >{{ t("profile_menu.activity") }}</span
+                        v-if="downloads.attentionCount.value > 0"
+                        class="rounded-full bg-red-500 text-center text-xs font-semibold text-white"
+                        :class="
+                            collapsed
+                                ? 'absolute right-1 top-1 h-2.5 w-2.5'
+                                : 'min-w-5 px-1.5 leading-5'
+                        "
+                        :aria-label="
+                            t('downloads.menu.attention', {
+                                count: downloads.attentionCount.value,
+                            })
+                        "
+                        role="img"
+                        data-test="sidebar-downloads-attention"
+                        >{{ collapsed ? "" : downloads.attentionCount.value }}</span
                     >
                 </a>
             </RouterLink>
@@ -285,15 +296,10 @@ const handleLogin = () => {
                     :title="t('profile_menu.theme')"
                     @click="showThemeSelector = true"
                 >
-                    <SunIcon
-                        :class="navIconClass"
-                        aria-hidden="true"
-                    />
-                    <span
-                        v-if="!collapsed"
-                        :class="navLabelClass"
-                        >{{ t("profile_menu.theme") }}</span
-                    >
+                    <SunIcon :class="navIconClass" aria-hidden="true" />
+                    <span v-if="!collapsed" :class="navLabelClass">{{
+                        t("profile_menu.theme")
+                    }}</span>
                 </span>
 
                 <span
@@ -301,28 +307,16 @@ const handleLogin = () => {
                     :title="languageTooltip"
                     @click="showLanguageModal = true"
                 >
-                    <LanguageIcon
-                        :class="navIconClass"
-                        aria-hidden="true"
-                    />
-                    <div
-                        v-if="!collapsed"
-                        class="flex min-w-0 flex-col leading-none"
-                    >
+                    <LanguageIcon :class="navIconClass" aria-hidden="true" />
+                    <div v-if="!collapsed" class="flex min-w-0 flex-col leading-none">
                         <span :class="navLabelClass">{{ t("profile_menu.language") }}</span>
-                        <span
-                            v-if="renderLanguage?.name"
-                            :class="navMetaClass"
-                            >{{ renderLanguage.name }}</span
-                        >
+                        <span v-if="renderLanguage?.name" :class="navMetaClass">{{
+                            renderLanguage.name
+                        }}</span>
                     </div>
                 </span>
 
-                <RouterLink
-                    :to="{ name: 'settings' }"
-                    v-slot="{ isActive, href, navigate }"
-                    custom
-                >
+                <RouterLink :to="{ name: 'settings' }" v-slot="{ isActive, href, navigate }" custom>
                     <a
                         :href="href"
                         :class="navItemClasses(isActive)"
@@ -334,11 +328,9 @@ const handleLogin = () => {
                             :class="navIconClass"
                             aria-hidden="true"
                         />
-                        <span
-                            v-if="!collapsed"
-                            :class="navLabelClass"
-                            >{{ t("profile_menu.settings") }}</span
-                        >
+                        <span v-if="!collapsed" :class="navLabelClass">{{
+                            t("profile_menu.settings")
+                        }}</span>
                     </a>
                 </RouterLink>
             </div>
@@ -355,15 +347,10 @@ const handleLogin = () => {
                 :title="t('profile_menu.privacy_policy')"
                 @click="showPrivacyPolicyModal = true"
             >
-                <ShieldCheckIcon
-                    :class="navIconClass"
-                    aria-hidden="true"
-                />
-                <span
-                    v-if="!collapsed"
-                    :class="navLabelClass"
-                    >{{ t("profile_menu.privacy_policy") }}</span
-                >
+                <ShieldCheckIcon :class="navIconClass" aria-hidden="true" />
+                <span v-if="!collapsed" :class="navLabelClass">{{
+                    t("profile_menu.privacy_policy")
+                }}</span>
             </button>
 
             <button
@@ -379,10 +366,7 @@ const handleLogin = () => {
                     :class="navIconClass"
                     aria-hidden="true"
                 />
-                <span
-                    v-if="!collapsed"
-                    :class="navLabelClass"
-                >
+                <span v-if="!collapsed" :class="navLabelClass">
                     {{ isAuthenticated ? t("profile_menu.logout") : t("profile_menu.login") }}
                 </span>
             </button>
@@ -420,14 +404,8 @@ const handleLogin = () => {
     <!-- Client-only: these overlays are interactive (and LanguageModal is
          Dexie-backed), so they must not render during the Node prerender. -->
     <template v-if="isMounted">
-        <ThemeSelectorModal
-            :isVisible="showThemeSelector"
-            @close="showThemeSelector = false"
-        />
-        <LanguageModal
-            :isVisible="showLanguageModal"
-            @close="showLanguageModal = false"
-        />
+        <ThemeSelectorModal :isVisible="showThemeSelector" @close="showThemeSelector = false" />
+        <LanguageModal :isVisible="showLanguageModal" @close="showLanguageModal = false" />
         <LDialog
             v-model:open="showLogoutDialog"
             :title="t('logout.modal.title')"
