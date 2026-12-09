@@ -30,7 +30,11 @@ const { t } = useI18n();
 
 const sections = computed(() =>
     [
-        { id: "series", label: props.seriesTitle || t("media_player.in_series"), items: props.series },
+        {
+            id: "series",
+            label: props.seriesTitle || t("media_player.in_series"),
+            items: props.series,
+        },
         { id: "related", label: t("media_player.related"), items: props.related },
     ].filter((section) => section.items.length),
 );
@@ -164,7 +168,10 @@ const tagsFor = (content: ContentDto): ContentDto[] => {
                                     {{ t("media_player.now_playing") }}
                                 </span>
                             </div>
-                            <div v-else class="absolute inset-0 flex items-center justify-center">
+                            <div
+                                v-else
+                                class="absolute inset-0 flex items-center justify-center"
+                            >
                                 <PlayIcon class="h-7 w-7 text-black blur-sm" />
                                 <PlayIcon class="absolute h-7 w-7 text-white" />
                             </div>

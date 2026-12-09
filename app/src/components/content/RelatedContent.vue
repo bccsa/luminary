@@ -99,7 +99,9 @@ const readMoreItems = computed(() => {
     // The grid shows related articles only — the dedicated topic cards (props.tags) are no
     // longer mixed in, since the section is already topical. Already-seen articles are still
     // excluded (that filter is for read articles, not topic cards).
-    const candidates = relatedContent.value.filter((item) => !rankingViewedParentIds.value.has(item.parentId));
+    const candidates = relatedContent.value.filter(
+        (item) => !rankingViewedParentIds.value.has(item.parentId),
+    );
     return rank(candidates, [], rankingAffinity.value, {
         topicTagIds: topicTagIds.value,
         scoreScale,
