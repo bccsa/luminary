@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { defineComponent, h, reactive } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { rgbaToThumbHash } from "thumbhash";
 import type { ContentDto } from "luminary-shared";
 import { mockEnglishContentDto } from "@/tests/mockdata";
-import { subtitlePreference, userDataSaverEnabled } from "@/globalConfig";
+import { dataSaverLevel, subtitlePreference, userDataSaverEnabled } from "@/globalConfig";
 import { isPlayerSwap, clearSwaps } from "@/util/playerSwap";
 import { useMobileChromeAutoHide } from "@/composables/useMobileChromeAutoHide";
 import MediaPlayer from "../MediaPlayer.vue";
+import { clearWaveformCache } from "../player/ui/waveform";
+import LDialog from "@/components/common/LDialog.vue";
 import { PlatformChromeKey } from "@/build-time/contracts/platform-chrome/token";
+import { ScreenWakeKey } from "@/build-time/contracts/screen-wake/token";
+import { TIMELINE_SCRUB_IDLE_MS } from "../player/ui/timelineScrub";
 import {
+    chosenAudio,
     closeMediaPlayer,
     expandMediaPlayer,
     mediaPlayerItem,
@@ -17,6 +23,14 @@ import {
     mediaPlayerView,
     openMediaPlayer,
 } from "../mediaPlayer";
+import { playerNotice, showPlayerNotice } from "../playerNotice";
+import { useNotificationStore } from "@/stores/notification";
+import NotificationBanner from "@/components/notifications/NotificationBanner.vue";
+import { VideoPlayerKey } from "@/build-time/contracts/video-player/token";
+import { DownloadsKey } from "@/build-time/contracts/downloads/token";
+import { AppPromoKey } from "@/build-time/contracts/app-promo/token";
+import { downloadsServiceStub } from "./downloadsStub";
+import { autoplayDownloadedOnly } from "../autoplayMode";
 
 const AUDIO = "__audio__";
 
@@ -27,6 +41,7 @@ const engine = vi.hoisted(() => ({
     handle: null as any,
     props: null as any,
     emit: null as any,
+    syncDataSaverCap: null as any,
     mounts: 0,
     inlineActive: false,
     canMute: false,
@@ -34,6 +49,16 @@ const engine = vi.hoisted(() => ({
     castAvailable: false,
     airPlayActive: false,
     thumbnailsReady: false,
+    /** The packaged app's native player: it draws its own now-playing screen and turns the picture off in place. */
+    native: false as boolean | null,
+    /** The download the engine plays from, and the copy it names, where it plays downloads. */
+    playback: null as any,
+    playingSource: undefined as "downloaded" | "online" | undefined,
+    keyUnavailable: false,
+    /** A download of the sound alone plays: Video's picture would come from the stream. */
+    videoNeedsStream: false,
+    streamOffersVideo: false,
+    waveformUrl: undefined as string | undefined,
 }));
 
 vi.mock("@luminary-media-converter/player-web", async () => {
@@ -43,7 +68,14 @@ vi.mock("@luminary-media-converter/player-web", async () => {
         // The strip itself is the player's; what matters here is when the media player shows it.
         ScrubRoster: defineComponent({
             name: "ScrubRoster",
-            props: { tiles: Array, markerX: Number, interactive: Boolean, closeLabel: String },
+            props: {
+                tiles: Array,
+                markerX: Number,
+                interactive: Boolean,
+                closeLabel: String,
+                waveBars: Array,
+                wash: String,
+            },
             emits: ["close"],
             setup:
                 (props, { emit }) =>
@@ -92,12 +124,13 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 fill: Boolean,
                 stageHole: Boolean,
                 captionBand: Boolean,
-                wash: String,
+                thumbHash: String,
                 exitLabel: String,
                 subtitleTracks: Array,
                 activeSubtitleTrackId: String,
                 canPictureInPicture: Boolean,
                 lyrics: Array,
+                hostStrip: { type: Boolean, default: undefined },
             },
             emits: [
                 "exit",
@@ -121,6 +154,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                         ]),
                         props.title,
                         slots["under-title"]?.(),
+                        slots["autoplay-mode"]?.(),
                         slots.sheet?.({ close: () => {} }),
                         slots["audio-tool"]?.(),
                         slots.cast?.(),
@@ -130,6 +164,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
         }),
         rosterStep: () => 4,
         rosterFineStep: () => 1,
+        rosterTileWidth: (height: number) => height,
         rosterTiles: (time: number) => [{ index: 0, left: 0, time }],
     };
 });
@@ -140,6 +175,25 @@ vi.mock("@/util/fallbackArtwork", () => ({
 }));
 // The app's player UI re-exports the mocked engine's stand-ins.
 vi.mock("@/media-player/player", () => import("@luminary-media-converter/player-web"));
+vi.mock("@/media-player/player/components/LuminaryPlayer.vue", async () => ({
+    __esModule: true,
+    default: (await import("@luminary-media-converter/player-web")).LuminaryPlayer,
+}));
+vi.mock("@/media-player/player/components/AudioFullscreen.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .AudioFullscreen,
+}));
+vi.mock("@/media-player/player/components/ScrubPicture.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .ScrubPicture,
+}));
+vi.mock("@/media-player/player/components/ScrubRoster.vue", async () => ({
+    __esModule: true,
+    default: ((await import("@luminary-media-converter/player-web")) as Record<string, unknown>)
+        .ScrubRoster,
+}));
 
 const upNextDocs = vi.hoisted(() => ({ value: [] as any[] }));
 const categoryDocs = vi.hoisted(() => ({ value: [] as any[] }));
@@ -201,6 +255,11 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                     isAudioOnly: false,
                     live: false,
                     activeAngleId: "angle_0",
+                    activeQualityId: "auto",
+                    qualities: [
+                        { id: "q720", height: 720 },
+                        { id: "q360", height: 360 },
+                    ],
                     angles: [
                         { id: "angle_0", name: "Wide", isDefault: true },
                         { id: AUDIO, name: "Audio only", isDefault: false },
@@ -231,12 +290,14 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                         engine.state.isAudioOnly = id === AUDIO;
                     }),
                     setPlaybackRate: vi.fn(),
+                    setQuality: vi.fn((id: string) => (engine.state.activeQualityId = id)),
                     setSleepTimer: vi.fn(),
                     seek: vi.fn(),
                     setAudioTrack: vi.fn(),
                     setSubtitleTrack: vi.fn(),
                 };
-                engine.handle = {
+                // Reactive, as the real handle's flags are: the page follows a refusal that turns them false.
+                engine.handle = reactive({
                     controller: engine.controller,
                     state: engine.state,
                     play: vi.fn(),
@@ -266,8 +327,40 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                         return engine.airPlayActive;
                     },
                     showAirPlayPicker: vi.fn(),
-                };
+                    ...(engine.native
+                        ? {
+                              nativeNowPlaying: true,
+                              showNowPlaying: vi.fn(),
+                              hideNowPlaying: vi.fn(),
+                              nativeMiniPlayer: true,
+                              showMiniPlayer: vi.fn(),
+                              setMiniPlayerFrame: vi.fn(),
+                              hideMiniPlayer: vi.fn(),
+                              canTurnVideoOff: true,
+                              setVideoOff: vi.fn(),
+                          }
+                        : { nativeNowPlaying: engine.native === false ? false : null }),
+                });
                 expose({
+                    syncDataSaverCap: (engine.syncDataSaverCap = vi.fn(() => true)),
+                    get playback() {
+                        return engine.playback;
+                    },
+                    get playingSource() {
+                        return engine.playingSource;
+                    },
+                    get keyUnavailable() {
+                        return engine.keyUnavailable;
+                    },
+                    get videoNeedsStream() {
+                        return engine.videoNeedsStream;
+                    },
+                    get streamOffersVideo() {
+                        return engine.streamOffersVideo;
+                    },
+                    get waveformUrl() {
+                        return engine.waveformUrl;
+                    },
                     player: engine.handle,
                     get inlineActive() {
                         return engine.inlineActive;
@@ -304,12 +397,15 @@ async function playing() {
 let screenWide = true;
 let screenLandscape = false;
 let pointerFine = false;
+let pointerCoarse = true;
 const setupMatchMedia = window.matchMedia;
 beforeEach(() => {
+    chosenAudio.value = null;
     subtitlePreference.value = { on: false };
     screenWide = true;
     screenLandscape = false;
     pointerFine = false;
+    pointerCoarse = true;
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
         matches: query.includes("1024px")
             ? screenWide
@@ -317,7 +413,9 @@ beforeEach(() => {
               ? screenLandscape
               : query.includes("pointer: fine")
                 ? pointerFine
-                : false,
+                : query.includes("pointer: coarse")
+                  ? pointerCoarse
+                  : false,
         media: query,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -367,6 +465,15 @@ beforeEach(() => {
     engine.airPlayAvailable = false;
     engine.airPlayActive = false;
     engine.thumbnailsReady = false;
+    engine.native = false;
+    engine.playback = null;
+    engine.playingSource = undefined;
+    engine.keyUnavailable = false;
+    engine.videoNeedsStream = false;
+    engine.streamOffersVideo = false;
+    engine.waveformUrl = undefined;
+    playerNotice.value = null;
+    autoplayDownloadedOnly.value = false;
     document.documentElement.classList.remove("lmc-inline-video");
     document.documentElement.classList.remove("lmc-player-dragging");
     closeMediaPlayer();
@@ -412,6 +519,61 @@ describe("MediaPlayer", () => {
         expect(engine.props.startAudio).toBe(true);
     });
 
+    it("asks before the picture under strict Data Saver, in English where the language lacks the words", async () => {
+        userDataSaverEnabled.value = true;
+        const wrapper = await playing();
+        engine.state.activeAngleId = AUDIO;
+        await flushPromises();
+        await find(wrapper, "mediaPlayerVideo").trigger("click");
+        await flushPromises();
+
+        const ask = wrapper.findComponent(LDialog);
+        expect(ask.props("open")).toBe(true);
+        expect(ask.props("title")).toBe("Watch the video?");
+        expect(ask.props("primaryButtonText")).toBe("Watch video");
+        expect(ask.props("secondaryButtonText")).toBe("Cancel");
+        expect(engine.controller.setAngle).not.toHaveBeenCalledWith("angle_0");
+    });
+
+    describe("Data Saver mid-play", () => {
+        it("caps, never pins: no rendition is held when it goes on, and the cap follows", async () => {
+            dataSaverLevel.value = "off";
+            await playing();
+            engine.state.lifecycle = "loading";
+            await flushPromises();
+            engine.state.lifecycle = "ready";
+            engine.state.qualities = [...engine.state.qualities];
+            dataSaverLevel.value = "light";
+            await flushPromises();
+            expect(engine.controller.setQuality).not.toHaveBeenCalled();
+            expect(engine.syncDataSaverCap).toHaveBeenCalledTimes(1);
+        });
+
+        it("lifts the cap when it goes off and leaves the viewer's pick alone", async () => {
+            dataSaverLevel.value = "light";
+            await playing();
+            engine.controller.setQuality("q360");
+            dataSaverLevel.value = "off";
+            await flushPromises();
+            expect(engine.syncDataSaverCap).toHaveBeenCalledTimes(1);
+            expect(engine.controller.setQuality).toHaveBeenCalledTimes(1);
+            expect(engine.state.activeQualityId).toBe("q360");
+        });
+
+        it("the quality menu's switch overrides Settings for this playback only", async () => {
+            dataSaverLevel.value = "off";
+            await playing();
+            engine.emit("nowplayingaction", "dataSaver", "light");
+            await flushPromises();
+            expect(dataSaverLevel.value).toBe("off");
+            expect(engine.syncDataSaverCap).toHaveBeenCalledTimes(1);
+            engine.emit("nowplayingaction", "dataSaver", "off");
+            await flushPromises();
+            expect(dataSaverLevel.value).toBe("off");
+            expect(engine.syncDataSaverCap).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe("the audio / video switch", () => {
         it("switches to the sound alone", async () => {
             const wrapper = await playing();
@@ -430,6 +592,23 @@ describe("MediaPlayer", () => {
             await flushPromises();
 
             expect(engine.controller.setAngle).toHaveBeenLastCalledWith("angle_0");
+        });
+
+        it("switches to the new item's camera, not the last item's, after another item opened as sound", async () => {
+            const wrapper = await playing();
+            await flushPromises();
+            // The next item, from More, has cameras of its own and opens as sound.
+            openMediaPlayer({ ...mockEnglishContentDto, _id: "next-item" }, "en", { audio: true });
+            engine.state.angles = [
+                { id: "cam_main", name: "main", isDefault: true },
+                { id: AUDIO, name: "Audio only", isDefault: false },
+            ];
+            engine.state.activeAngleId = AUDIO;
+            await flushPromises();
+            await find(wrapper, "mediaPlayerVideo").trigger("click");
+            await flushPromises();
+
+            expect(engine.controller.setAngle).toHaveBeenLastCalledWith("cam_main");
         });
 
         it("switches to the camera when it was opened on the sound alone", async () => {
@@ -451,6 +630,927 @@ describe("MediaPlayer", () => {
 
             expect(find(wrapper, "mediaPlayerAudio").exists()).toBe(false);
         });
+    });
+
+    describe("notices about what plays, where no platform screen is up", () => {
+        it("go to the app's notifications, with the service's told they were not shown", async () => {
+            openMediaPlayer(mockEnglishContentDto, "en");
+            const service = downloadsServiceStub();
+            await mountPlayer({
+                [VideoPlayerKey as symbol]: {
+                    component: {},
+                    acceptsNowPlaying: true,
+                    playsDownloads: true,
+                },
+                [DownloadsKey as symbol]: service,
+            });
+
+            expect(service.hooks.notice("Shown elsewhere")).toBe(false);
+            const run = vi.fn();
+            showPlayerNotice({
+                text: "More chapters are ready.",
+                action: { label: "Switch now", run },
+            });
+            await flushPromises();
+            // The store adds a notification a moment later.
+            await new Promise((resolve) => setTimeout(resolve, 150));
+
+            const banner = useNotificationStore().notifications.find(
+                (n) => n.title === "More chapters are ready.",
+            );
+            expect(banner?.type).toBe("banner");
+            const shown = mount(NotificationBanner, { props: { notification: banner! } });
+            expect(shown.text()).toContain("Switch now");
+            await shown.get("[data-test='notification-banner'] .flex.w-full").trigger("click");
+            expect(run).toHaveBeenCalledTimes(1);
+            expect(playerNotice.value).toBeNull();
+            await flushPromises();
+            expect(
+                useNotificationStore().notifications.some(
+                    (n) => n.title === "More chapters are ready.",
+                ),
+            ).toBe(false);
+        });
+
+        it("show one without a button as a toast, once", async () => {
+            await playing();
+            showPlayerNotice({ text: "Playing online: the download could not be played" });
+            await flushPromises();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+
+            const toasts = useNotificationStore().notifications.filter(
+                (n) => n.title === "Playing online: the download could not be played",
+            );
+            expect(toasts.map((n) => n.type)).toEqual(["toast"]);
+            expect(playerNotice.value).toBeNull();
+        });
+
+        it("close the notice when the viewer closes its banner", async () => {
+            await playing();
+            const onDismiss = vi.fn();
+            const run = vi.fn();
+            showPlayerNotice({
+                text: "More chapters are ready.",
+                action: { label: "Switch now", run },
+                onDismiss,
+            });
+            await flushPromises();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            const store = useNotificationStore();
+            const banner = store.notifications.find((n) => n.title === "More chapters are ready.");
+
+            store.dismissNotification(banner!.id!);
+            await flushPromises();
+
+            expect(onDismiss).toHaveBeenCalledTimes(1);
+            expect(run).not.toHaveBeenCalled();
+            expect(playerNotice.value).toBeNull();
+        });
+
+        it("are dropped when another item plays", async () => {
+            await playing();
+            const id = showPlayerNotice({
+                text: "More chapters are ready.",
+                action: { label: "Switch now", run: vi.fn() },
+            });
+            await flushPromises();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+
+            openMediaPlayer({ ...mockEnglishContentDto, _id: "other-item" } as ContentDto, "en");
+            await flushPromises();
+
+            expect(playerNotice.value).toBeNull();
+            expect(useNotificationStore().notifications.some((n) => n.id === id)).toBe(false);
+        });
+
+        it("take the banner away when the notice is withdrawn", async () => {
+            await playing();
+            const id = showPlayerNotice({
+                text: "More chapters are ready.",
+                action: { label: "Switch now", run: vi.fn() },
+            });
+            await flushPromises();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            expect(useNotificationStore().notifications.some((n) => n.id === id)).toBe(true);
+
+            playerNotice.value = null;
+            await flushPromises();
+
+            expect(useNotificationStore().notifications.some((n) => n.id === id)).toBe(false);
+        });
+    });
+
+    describe("in the packaged app, where the player draws its own now-playing screen", () => {
+        beforeEach(() => {
+            vi.stubEnv("VITE_BUILD_TARGET", "native");
+            engine.native = true;
+        });
+        afterEach(() => {
+            vi.unstubAllEnvs();
+        });
+
+        const nowPlayingHidden = (wrapper: VueWrapper) =>
+            (find(wrapper, "mediaPlayerNowPlaying").element as HTMLElement).style.display ===
+            "none";
+
+        describe("with downloads", () => {
+            const parentId = mockEnglishContentDto.parentId;
+            const withDownloads = (service: ReturnType<typeof downloadsServiceStub>) => ({
+                [VideoPlayerKey as symbol]: {
+                    component: {},
+                    acceptsNowPlaying: true,
+                    playsDownloads: true,
+                },
+                [DownloadsKey as symbol]: service,
+            });
+            const sent = () => engine.handle.showNowPlaying.mock.calls.at(-1)[0];
+
+            it("sends nothing of downloads without a service", async () =>
+                narrow(async () => {
+                    await playing();
+                    expect(sent().download).toBeUndefined();
+                    expect(sent().notice).toBeUndefined();
+                    expect(
+                        engine.handle.showNowPlaying.mock.calls.at(-1)[1].download,
+                    ).toBeUndefined();
+                }));
+
+            it("sends nothing of downloads to a player that plays none", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub({ eligible: true });
+                    await mountPlayer({
+                        [VideoPlayerKey as symbol]: { component: {}, acceptsNowPlaying: true },
+                        [DownloadsKey as symbol]: service,
+                    });
+                    expect(sent().download).toBeUndefined();
+                }));
+
+            it("shows the download tool for an item that may be downloaded", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub({ eligible: true })));
+                    expect(sent().download).toEqual({ badge: "none", canPlayOnline: true });
+                }));
+
+            it("disables the download tool offline when nothing is saved", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub({
+                        eligible: true,
+                        network: { online: false, metered: false },
+                    });
+                    await mountPlayer(withDownloads(service));
+                    expect(sent().download).toEqual({
+                        badge: "none",
+                        canPlayOnline: false,
+                        disabled: true,
+                    });
+                }));
+
+            it("disables the download tool when the stream's key could not be had", async () =>
+                narrow(async () => {
+                    engine.keyUnavailable = true;
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub({ eligible: true })));
+                    expect(sent().download).toMatchObject({ badge: "none", disabled: true });
+                }));
+
+            it("disables the download tool while its storage card is out", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub({
+                        badges: { [parentId]: { state: "unavailable" } },
+                    });
+                    service.entriesRef.value = [{ parentId } as any];
+                    await mountPlayer(withDownloads(service));
+                    expect(sent().download).toMatchObject({
+                        badge: "unavailable",
+                        disabled: true,
+                    });
+                }));
+
+            it("keeps an offline download's tool enabled, to manage it", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub({
+                        badges: { [parentId]: { state: "downloaded", partial: false } },
+                        network: { online: false, metered: false },
+                    });
+                    service.entriesRef.value = [{ parentId } as any];
+                    await mountPlayer(withDownloads(service));
+                    expect(sent().download.disabled).toBeUndefined();
+                }));
+
+            it("names the badge and the copy that plays for an item with a download", async () =>
+                narrow(async () => {
+                    engine.playingSource = "downloaded";
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub({
+                        badges: { [parentId]: { state: "progress", percent: 40 } },
+                        network: { online: false, metered: false },
+                    });
+                    service.entriesRef.value = [{ parentId } as any];
+                    await mountPlayer(withDownloads(service));
+                    expect(sent().download).toEqual({
+                        badge: "progress",
+                        percent: 40,
+                        source: "downloaded",
+                        canPlayOnline: false,
+                    });
+                }));
+
+            it("shows the download's own artwork on the screen", async () =>
+                narrow(async () => {
+                    engine.playback = { artworkUrl: "luminary://offline/pb/item/art/cover.jpg" };
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub()));
+                    expect(sent().artworkUrl).toBe("luminary://offline/pb/item/art/cover.jpg");
+                }));
+
+            it("shows the download's own artwork on the platform's bar", async () =>
+                narrow(async () => {
+                    engine.playback = { artworkUrl: "luminary://offline/pb/item/art/cover.jpg" };
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub()));
+                    minimiseMediaPlayer();
+                    await flushPromises();
+
+                    expect(engine.handle.showMiniPlayer.mock.calls.at(-1)[0].cover).toBe(
+                        "luminary://offline/pb/item/art/cover.jpg",
+                    );
+                }));
+
+            it("shows the service's notices on the screen while it is up, and says so", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub();
+                    await mountPlayer(withDownloads(service));
+
+                    expect(
+                        service.hooks.notice("Some chapters changed and will download again"),
+                    ).toBe(true);
+                    await flushPromises();
+                    expect(sent().notice).toEqual({
+                        id: expect.any(String),
+                        text: "Some chapters changed and will download again",
+                        dismissible: true,
+                    });
+                }));
+
+            it("holds a service notice raised while the screen is about to rise, and shows it there", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub();
+                    await mountPlayer(withDownloads(service));
+                    // The player has not said yet whether it draws the screen, as while a download opens.
+                    engine.handle.nativeNowPlaying = null;
+                    await flushPromises();
+
+                    expect(
+                        service.hooks.notice("Playing online: the download could not be played"),
+                    ).toBe(true);
+                    engine.handle.nativeNowPlaying = true;
+                    await flushPromises();
+
+                    expect(sent().notice).toMatchObject({
+                        text: "Playing online: the download could not be played",
+                    });
+                    expect(useNotificationStore().notifications).toHaveLength(0);
+                }));
+
+            it("shows the player's own notice with its button", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub()));
+                    showPlayerNotice({
+                        text: "More chapters are ready.",
+                        action: { label: "Switch now", run: () => undefined },
+                    });
+                    await flushPromises();
+                    expect(sent().notice).toMatchObject({
+                        text: "More chapters are ready.",
+                        action: "Switch now",
+                    });
+                }));
+
+            it("marks the items up next that are on the device", async () =>
+                narrow(async () => {
+                    upNextDocs.value = [
+                        { ...mockEnglishContentDto, _id: "next-1", parentId: "post-next-1" },
+                        { ...mockEnglishContentDto, _id: "next-2", parentId: "post-next-2" },
+                    ] as any;
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(
+                        withDownloads(downloadsServiceStub({ playable: ["post-next-2"] })),
+                    );
+                    await flushPromises();
+                    const marked = (engine.props.upNext as any[]).filter(
+                        (entry) => entry.downloaded,
+                    );
+                    expect(marked.map((entry) => entry.id)).toEqual(["next-2"]);
+                }));
+        });
+
+        describe("the download tool, the autoplay mode and the screen's download words", () => {
+            const parentId = mockEnglishContentDto.parentId;
+            const withDownloads = (service: ReturnType<typeof downloadsServiceStub>) => ({
+                [VideoPlayerKey as symbol]: {
+                    component: {},
+                    acceptsNowPlaying: true,
+                    playsDownloads: true,
+                },
+                [DownloadsKey as symbol]: service,
+            });
+            const sent = () => engine.handle.showNowPlaying.mock.calls.at(-1)[0];
+            const sentTexts = () => engine.handle.showNowPlaying.mock.calls.at(-1)[1];
+            const withEntry = (service: ReturnType<typeof downloadsServiceStub>) => {
+                service.entriesRef.value = [{ parentId } as any];
+                return service;
+            };
+
+            describe("Video over a download of the sound alone", () => {
+                async function soundDownload(online: boolean) {
+                    engine.videoNeedsStream = true;
+                    engine.streamOffersVideo = online;
+                    engine.playingSource = "downloaded";
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                    // The download's master has no camera of its own: only the stream offers the picture.
+                    engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                    engine.state.activeAngleId = AUDIO;
+                    await flushPromises();
+                }
+
+                it("offers Video, and tells the platform the picture streams, in the app's words", async () =>
+                    narrow(async () => {
+                        await soundDownload(true);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("stream");
+                        expect(sentTexts()).toMatchObject({
+                            videoStreamTitle: "Watch the video online?",
+                            videoStreamDescription: "Only the sound of this video is downloaded.",
+                            videoStreamConfirm: "Watch online",
+                        });
+                    }));
+
+                it("offline, still shows the switch and says the picture cannot be had", async () =>
+                    narrow(async () => {
+                        await soundDownload(false);
+                        expect(sent().canSwitch).toBe(true);
+                        expect(sent().videoFrom).toBe("unavailable");
+                    }));
+
+                it("says nothing of where the picture comes from when the picture is at hand", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+
+                it("offers no switch for sound-only content", async () =>
+                    narrow(async () => {
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(sent().canSwitch).toBe(false);
+                        expect(sent().videoFrom).toBeUndefined();
+                    }));
+            });
+
+            describe("whether the item has a picture, kept on the device", () => {
+                it("is learnt from the stream as it plays", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(downloadsServiceStub()));
+                        expect(hasVideo(parentId)).toBe(true);
+
+                        engine.state.angles = [{ id: AUDIO, name: "Audio only", isDefault: true }];
+                        await flushPromises();
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+
+                it("is not learnt from a download, whose cameras are only those it holds", async () =>
+                    narrow(async () => {
+                        const { rememberHasVideo, hasVideo } = await import("../videoParents");
+                        rememberHasVideo(parentId, false);
+                        engine.playback = { playbackId: "p1" };
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(withDownloads(withEntry(downloadsServiceStub())));
+                        expect(hasVideo(parentId)).toBe(false);
+                    }));
+            });
+
+            it.each([
+                [
+                    { state: "progress", percent: 0 },
+                    { badge: "progress", percent: 0 },
+                ],
+                [
+                    { state: "progress", percent: 99 },
+                    { badge: "progress", percent: 99 },
+                ],
+                [{ state: "downloaded", partial: false }, { badge: "downloaded" }],
+                [{ state: "downloaded", partial: true }, { badge: "downloaded" }],
+                [{ state: "attention" }, { badge: "attention" }],
+                [{ state: "unavailable" }, { badge: "unavailable", disabled: true }],
+                [{ state: "none" }, { badge: "none" }],
+            ] as const)("sends the service's badge %o for an item with a download", (badge, tool) =>
+                narrow(async () => {
+                    engine.playingSource = "online";
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = withEntry(
+                        downloadsServiceStub({ badges: { [parentId]: badge as any } }),
+                    );
+                    await mountPlayer(withDownloads(service));
+                    expect(sent().download).toEqual({
+                        ...tool,
+                        source: "online",
+                        canPlayOnline: true,
+                    });
+                }),
+            );
+
+            it("leaves the tool out for an item that may not be downloaded and has no download", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub({ eligible: false })));
+                    expect(sent()).toBeTruthy();
+                    expect(sent().download).toBeUndefined();
+                }));
+
+            it("describes the screen again for a progress tick only when the badge changes", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = withEntry(
+                        downloadsServiceStub({
+                            badges: { [parentId]: { state: "progress", percent: 10 } },
+                        }),
+                    );
+                    await mountPlayer(withDownloads(service));
+                    const calls = () => engine.handle.showNowPlaying.mock.calls.length;
+                    const before = calls();
+                    const badges = service.badges as any;
+
+                    // Another item's tick, and this one's at the same whole percent, make a new map each.
+                    badges.value = new Map([
+                        [parentId, { state: "progress", percent: 10 }],
+                        ["post-other", { state: "progress", percent: 55 }],
+                    ]);
+                    await flushPromises();
+                    badges.value = new Map([[parentId, { state: "progress", percent: 10 }]]);
+                    await flushPromises();
+                    expect(calls()).toBe(before);
+
+                    badges.value = new Map([[parentId, { state: "progress", percent: 11 }]]);
+                    await flushPromises();
+                    expect(calls()).toBe(before + 1);
+                    expect(sent().download).toMatchObject({ badge: "progress", percent: 11 });
+                }));
+
+            it("sends the screen's download words the language has, read like the player's other texts", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(withDownloads(downloadsServiceStub({ eligible: true })));
+                    expect(sentTexts()).toMatchObject({
+                        download: "Download",
+                        chapterOnline: "Play online",
+                    });
+                    // One the language lacks stays the platform's English.
+                    expect(sentTexts().closeNotice).toBeUndefined();
+                }));
+
+            it("sends no download words, autoplay mode or tool without a service", async () =>
+                narrow(async () => {
+                    await playing();
+                    expect(sentTexts().download).toBeUndefined();
+                    expect(sent().autoplayMode).toBeUndefined();
+                    expect(sent().autoplayModeLocked).toBeUndefined();
+                }));
+
+            it.each([
+                [false, true, "all", false],
+                [true, true, "downloaded", false],
+                [false, false, "downloaded", true],
+                [true, false, "downloaded", true],
+            ] as const)(
+                "downloaded only %s, online %s: sends the mode %s, locked %s",
+                (downloadedOnly, online, mode, locked) =>
+                    narrow(async () => {
+                        autoplayDownloadedOnly.value = downloadedOnly;
+                        openMediaPlayer(mockEnglishContentDto, "en");
+                        await mountPlayer(
+                            withDownloads(
+                                downloadsServiceStub({ network: { online, metered: false } }),
+                            ),
+                        );
+                        expect(sent().autoplayMode).toBe(mode);
+                        expect(sent().autoplayModeLocked).toBe(locked);
+                    }),
+            );
+
+            it("takes the mode the viewer picks on the screen, unless offline forces it", async () =>
+                narrow(async () => {
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub();
+                    await mountPlayer(withDownloads(service));
+
+                    engine.emit("downloadaction", { action: "autoplayMode", value: "downloaded" });
+                    await flushPromises();
+                    expect(autoplayDownloadedOnly.value).toBe(true);
+                    expect(sent().autoplayMode).toBe("downloaded");
+
+                    service.networkRef.value = { online: false, metered: false };
+                    engine.emit("downloadaction", { action: "autoplayMode", value: "all" });
+                    await flushPromises();
+                    expect(autoplayDownloadedOnly.value).toBe(true);
+                    expect(sent()).toMatchObject({
+                        autoplayMode: "downloaded",
+                        autoplayModeLocked: true,
+                    });
+                }));
+
+            it("counts down only to items on the device in downloaded mode", async () =>
+                narrow(async () => {
+                    upNextDocs.value = [
+                        { ...mockEnglishContentDto, _id: "next-1", parentId: "post-next-1" },
+                        { ...mockEnglishContentDto, _id: "next-2", parentId: "post-next-2" },
+                    ] as any;
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer(
+                        withDownloads(downloadsServiceStub({ playable: ["post-next-2"] })),
+                    );
+                    await flushPromises();
+                    const nextIds = () => (engine.props.nextUp as any[]).map((entry) => entry.id);
+                    expect(nextIds()).toEqual(["next-1", "next-2"]);
+
+                    autoplayDownloadedOnly.value = true;
+                    await flushPromises();
+                    expect(nextIds()).toEqual(["next-2"]);
+                    expect((engine.props.nextUp as any[])[0].downloaded).toBe(true);
+                    // The browse panel still lists everything.
+                    expect((engine.props.upNext as any[]).map((entry) => entry.id)).toEqual([
+                        "next-1",
+                        "next-2",
+                    ]);
+                }));
+
+            it("shows the mode pill beside the page screen's autoplay switch; tapped, it switches mode", async () =>
+                narrow(async () => {
+                    engine.native = false;
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    const service = downloadsServiceStub();
+                    service.ui.AutoplayModePill = defineComponent({
+                        props: { mode: String },
+                        setup: (props) => () => h("span", { "data-test": "pill" }, props.mode),
+                    });
+                    const wrapper = await mountPlayer(withDownloads(service));
+                    const button = find(wrapper, "mediaPlayerAutoplayMode");
+                    expect(button.text()).toBe("all");
+                    expect(button.attributes("aria-label")).toBe("Autoplay plays: All videos");
+
+                    await button.trigger("click");
+                    expect(autoplayDownloadedOnly.value).toBe(true);
+                    expect(find(wrapper, "mediaPlayerAutoplayMode").text()).toBe("downloaded");
+
+                    service.networkRef.value = { online: false, metered: false };
+                    await flushPromises();
+                    expect(
+                        find(wrapper, "mediaPlayerAutoplayMode").attributes("disabled"),
+                    ).toBeDefined();
+                }));
+
+            it("shows no mode pill without a service", async () =>
+                narrow(async () => {
+                    engine.native = false;
+                    const wrapper = await playing();
+                    expect(find(wrapper, "mediaPlayerAutoplayMode").exists()).toBe(false);
+                }));
+
+            it("takes up downloads when the player says it plays them after it was set up", async () =>
+                narrow(async () => {
+                    upNextDocs.value = [
+                        { ...mockEnglishContentDto, _id: "next-1", parentId: "post-next-1" },
+                        { ...mockEnglishContentDto, _id: "next-2", parentId: "post-next-2" },
+                    ] as any;
+                    autoplayDownloadedOnly.value = true;
+                    const videoPlayer = reactive({
+                        component: {},
+                        acceptsNowPlaying: true,
+                        playsDownloads: false,
+                    });
+                    openMediaPlayer(mockEnglishContentDto, "en");
+                    await mountPlayer({
+                        [VideoPlayerKey as symbol]: videoPlayer,
+                        [DownloadsKey as symbol]: downloadsServiceStub({
+                            playable: ["post-next-2"],
+                            eligible: true,
+                        }),
+                    });
+                    await flushPromises();
+                    const nextIds = () => (engine.props.nextUp as any[]).map((entry) => entry.id);
+                    expect(nextIds()).toEqual(["next-1", "next-2"]);
+                    expect(sent().download).toBeUndefined();
+
+                    videoPlayer.playsDownloads = true;
+                    await flushPromises();
+
+                    expect(nextIds()).toEqual(["next-2"]);
+                    expect(sent()).toMatchObject({
+                        autoplayMode: "downloaded",
+                        download: { badge: "none" },
+                    });
+                }));
+
+            it("plays anything next without a service, whatever the setting", async () =>
+                narrow(async () => {
+                    autoplayDownloadedOnly.value = true;
+                    upNextDocs.value = [
+                        { ...mockEnglishContentDto, _id: "next-1", parentId: "post-next-1" },
+                    ] as any;
+                    await playing();
+                    await flushPromises();
+                    expect((engine.props.nextUp as any[]).map((entry) => entry.id)).toEqual([
+                        "next-1",
+                    ]);
+                    expect((engine.props.nextUp as any[])[0].downloaded).toBeUndefined();
+                }));
+        });
+
+        it("keeps the page's screen out of the way, also while it is minimised", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                expect(nowPlayingHidden(wrapper)).toBe(true);
+                const sent = engine.handle.showNowPlaying.mock.calls.at(-1)[0];
+                expect(sent.itemId).toBe(mockEnglishContentDto._id);
+
+                minimiseMediaPlayer();
+                await flushPromises();
+                if (find(wrapper, "mediaPlayerNowPlaying").exists())
+                    expect(nowPlayingHidden(wrapper)).toBe(true);
+            }));
+
+        it("raises a notice as a banner while the player is minimised on a phone", async () =>
+            narrow(async () => {
+                await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+
+                const id = showPlayerNotice({
+                    text: "More chapters are ready.",
+                    action: { label: "Switch now", run: vi.fn() },
+                });
+                await flushPromises();
+                await new Promise((resolve) => setTimeout(resolve, 150));
+
+                const banner = useNotificationStore().notifications.find((n) => n.id === id);
+                expect(banner?.type).toBe("banner");
+            }));
+
+        it("raises a notice without a button as a toast while the player is minimised on a phone", async () =>
+            narrow(async () => {
+                await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+
+                showPlayerNotice({ text: "Casting is not available offline" });
+                await flushPromises();
+                await new Promise((resolve) => setTimeout(resolve, 150));
+
+                const toasts = useNotificationStore().notifications.filter(
+                    (n) => n.title === "Casting is not available offline",
+                );
+                expect(toasts.map((n) => n.type)).toEqual(["toast"]);
+                expect(playerNotice.value).toBeNull();
+            }));
+
+        it("keeps a notice for the platform's screen while the player is expanded on a phone", async () =>
+            narrow(async () => {
+                await playing();
+                showPlayerNotice({ text: "Casting is not available offline" });
+                await flushPromises();
+                await new Promise((resolve) => setTimeout(resolve, 150));
+
+                expect(
+                    useNotificationStore().notifications.some(
+                        (n) => n.title === "Casting is not available offline",
+                    ),
+                ).toBe(false);
+            }));
+
+        it.each([
+            [150, false],
+            [400, true],
+        ])(
+            "has the platform offer Read the article only for an article longer than a minute (%i words)",
+            async (wordCount, canRead) =>
+                narrow(async () => {
+                    openMediaPlayer({ ...mockEnglishContentDto, wordCount }, "en");
+                    await mountPlayer();
+                    expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].canRead).toBe(canRead);
+                }),
+        );
+
+        it("has the platform draw the minimised bar, keeping the page's own in place unseen", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+
+                const sent = engine.handle.showMiniPlayer.mock.calls.at(-1);
+                expect(sent[0]).toMatchObject({ title: mockEnglishContentDto.title, live: false });
+                expect(sent[1].close).toBeDefined();
+                const anchor = find(wrapper, "mediaPlayerBar");
+                expect(anchor.exists()).toBe(true);
+                expect(anchor.classes()).toEqual(
+                    expect.arrayContaining(["opacity-0", "pointer-events-none"]),
+                );
+                expect(anchor.attributes("aria-hidden")).toBe("true");
+                expect(engine.handle.setMiniPlayerFrame).toHaveBeenCalled();
+            }));
+
+        it("follows what the viewer did on the platform's bar", async () =>
+            narrow(async () => {
+                await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+
+                engine.emit("miniplayeraction", "expand");
+                await flushPromises();
+                expect(mediaPlayerView.value).toBe("expanded");
+                expect(engine.handle.hideMiniPlayer).toHaveBeenCalled();
+
+                minimiseMediaPlayer();
+                await flushPromises();
+                engine.emit("miniplayeraction", "close");
+                await flushPromises();
+                expect(mediaPlayerItem.value).toBeNull();
+            }));
+
+        it("keeps the page's own bar where the player has none", async () =>
+            narrow(async () => {
+                engine.native = false;
+                const wrapper = await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+                expect(find(wrapper, "mediaPlayerBar").classes()).not.toContain("opacity-0");
+            }));
+
+        it("shows the page's screen where the player has none of its own", async () =>
+            narrow(async () => {
+                engine.native = false;
+                const wrapper = await playing();
+                expect(nowPlayingHidden(wrapper)).toBe(false);
+            }));
+
+        it("takes its screen and bar back when the platform refuses to draw them", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                expect(nowPlayingHidden(wrapper)).toBe(true);
+                engine.handle.nativeNowPlaying = false;
+                await flushPromises();
+                expect(nowPlayingHidden(wrapper)).toBe(false);
+
+                engine.handle.nativeMiniPlayer = false;
+                minimiseMediaPlayer();
+                await flushPromises();
+                expect(find(wrapper, "mediaPlayerBar").classes()).not.toContain("opacity-0");
+            }));
+
+        it("keeps the page's screen hidden while the player has not yet said whether it draws its own", async () =>
+            narrow(async () => {
+                engine.native = null;
+                const wrapper = await playing();
+                expect(nowPlayingHidden(wrapper)).toBe(true);
+            }));
+
+        it("keeps the platform's screen for an error or a video not yet out, which its panel explains", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                const shown = engine.handle.showNowPlaying.mock.calls.length;
+                engine.state.lifecycle = "error";
+                await flushPromises();
+                expect(nowPlayingHidden(wrapper)).toBe(true);
+                expect(engine.handle.hideNowPlaying).not.toHaveBeenCalled();
+                engine.state.lifecycle = "waiting-for-master";
+                await flushPromises();
+                expect(nowPlayingHidden(wrapper)).toBe(true);
+                expect(engine.handle.showNowPlaying.mock.calls.length).toBeGreaterThanOrEqual(
+                    shown,
+                );
+            }));
+
+        it("turns the picture off in place for the sound, and back on for the picture", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(true);
+                expect(engine.controller.setAngle).not.toHaveBeenCalled();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(true);
+
+                await find(wrapper, "mediaPlayerVideo").trigger("click");
+                await flushPromises();
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(false);
+                expect(engine.controller.setAngle).not.toHaveBeenCalled();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(false);
+            }));
+
+        it("turns the picture off in place even when the sound comes in several bitrates, so nothing reloads", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                engine.state.angles = [
+                    { id: "angle_0", name: "Wide", isDefault: true },
+                    { id: AUDIO, name: "Audio only", isDefault: false, soundTiers: 3 },
+                ];
+                await flushPromises();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(true);
+                expect(engine.controller.setAngle).not.toHaveBeenCalledWith(AUDIO);
+            }));
+
+        it("runs the sleep timer the screen's menu picks", async () =>
+            narrow(async () => {
+                await playing();
+                engine.emit("nowplayingaction", "sleep", "15");
+                expect(engine.controller.setSleepTimer).toHaveBeenLastCalledWith({
+                    kind: "minutes",
+                    minutes: 15,
+                });
+                engine.emit("nowplayingaction", "sleep", "chapter");
+                expect(engine.controller.setSleepTimer).toHaveBeenLastCalledWith({
+                    kind: "chapter",
+                });
+                engine.emit("nowplayingaction", "sleep", "off");
+                expect(engine.controller.setSleepTimer).toHaveBeenLastCalledWith(null);
+            }));
+
+        it("tells the screen the running timer and the minutes picked, and when it ends", async () =>
+            narrow(async () => {
+                await playing();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].sleep).toBeNull();
+
+                engine.emit("nowplayingaction", "sleep", "15");
+                const endsAt = Date.now() + 14.2 * 60_000;
+                engine.state.sleepTimer = { kind: "minutes", endsAt };
+                await flushPromises();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].sleep).toEqual({
+                    kind: "minutes",
+                    endsAt,
+                    minutes: 15,
+                });
+
+                engine.state.sleepTimer = { kind: "chapter" };
+                await flushPromises();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].sleep).toEqual({
+                    kind: "chapter",
+                });
+
+                engine.state.sleepTimer = null;
+                await flushPromises();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].sleep).toBeNull();
+            }));
+
+        it("opens the next item as sound once the viewer chose sound, with no picture first", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+
+                openMediaPlayer({ ...mockEnglishContentDto, _id: "another-post" }, "en");
+                await flushPromises();
+                // The next one loads as it is, its picture off in place: Video later needs no reload.
+                expect(engine.handle.setVideoOff).toHaveBeenLastCalledWith(true);
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(true);
+            }));
+
+        it("opens the next item with its picture once the viewer chose the picture", async () =>
+            narrow(async () => {
+                const wrapper = await playing();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+                await find(wrapper, "mediaPlayerVideo").trigger("click");
+                await flushPromises();
+
+                openMediaPlayer({ ...mockEnglishContentDto, _id: "another-post" }, "en");
+                await flushPromises();
+                expect(engine.handle.showNowPlaying.mock.calls.at(-1)[0].audioMode).toBe(false);
+            }));
+
+        it("loads the sound angle where the picture cannot be turned off in place", async () =>
+            narrow(async () => {
+                engine.native = false;
+                const wrapper = await playing();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+                expect(engine.controller.setAngle).toHaveBeenCalledWith(AUDIO);
+            }));
     });
 
     describe("drawing the player down", () => {
@@ -693,13 +1793,24 @@ describe("MediaPlayer", () => {
     });
 
     describe("the page of what plays", () => {
-        const withText = () => {
+        const withText = (wordCount = 400) => {
             openMediaPlayer(
-                { ...mockEnglishContentDto, text: "<p>The article.</p>", slug: "the-slug" },
+                {
+                    ...mockEnglishContentDto,
+                    text: "<p>The article.</p>",
+                    slug: "the-slug",
+                    wordCount,
+                },
                 "en",
             );
             return mountPlayer();
         };
+
+        it("offers no Read the article for an article read in under a minute", async () => {
+            screenWide = false;
+            const wrapper = await withText(150);
+            expect(find(wrapper, "mediaPlayerReadArticle").exists()).toBe(false);
+        });
 
         it("has no About: the summary, article and categories are on the page", async () => {
             const wrapper = await withText();
@@ -767,11 +1878,187 @@ describe("MediaPlayer", () => {
         });
     });
 
+    describe("the picture in the corner", () => {
+        it("stops a flicked strip under a second press on the picture, and goes where it stopped", async () => {
+            engine.thumbnailsReady = true;
+            const wrapper = await playing();
+            minimiseMediaPlayer();
+            await flushPromises();
+            const picture = find(wrapper, "mediaPlayerPicture");
+            vi.spyOn(picture.element, "getBoundingClientRect").mockReturnValue({
+                width: 400,
+                height: 225,
+                left: 0,
+                top: 0,
+                right: 400,
+                bottom: 225,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            });
+            vi.useFakeTimers({
+                toFake: [
+                    "requestAnimationFrame",
+                    "cancelAnimationFrame",
+                    "performance",
+                    "setTimeout",
+                ],
+            });
+            try {
+                await picture.trigger("pointerdown", { clientX: 300, clientY: 100 });
+                for (let x = 280; x >= 200; x -= 20) {
+                    vi.advanceTimersByTime(16);
+                    await picture.trigger("pointermove", { clientX: x, clientY: 100 });
+                }
+                await picture.trigger("pointerup", { clientX: 200, clientY: 100 });
+                vi.advanceTimersByTime(100);
+                await flushPromises();
+                expect(engine.handle.seek).not.toHaveBeenCalled();
+
+                await picture.trigger("pointerdown", { clientX: 200, clientY: 100 });
+                await picture.trigger("pointerup", { clientX: 200, clientY: 100 });
+                vi.advanceTimersByTime(3000);
+                await flushPromises();
+                expect(engine.handle.seek).toHaveBeenCalledTimes(1);
+                expect(engine.handle.seek.mock.calls[0][0]).toBeGreaterThan(0);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
+
     describe("on a phone: the now-playing screen", () => {
         beforeEach(() => {
             screenWide = false;
         });
         const screen = (wrapper: VueWrapper) => wrapper.findComponent({ name: "AudioFullscreen" });
+
+        it("leaves the promotion placement in its tools empty without a promotion", async () => {
+            const wrapper = await playing();
+
+            expect(wrapper.findComponent({ name: "AppPromoSlot" }).exists()).toBe(true);
+            expect(find(wrapper, "playerDownloadPromo").exists()).toBe(false);
+        });
+
+        it("shows the promotion for the download placement in its tools", async () => {
+            const Promo = defineComponent({
+                setup: () => () => h("a", { "data-test": "playerDownloadPromo" }),
+            });
+            openMediaPlayer(mockEnglishContentDto, "en");
+            const wrapper = await mountPlayer({
+                [AppPromoKey as symbol]: {
+                    component: (placement: string) =>
+                        placement === "player-download" ? Promo : undefined,
+                },
+            });
+
+            expect(screen(wrapper).find("[data-test='playerDownloadPromo']").exists()).toBe(true);
+        });
+
+        it("shows one frame of the dragged time over the picture while the timeline is dragged, and no strip", async () => {
+            engine.thumbnailsReady = true;
+            const wrapper = await playing();
+            const view = screen(wrapper);
+            const roster = () => wrapper.findComponent({ name: "ScrubRoster" });
+            view.vm.$emit("scrub", { time: 30, markerX: 100, width: 390, bottom: 200, held: true });
+            await flushPromises();
+            expect(roster().exists()).toBe(true);
+
+            // The player puts its strip away as the drag starts, then sends the dragged times.
+            view.vm.$emit("scrub", null);
+            engine.controller!.thumbnailAt.mockClear();
+            view.vm.$emit("scrub", { time: 31, markerX: 120, width: 390, bottom: 200 });
+            await flushPromises();
+            expect(roster().exists()).toBe(false);
+            expect(find(wrapper, "mediaPlayerScrubPicture").exists()).toBe(true);
+            expect(engine.controller!.thumbnailAt).toHaveBeenCalledWith(31);
+
+            view.vm.$emit("scrub", { time: 60, markerX: 300, width: 390, bottom: 200 });
+            await flushPromises();
+            expect(roster().exists()).toBe(false);
+            expect(engine.controller!.thumbnailAt).toHaveBeenCalledWith(60);
+
+            view.vm.$emit("scrub", null);
+            await flushPromises();
+            expect(roster().exists()).toBe(false);
+            expect(wrapper.find("[data-test='mediaPlayerScrubPicture']").exists()).toBe(false);
+        });
+
+        it("leaves the strip a tap opened to the player to close, however long the video plays on", async () => {
+            engine.thumbnailsReady = true;
+            const wrapper = await playing();
+            engine.state.playing = true;
+            await flushPromises();
+            const view = screen(wrapper);
+            vi.useFakeTimers();
+            try {
+                view.vm.$emit("scrub", {
+                    time: 30,
+                    markerX: 100,
+                    width: 390,
+                    bottom: 200,
+                    held: true,
+                });
+                await flushPromises();
+                vi.advanceTimersByTime(TIMELINE_SCRUB_IDLE_MS - 100);
+                await flushPromises();
+                expect(wrapper.findComponent({ name: "ScrubRoster" }).exists()).toBe(true);
+
+                view.vm.$emit("scrub", null);
+                await flushPromises();
+                expect(wrapper.findComponent({ name: "ScrubRoster" }).exists()).toBe(false);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("drops a strip still up when a drag arrives without the player closing it first", async () => {
+            engine.thumbnailsReady = true;
+            const wrapper = await playing();
+            const view = screen(wrapper);
+            view.vm.$emit("scrub", { time: 30, markerX: 100, width: 390, bottom: 200, held: true });
+            view.vm.$emit("scrub", { time: 40, markerX: 110, width: 390, bottom: 200 });
+            await flushPromises();
+            expect(wrapper.findComponent({ name: "ScrubRoster" }).exists()).toBe(false);
+            expect(find(wrapper, "mediaPlayerScrubPicture").exists()).toBe(true);
+
+            view.vm.$emit("scrub", null);
+            await flushPromises();
+            expect(wrapper.find("[data-test='mediaPlayerScrubPicture']").exists()).toBe(false);
+        });
+
+        it("keeps the item's picture over the stage until its video has drawn", async () => {
+            const wrapper = await playing();
+            openMediaPlayer({ ...mockEnglishContentDto, _id: "another-post" }, "en");
+            engine.state.lifecycle = "loading";
+            engine.state.playing = false;
+            await flushPromises();
+            expect(find(wrapper, "mediaPlayerStagePoster").exists()).toBe(true);
+            engine.state.lifecycle = "ready";
+            engine.state.playing = true;
+            await flushPromises();
+            expect(find(wrapper, "mediaPlayerStagePoster").exists()).toBe(true);
+            engine.state.currentTime = 31;
+            await flushPromises();
+            expect(find(wrapper, "mediaPlayerStagePoster").exists()).toBe(false);
+        });
+
+        it("opens from the bar with a pull up, and springs back from a short one", async () => {
+            const wrapper = await playing();
+            minimiseMediaPlayer();
+            await flushPromises();
+            const bar = find(wrapper, "mediaPlayerBar");
+            await bar.trigger("pointerdown", { pointerId: 1, clientY: 500 });
+            await bar.trigger("pointermove", { pointerId: 1, clientY: 495 });
+            await bar.trigger("pointerup", { pointerId: 1, clientY: 495 });
+            expect(mediaPlayerView.value).toBe("mini");
+
+            await bar.trigger("pointerdown", { pointerId: 1, clientY: 500 });
+            await bar.trigger("pointermove", { pointerId: 1, clientY: 470 });
+            expect(bar.attributes("style")).toContain("translateY(-");
+            await bar.trigger("pointerup", { pointerId: 1, clientY: 470 });
+            expect(mediaPlayerView.value).toBe("expanded");
+        });
 
         it("takes the card's place, dark, with the engine playing in its stage", async () => {
             const wrapper = await playing();
@@ -801,7 +2088,7 @@ describe("MediaPlayer", () => {
             expect(engine.handle.play).not.toHaveBeenCalled();
         });
 
-        it("holds a playing video still while the bar is dragged, and plays on once it is let go, the frames still up", async () => {
+        it("holds a playing video still while the bar is dragged, and plays on once it is let go, no strip left up", async () => {
             engine.thumbnailsReady = true;
             const wrapper = await playing();
 
@@ -815,8 +2102,127 @@ describe("MediaPlayer", () => {
             await flushPromises();
             expect(engine.handle.play).toHaveBeenCalledTimes(1);
             expect(screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']").exists()).toBe(
-                true,
+                false,
             );
+        });
+
+        describe("with sound alone", () => {
+            const roster = (wrapper: VueWrapper) => wrapper.findComponent({ name: "ScrubRoster" });
+            const tiles = (wrapper: VueWrapper) =>
+                roster(wrapper).props("tiles") as { cue: unknown }[];
+            const listening = async (content: ContentDto = mockEnglishContentDto) => {
+                openMediaPlayer(content, "en", { audio: true });
+                const wrapper = await mountPlayer();
+                engine.state.activeAngleId = AUDIO;
+                engine.state.isAudioOnly = true;
+                await flushPromises();
+                return wrapper;
+            };
+            const tapHeld = (wrapper: VueWrapper) =>
+                screen(wrapper).vm.$emit("scrub", {
+                    time: 50,
+                    markerX: 120,
+                    width: 390,
+                    bottom: 200,
+                    held: true,
+                });
+
+            afterEach(() => {
+                clearWaveformCache();
+                vi.unstubAllGlobals();
+            });
+
+            it("shows the video's strip a tap opened: its frames, with the waveform over them", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = true;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(true);
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(roster(wrapper).exists()).toBe(true);
+                expect(tiles(wrapper).some((tile) => tile.cue)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
+
+                screen(wrapper).vm.$emit("scrub", null);
+                await flushPromises();
+                expect(roster(wrapper).exists()).toBe(false);
+            });
+
+            it("without frames, keeps the strip with dark tiles under the waveform", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(true);
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(tiles(wrapper).length).toBeGreaterThan(0);
+                expect(tiles(wrapper).every((tile) => tile.cue === null)).toBe(true);
+                expect(roster(wrapper).props("waveBars")?.length).toBeGreaterThan(0);
+                expect(roster(wrapper).props("wash")).toBeUndefined();
+            });
+
+            it("without frames, lays the strip on the cover's ThumbHash", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({
+                        ok: true,
+                        json: async () => ({ version: 2, peaks: [0.2, 0.8, 0.5] }),
+                    })),
+                );
+                const rgba = new Uint8Array(8 * 8 * 4);
+                for (let i = 0; i < 64; i++) rgba.set([40, 90, 160, 255], i * 4);
+                const thumbHash = btoa(String.fromCharCode(...rgbaToThumbHash(8, 8, rgba)));
+                engine.waveformUrl = "https://bucket.example.com/media/abc/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening({
+                    ...mockEnglishContentDto,
+                    parentImageData: {
+                        fileCollections: [{ aspectRatio: 1, imageFiles: [], thumbHash }],
+                    },
+                } as unknown as ContentDto);
+                await flushPromises();
+
+                tapHeld(wrapper);
+                await flushPromises();
+                expect(roster(wrapper).props("wash")).toBe(thumbHash);
+            });
+
+            it("offers no strip with neither frames nor a waveform, so a tap thickens the bar", async () => {
+                vi.stubGlobal(
+                    "fetch",
+                    vi.fn(async () => ({ ok: false, json: async () => ({}) })),
+                );
+                engine.waveformUrl = "https://bucket.example.com/media/none/waveform.json";
+                engine.thumbnailsReady = false;
+                const wrapper = await listening();
+                await flushPromises();
+                expect(screen(wrapper).props("hostStrip")).toBe(false);
+            });
+
+            it("leaves the frames to decide with a picture", async () => {
+                engine.thumbnailsReady = true;
+                const wrapper = await playing();
+                expect(screen(wrapper).props("hostStrip")).toBeUndefined();
+            });
         });
 
         it("shows the frames a tap opened and leaves playback and closing to the player", async () => {
@@ -851,33 +2257,97 @@ describe("MediaPlayer", () => {
             expect(engine.handle.play).not.toHaveBeenCalled();
         });
 
-        it("puts the frames away after five seconds of playback nobody touches", async () => {
+        it("spins the frames on after a flick, and goes where they stop", async () => {
             engine.thumbnailsReady = true;
             const wrapper = await playing();
-            screen(wrapper).vm.$emit("scrub", { time: 50, markerX: 120, width: 390, bottom: 200 });
-            screen(wrapper).vm.$emit("scrub", { time: 60, markerX: 160, width: 390, bottom: 200 });
+            screen(wrapper).vm.$emit("scrub", {
+                time: 50,
+                markerX: 120,
+                width: 390,
+                bottom: 200,
+                held: true,
+            });
             await flushPromises();
-            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const roster = () => screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']");
+            vi.useFakeTimers({
+                toFake: [
+                    "requestAnimationFrame",
+                    "cancelAnimationFrame",
+                    "performance",
+                    "setTimeout",
+                ],
+            });
             try {
-                screen(wrapper).vm.$emit("scrub", null);
-                await flushPromises();
-                const roster = () =>
-                    screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']").exists();
-                expect(roster()).toBe(true);
+                // The same 100 px leftwards, slowly and then flicked.
+                const drag = async (msPerMove: number) => {
+                    await roster().trigger("pointerdown", { clientX: 300 });
+                    for (let x = 280; x >= 200; x -= 20) {
+                        vi.advanceTimersByTime(msPerMove);
+                        await roster().trigger("pointermove", { clientX: x });
+                    }
+                    await roster().trigger("pointerup", { clientX: 200 });
+                };
+                await drag(200);
+                const slow = engine.handle.seek.mock.calls.at(-1)![0] as number;
+                expect(slow).toBeGreaterThan(50);
 
-                vi.advanceTimersByTime(4900);
+                engine.handle.seek.mockClear();
+                await drag(16);
+                // Still spinning: the video has not moved yet.
+                expect(engine.handle.seek).not.toHaveBeenCalled();
+                vi.advanceTimersByTime(3000);
                 await flushPromises();
-                expect(roster()).toBe(true);
-
-                vi.advanceTimersByTime(200);
-                await flushPromises();
-                expect(roster()).toBe(false);
+                expect(engine.handle.seek).toHaveBeenCalledTimes(1);
+                const flicked = engine.handle.seek.mock.calls[0][0] as number;
+                expect(flicked - slow).toBeGreaterThan(2 * (slow - 50));
             } finally {
                 vi.useRealTimers();
             }
         });
 
-        it("takes one press on Play to pause with the frames up: the press does not first resume the video", async () => {
+        it("drops a spin, without its seek, when the bar is pressed mid-spin", async () => {
+            engine.thumbnailsReady = true;
+            const wrapper = await playing();
+            screen(wrapper).vm.$emit("scrub", {
+                time: 50,
+                markerX: 120,
+                width: 390,
+                bottom: 200,
+                held: true,
+            });
+            await flushPromises();
+            const roster = () => screen(wrapper).find("[data-test='mediaPlayerNowPlayingRoster']");
+            vi.useFakeTimers({
+                toFake: [
+                    "requestAnimationFrame",
+                    "cancelAnimationFrame",
+                    "performance",
+                    "setTimeout",
+                ],
+            });
+            try {
+                await roster().trigger("pointerdown", { clientX: 300 });
+                for (let x = 280; x >= 200; x -= 20) {
+                    vi.advanceTimersByTime(16);
+                    await roster().trigger("pointermove", { clientX: x });
+                }
+                await roster().trigger("pointerup", { clientX: 200 });
+                vi.advanceTimersByTime(100);
+                // The screen is stubbed here: a bare element carrying the bar's class stands in for it.
+                const bar = document.createElement("div");
+                bar.className = "lmpl-afs-bar";
+                screen(wrapper).element.appendChild(bar);
+                bar.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 100 }));
+                vi.advanceTimersByTime(3000);
+                await flushPromises();
+                // The bar has the video now: the spin's own seek would land after the bar's.
+                expect(engine.handle.seek).not.toHaveBeenCalled();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("takes one press on Play to pause after a drag: the press does not first resume the video", async () => {
             engine.thumbnailsReady = true;
             const wrapper = await playing();
             screen(wrapper).vm.$emit("scrub", { time: 50, markerX: 120, width: 390, bottom: 200 });
@@ -1001,6 +2471,23 @@ describe("MediaPlayer", () => {
 
             await find(wrapper, "mediaPlayerAudio").trigger("click");
             await flushPromises();
+            expect(screen(wrapper).props().fill).toBe(false);
+            expect(
+                wrapper.findComponent({ name: "MediaPlayerWrapper" }).props("windowedControls"),
+            ).toBe(false);
+        });
+
+        // #2625: a computer's or a TV box's window under 1024 px but wider than tall is not a phone turned sideways.
+        it.each([
+            ["900×700", "a mouse", true],
+            ["1023×900", "a mouse", true],
+            ["960×490", "a mouse", true],
+            ["960×490", "only a remote or keyboard", false],
+        ])("keeps the now-playing screen in a %s window with %s", async (_size, _input, fine) => {
+            screenLandscape = true;
+            pointerFine = fine;
+            pointerCoarse = false;
+            const wrapper = await playing();
             expect(screen(wrapper).props().fill).toBe(false);
             expect(
                 wrapper.findComponent({ name: "MediaPlayerWrapper" }).props("windowedControls"),
@@ -1206,28 +2693,83 @@ describe("MediaPlayer", () => {
             expect(find(wrapper, "mediaPlayerBar").exists()).toBe(true);
         });
 
-        it("is drawn down only from its top line", async () => {
+        it("is drawn down from anywhere on it, once the thumb has moved down", async () => {
             const wrapper = await playing();
             const sectionStyle = () => find(wrapper, "mediaPlayer").attributes("style") ?? "";
-            await find(wrapper, "audioFullscreenStub").trigger("pointerdown", {
+            const stage = find(wrapper, "audioFullscreenStage");
+            await stage.trigger("pointerdown", { clientY: 100, pointerId: 1 });
+            // Within a tap's slop the press is still the picture's.
+            await stage.trigger("pointermove", { clientY: 106, pointerId: 1 });
+            expect(sectionStyle()).not.toContain("--tw-translate-y");
+            await stage.trigger("pointermove", { clientY: 160, pointerId: 1 });
+            expect(sectionStyle()).toContain("--tw-translate-y: 60px");
+        });
+
+        it("is not drawn down by a hover after a press whose release went elsewhere", async () => {
+            const wrapper = await playing();
+            const sectionStyle = () => find(wrapper, "mediaPlayer").attributes("style") ?? "";
+            const stage = find(wrapper, "audioFullscreenStage");
+            await stage.trigger("pointerdown", {
                 clientY: 100,
                 pointerId: 1,
+                pointerType: "mouse",
             });
-            await find(wrapper, "audioFullscreenStub").trigger("pointermove", {
+            await stage.trigger("pointermove", {
                 clientY: 200,
                 pointerId: 1,
+                pointerType: "mouse",
+                buttons: 0,
             });
             expect(sectionStyle()).not.toContain("--tw-translate-y");
 
-            await find(wrapper, "audioFullscreenTop").trigger("pointerdown", {
+            // Leaving the window drops a press under way too.
+            await stage.trigger("pointerdown", {
                 clientY: 100,
-                pointerId: 1,
+                pointerId: 2,
+                pointerType: "mouse",
             });
-            await find(wrapper, "audioFullscreenTop").trigger("pointermove", {
-                clientY: 160,
+            window.dispatchEvent(new Event("blur"));
+            await stage.trigger("pointermove", { clientY: 200, pointerId: 2 });
+            expect(sectionStyle()).not.toContain("--tw-translate-y");
+        });
+
+        it("lets go into the bar from a quarter of the way down", async () => {
+            const wrapper = await playing();
+            const stage = find(wrapper, "audioFullscreenStage");
+            const height = window.innerHeight;
+            await stage.trigger("pointerdown", { clientY: 100, pointerId: 1 });
+            await stage.trigger("pointermove", { clientY: 100 + height * 0.3, pointerId: 1 });
+            await stage.trigger("pointerup", { clientY: 100 + height * 0.3, pointerId: 1 });
+            expect(mediaPlayerView.value).toBe("mini");
+        });
+
+        it("leaves a pull from the very top to the phone's own pull-down", async () => {
+            const wrapper = await playing();
+            const stage = find(wrapper, "audioFullscreenStage");
+            const height = window.innerHeight;
+            await stage.trigger("pointerdown", { clientY: 10, pointerId: 1, pointerType: "touch" });
+            await stage.trigger("pointermove", {
+                clientY: 10 + height * 0.3,
                 pointerId: 1,
+                pointerType: "touch",
             });
-            expect(sectionStyle()).toContain("--tw-translate-y: 60px");
+            await stage.trigger("pointerup", {
+                clientY: 10 + height * 0.3,
+                pointerId: 1,
+                pointerType: "touch",
+            });
+            expect(mediaPlayerView.value).toBe("expanded");
+        });
+
+        it("leaves the timeline's and the open menus' presses alone", async () => {
+            const wrapper = await playing();
+            const sectionStyle = () => find(wrapper, "mediaPlayer").attributes("style") ?? "";
+            screen(wrapper).vm.$emit("covered", true);
+            await flushPromises();
+            const stage = find(wrapper, "audioFullscreenStage");
+            await stage.trigger("pointerdown", { clientY: 100, pointerId: 1 });
+            await stage.trigger("pointermove", { clientY: 300, pointerId: 1 });
+            expect(sectionStyle()).not.toContain("--tw-translate-y");
         });
 
         it("hands what is asked to the player", async () => {
@@ -1260,6 +2802,26 @@ describe("MediaPlayer", () => {
             expect(screen(wrapper).props().lyrics).toEqual(engine.handle.subtitleCues);
         });
 
+        it("keeps the screen on while the lyrics are opened out with sound alone, and lets it sleep while paused", async () => {
+            const screenWake = { setKeepAwake: vi.fn() };
+            openMediaPlayer(mockEnglishContentDto, "en");
+            const wrapper = await mountPlayer({ [ScreenWakeKey]: screenWake });
+            await find(wrapper, "mediaPlayerAudio").trigger("click");
+            await flushPromises();
+            screen(wrapper).vm.$emit("lyrics", true);
+            await flushPromises();
+            expect(screenWake.setKeepAwake).toHaveBeenLastCalledWith(true);
+            engine.state.playing = false;
+            await flushPromises();
+            expect(screenWake.setKeepAwake).toHaveBeenLastCalledWith(false);
+            engine.state.playing = true;
+            await flushPromises();
+            expect(screenWake.setKeepAwake).toHaveBeenLastCalledWith(true);
+            screen(wrapper).vm.$emit("lyrics", false);
+            await flushPromises();
+            expect(screenWake.setKeepAwake).toHaveBeenLastCalledWith(false);
+        });
+
         it("leaves the subtitles off for a viewer who left them off", async () => {
             await playing();
             await flushPromises();
@@ -1276,6 +2838,20 @@ describe("MediaPlayer", () => {
             expect(subtitlePreference.value).toEqual({ on: false, lang: "fr" });
         });
 
+        it("puts the subtitles back when a load of the sound alone clears them, and keeps the viewer's choice", async () => {
+            subtitlePreference.value = { on: true, lang: "fr" };
+            await playing();
+            engine.state.activeSubtitleTrackId = "sub-fr";
+            await flushPromises();
+            engine.controller.setSubtitleTrack.mockClear();
+            // A native player starts every load with the subtitles off.
+            engine.state.activeAngleId = "__audio__";
+            engine.state.activeSubtitleTrackId = null;
+            await flushPromises();
+            expect(subtitlePreference.value).toEqual({ on: true, lang: "fr" });
+            expect(engine.controller.setSubtitleTrack).toHaveBeenLastCalledWith("sub-fr");
+        });
+
         it("leaves the subtitles the viewer chose alone", async () => {
             const wrapper = await playing();
             engine.state.activeSubtitleTrackId = "sub-fr";
@@ -1286,6 +2862,59 @@ describe("MediaPlayer", () => {
             await flushPromises();
             expect(engine.controller.setSubtitleTrack).not.toHaveBeenCalled();
         });
+    });
+
+    describe("screen sleep", () => {
+        let screenWake: { setKeepAwake: ReturnType<typeof vi.fn> };
+        const awake = () => screenWake.setKeepAwake.mock.calls.at(-1)?.[0] === true;
+        async function open() {
+            screenWake = { setKeepAwake: vi.fn() };
+            openMediaPlayer(mockEnglishContentDto, "en");
+            return mountPlayer({ [ScreenWakeKey]: screenWake });
+        }
+
+        it("keeps the screen on while a video plays, and lets it sleep while paused", async () => {
+            await open();
+            expect(awake()).toBe(true);
+            engine.state.playing = false;
+            await flushPromises();
+            expect(awake()).toBe(false);
+        });
+
+        it("lets the screen sleep for sound on a wide screen's card, even in a landscape window", async () => {
+            screenLandscape = true;
+            const wrapper = await open();
+            await find(wrapper, "mediaPlayerAudio").trigger("click");
+            await flushPromises();
+            expect(awake()).toBe(false);
+        });
+
+        it("keeps the screen on for sound in full screen while it plays, and lets it sleep while paused", async () => {
+            const wrapper = await open();
+            await find(wrapper, "mediaPlayerAudio").trigger("click");
+            await flushPromises();
+            expect(awake()).toBe(false);
+            document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true }));
+            await flushPromises();
+            expect(find(wrapper, "mediaPlayerAudioFullscreen").exists()).toBe(true);
+            expect(awake()).toBe(true);
+            engine.state.playing = false;
+            await flushPromises();
+            expect(awake()).toBe(false);
+        });
+
+        it("on a phone, keeps the screen on for sound sideways but not upright", () =>
+            narrow(async () => {
+                const wrapper = await open();
+                await find(wrapper, "mediaPlayerAudio").trigger("click");
+                await flushPromises();
+                expect(awake()).toBe(false);
+                screenLandscape = true;
+                wrapper.unmount();
+                await open().then((w) => find(w, "mediaPlayerAudio").trigger("click"));
+                await flushPromises();
+                expect(awake()).toBe(true);
+            }));
     });
 
     describe("keyboard shortcuts", () => {
@@ -1330,9 +2959,9 @@ describe("MediaPlayer", () => {
         it("step through the player's speeds and turn the subtitles on and off", async () => {
             await playing();
             press(">", { shiftKey: true });
-            expect(engine.controller.setPlaybackRate).toHaveBeenLastCalledWith(1.5);
+            expect(engine.controller.setPlaybackRate).toHaveBeenLastCalledWith(1.25);
             press("<", { shiftKey: true });
-            expect(engine.controller.setPlaybackRate).toHaveBeenLastCalledWith(0.7);
+            expect(engine.controller.setPlaybackRate).toHaveBeenLastCalledWith(0.75);
 
             press("c");
             expect(engine.controller.setSubtitleTrack).toHaveBeenLastCalledWith("sub-fr");
@@ -1413,6 +3042,15 @@ describe("MediaPlayer", () => {
                 classes.filter((c) => c.includes("group-hover") || c.includes("group-focus")),
             ).toEqual([]);
         });
+
+        it("draws the way up's box on the bar's own fill, shading it only while pressed or hovered", async () => {
+            const wrapper = await playing();
+            minimiseMediaPlayer();
+            await flushPromises();
+            await flushPromises();
+            const classes = find(wrapper, "mediaPlayerBarExpandBadge").classes();
+            expect(classes.filter((c) => /^bg-/.test(c))).toEqual([]);
+        });
     });
 
     describe("video drawn behind the page", () => {
@@ -1489,7 +3127,7 @@ describe("MediaPlayer", () => {
             expect(bar.attributes("style") ?? "").not.toContain("background-color");
         });
 
-        it("wears the post image's ThumbHash under a scrim, over its colour darkened", async () => {
+        it("wears the post image's ThumbHash over its average colour, darkened for white text", async () => {
             const rgba = new Uint8Array(8 * 8 * 4);
             for (let i = 0; i < 64; i++) rgba.set([240, 220, 200, 255], i * 4);
             const thumbHash = btoa(String.fromCharCode(...rgbaToThumbHash(8, 8, rgba)));
@@ -1515,32 +3153,8 @@ describe("MediaPlayer", () => {
             // A light picture still gives a bar white text reads on.
             expect(Math.max(r, g, b)).toBeLessThan(140);
             expect(r).toBeGreaterThan(b);
-            // Over that colour, the ThumbHash itself, under a scrim.
-            expect(bar.attributes("style")).toContain("data:image/png");
-            expect(bar.attributes("style")).toContain("linear-gradient");
-        });
-
-        it("keeps the ThumbHash's proportions across the bar instead of squashing it", async () => {
-            const rgba = new Uint8Array(8 * 8 * 4);
-            for (let i = 0; i < 64; i++) rgba.set([i * 4, 100, 200 - i * 3, 255], i * 4);
-            const thumbHash = btoa(String.fromCharCode(...rgbaToThumbHash(8, 8, rgba)));
-            openMediaPlayer(
-                {
-                    ...mockEnglishContentDto,
-                    parentImageData: {
-                        fileCollections: [{ aspectRatio: 1, imageFiles: [], thumbHash }],
-                    },
-                } as unknown as ContentDto,
-                "en",
-            );
-            const wrapper = await mountPlayer();
-            minimiseMediaPlayer();
-            await flushPromises();
-            const style = find(wrapper, "mediaPlayerBar").attributes("style") ?? "";
-
-            expect(style).toContain("data:image/png");
-            expect(style).toContain("background-size: cover");
-            expect(style).toContain("background-position: center");
+            // Over that colour, the ThumbHash itself, drawn as the wash.
+            expect(bar.find("[data-test=thumbHashWash]").exists()).toBe(true);
         });
 
         it("marks the way up on the picture", async () => {

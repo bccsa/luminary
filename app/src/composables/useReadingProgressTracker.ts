@@ -368,9 +368,14 @@ export function useReadingProgressTracker(options: {
     });
 
     const initialSavedProgressPercent = ref(0);
+    // A query rebuild can drop and restore the same article mid-read; progress saved
+    // meanwhile must not come back as a resume offer, so the snapshot is taken once per id.
+    let snapshotContentId: Uuid | undefined;
+    // Reading past the saved point means the reader is already beyond where they left off.
+    const progressAdvancedThisVisit = ref(false);
     const hasResumableProgress = computed(() => {
         const p = savedProgressPercent.value;
-        return p > 0 && p < 100;
+        return p > 0 && p < 100 && !progressAdvancedThisVisit.value;
     });
     const hasResumableProgressOnOpen = computed(() => {
         const p = initialSavedProgressPercent.value;
@@ -490,7 +495,6 @@ export function useReadingProgressTracker(options: {
         scrollRafPending = false;
         visibilityRafPending = false;
         isRestoring.value = false;
-        initialSavedProgressPercent.value = 0;
     }
 
     function collectSegments() {
@@ -653,6 +657,7 @@ export function useReadingProgressTracker(options: {
 
         const computedProgress = Math.round((confirmedSegments.size / segments.value.length) * 100);
         const existing = savedReadingProgress(id);
+        if (computedProgress > existing) progressAdvancedThisVisit.value = true;
         const progress = Math.max(existing, computedProgress);
         readingProgressPercent.value = progress;
 
@@ -867,7 +872,10 @@ export function useReadingProgressTracker(options: {
         const id = options.contentId.value;
         if (!id) return;
 
-        const percent = savedReadingProgress(id);
+        // Raw saved value rather than savedReadingProgress: a finished article resumes at the
+        // end of the article instead of doing nothing.
+        const saved = getReadingProgress(id);
+        const percent = isReadingFinished(saved) ? 100 : saved;
         if (!percent) return;
 
         setTimeout(() => {
@@ -880,7 +888,30 @@ export function useReadingProgressTracker(options: {
 
             if (maxScroll <= 0) return;
 
-            const targetY = Math.round((percent / 100) * maxScroll);
+            // This fix applies, progress being saved at 90 - 99% of the article, jumps to near the end of the article.
+            // Initially, pressing on continue, no matter where the saved progress is, jumped to the read more section of the page.
+            // Selectin Continue where you left off ensures the reader resumes at the correct segment.
+            // The jump to the read more section was due to the fact that the saved progress was being calculated based on the number of segments in the article, and not the actual scroll position of the reader.
+            // Reaching 100% of the article now still removes article from the continue section and resets the progress to 0% for the next read.
+            if (segmentList.length === 0) return;
+            const readCount = Math.min(
+                segmentList.length,
+                Math.max(1, Math.round((percent / 100) * segmentList.length)),
+            );
+            const lastRead = segmentList[readCount - 1];
+            const containerTop =
+                container === window ? 0 : (container as HTMLElement).getBoundingClientRect().top;
+            const visibleHeight =
+                container === window ? window.innerHeight : (container as HTMLElement).clientHeight;
+            const lastReadBottom =
+                lastRead.sourceEl.getBoundingClientRect().top -
+                containerTop +
+                getScrollTop(container) +
+                lastRead.bottomPx;
+            const targetY = Math.min(
+                maxScroll,
+                Math.max(0, Math.round(lastReadBottom - visibleHeight)),
+            );
 
             isRestoring.value = true;
             cancelDwellForVisibleSegments();
@@ -919,7 +950,11 @@ export function useReadingProgressTracker(options: {
 
         if (contentChanged) {
             const id = options.contentId.value;
-            initialSavedProgressPercent.value = id ? getReadingProgress(id) : 0;
+            if (id !== snapshotContentId) {
+                snapshotContentId = id;
+                initialSavedProgressPercent.value = id ? getReadingProgress(id) : 0;
+                progressAdvancedThisVisit.value = false;
+            }
             if (segments.value.length > 0) {
                 seedConfirmedFromSavedProgress();
             }

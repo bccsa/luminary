@@ -17,13 +17,14 @@ import {
     AckStatus,
     AclPermission,
     DeleteCmdDto,
+    DeleteReason,
     DocType,
     TagType,
     type ContentDto,
     type PostDto,
     type TagDto,
 } from "../types";
-import { db, getDbVersion, initDatabase } from "../db/database";
+import { db, getDbVersion, initDatabase, onDocsDeletedByCommand } from "../db/database";
 import { syncList } from "../api/sync/state";
 import { accessMap } from "../permissions/permissions";
 import { isConnected } from "../socket/socketio";
@@ -1152,6 +1153,149 @@ describe("Database", async () => {
         });
     });
 
+    describe("search stats after an access change", () => {
+        const map = { "g-public": { [DocType.Post]: { view: true, cmsView: true } } };
+        const stale = async () =>
+            (await db.luminaryInternals.get("corpusStatsStale")) !== undefined;
+
+        beforeEach(async () => {
+            await db.docs.clear();
+            accessMap.value = map;
+            await waitForExpect(async () => {
+                expect(await db.getLuminaryInternals("reconciledAccessMap")).toBe(
+                    JSON.stringify(map),
+                );
+            });
+            await db.luminaryInternals.delete("corpusStatsStale");
+        });
+
+        afterEach(async () => {
+            accessMap.value = {};
+            await db.docs.clear();
+            await db.purge();
+        });
+
+        it("stay current when the change removed nothing", async () => {
+            await db.docs.bulkPut([
+                { _id: "p1", type: DocType.Post, memberOf: ["g-public"], updatedTimeUtc: 0 },
+            ] as PostDto[]);
+            await db.luminaryInternals.delete("corpusStatsStale");
+
+            await db.deleteRevoked();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+
+            expect(await stale()).toBe(false);
+        });
+
+        it("go out of date when the change removed content", async () => {
+            await db.docs.bulkPut([
+                { _id: "p2", type: DocType.Post, memberOf: ["g-private"], updatedTimeUtc: 0 },
+                {
+                    _id: "c2",
+                    type: DocType.Content,
+                    parentId: "p2",
+                    parentType: DocType.Post,
+                    memberOf: ["g-private"],
+                    updatedTimeUtc: 0,
+                },
+            ] as PostDto[]);
+            await db.luminaryInternals.delete("corpusStatsStale");
+
+            await db.deleteRevoked();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+
+            expect(await db.docs.get("c2")).toBeUndefined();
+            expect(await stale()).toBe(true);
+        });
+
+        it("stay current when the change removed only docs that are not content", async () => {
+            await db.docs.bulkPut([
+                { _id: "p3", type: DocType.Post, memberOf: ["g-private"], updatedTimeUtc: 0 },
+            ] as PostDto[]);
+            await db.luminaryInternals.delete("corpusStatsStale");
+
+            await db.deleteRevoked();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+
+            expect(await db.docs.get("p3")).toBeUndefined();
+            expect(await stale()).toBe(false);
+        });
+
+        it("go out of date when an eviction fails, as it may have removed content first", async () => {
+            const original = (db as any).whereNotMemberOfAsCollection.bind(db);
+            const spy = vi
+                .spyOn(db as any, "whereNotMemberOfAsCollection")
+                .mockImplementation((groups: any, docType: any) => {
+                    if (docType === DocType.Redirect) throw new Error("eviction failed");
+                    return original(groups, docType);
+                });
+            vi.mocked(scheduleCorpusStatsRecompute).mockClear();
+
+            try {
+                await expect(db.deleteRevoked()).rejects.toThrow("eviction failed");
+            } finally {
+                spy.mockRestore();
+            }
+
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
+    });
+
+    describe("search stats after a local change", () => {
+        beforeEach(() => vi.mocked(scheduleCorpusStatsRecompute).mockClear());
+
+        it("go out of date when content is saved", async () => {
+            await db.upsert({ doc: { ...mockEnglishContentDto, title: "Edited" } });
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
+
+        it("go out of date when a post is deleted with its content", async () => {
+            await db.upsert({ doc: { ...mockPostDto, deleteReq: 1 } });
+            expect(await db.docs.get(mockEnglishContentDto._id)).toBeUndefined();
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
+
+        it("stay current when only a post is saved", async () => {
+            await db.upsert({ doc: { ...mockPostDto, updatedTimeUtc: 2 } });
+            expect(scheduleCorpusStatsRecompute).not.toHaveBeenCalled();
+        });
+
+        it("go out of date when a refused content change is replaced by the server's copy", async () => {
+            await db.upsert({ doc: mockEnglishContentDto, localChangesOnly: true });
+            const localChange = await db.localChanges
+                .where("docId")
+                .equals(mockEnglishContentDto._id)
+                .first();
+            vi.mocked(scheduleCorpusStatsRecompute).mockClear();
+
+            await db.applyLocalChangeAck(
+                {
+                    ack: AckStatus.Rejected,
+                    message: "refused",
+                    docs: [{ ...mockEnglishContentDto, title: "Server" }],
+                },
+                localChange!,
+            );
+
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
+
+        it("go out of date when a refused content create is removed", async () => {
+            const created = { ...mockEnglishContentDto, _id: "content-refused" };
+            await db.upsert({ doc: created });
+            const localChange = await db.localChanges.where("docId").equals(created._id).first();
+            vi.mocked(scheduleCorpusStatsRecompute).mockClear();
+
+            await db.applyLocalChangeAck(
+                { ack: AckStatus.Rejected, message: "refused" },
+                localChange!,
+            );
+
+            expect(await db.docs.get(created._id)).toBeUndefined();
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
+    });
+
     // Regression (#160 partial-sync): deleteRevoked() must keep syncList consistent with the docs
     // it evicts. Otherwise a revoked group's docs leave `docs` while its column stays at `eof`, so
     // a later re-grant (same memberOf — no growth path triggers) trusts the stale eof and never
@@ -1384,6 +1528,35 @@ describe("Database", async () => {
         const _v2 = await getDbVersion();
 
         expect(_v1).toBeLessThan(_v2);
+    });
+
+    describe("search stats on start", () => {
+        const started = async () => {
+            vi.mocked(scheduleCorpusStatsRecompute).mockClear();
+            await initDatabase();
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        };
+
+        it("are not rescanned when they are current", async () => {
+            const { recomputeCorpusStats } =
+                await vi.importActual<typeof import("../fts/ftsIndexer")>("../fts/ftsIndexer");
+            await recomputeCorpusStats();
+
+            await started();
+
+            expect(scheduleCorpusStatsRecompute).not.toHaveBeenCalled();
+        });
+
+        it("are rescanned when they are out of date", async () => {
+            const { recomputeCorpusStats, markCorpusStatsStale } =
+                await vi.importActual<typeof import("../fts/ftsIndexer")>("../fts/ftsIndexer");
+            await recomputeCorpusStats();
+            await markCorpusStatsStale();
+
+            await started();
+
+            expect(scheduleCorpusStatsRecompute).toHaveBeenCalled();
+        });
     });
 
     describe("document deletion", () => {
@@ -1685,6 +1858,237 @@ describe("Database", async () => {
 
             const deletedContent2 = await db.get<ContentDto>(mockFrenchContentDto._id);
             expect(deletedContent2).toBeUndefined();
+        });
+    });
+
+    describe("docs deleted by command", () => {
+        const listener = vi.fn();
+        let unsubscribe: () => void;
+
+        const deleteCmd = (docId: string, overrides: Partial<DeleteCmdDto> = {}) =>
+            ({
+                _id: `delete-cmd-${docId}`,
+                type: DocType.DeleteCmd,
+                docId,
+                docType: DocType.Content,
+                deleteReason: DeleteReason.Deleted,
+                updatedTimeUtc: mockEnglishContentDto.updatedTimeUtc + 1,
+                memberOf: ["group-public-content"],
+                ...overrides,
+            }) as DeleteCmdDto;
+
+        beforeEach(() => {
+            config.cms = false;
+            listener.mockReset();
+            unsubscribe = onDocsDeletedByCommand(listener);
+        });
+
+        afterEach(() => {
+            unsubscribe();
+            config.cms = true;
+            accessMap.value = {};
+        });
+
+        it("reports a removed document with the parent and language of the stored copy", async () => {
+            await db.bulkPut([deleteCmd(mockEnglishContentDto._id)]);
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener).toHaveBeenCalledWith([
+                {
+                    docId: mockEnglishContentDto._id,
+                    docType: DocType.Content,
+                    deleteReason: DeleteReason.Deleted,
+                    parentId: mockEnglishContentDto.parentId,
+                    parentType: DocType.Post,
+                    language: "lang-eng",
+                },
+            ]);
+        });
+
+        it("omits the fields the stored copy does not carry", async () => {
+            await db.bulkPut([
+                deleteCmd(mockPostDto._id, {
+                    docType: DocType.Post,
+                    deleteReason: DeleteReason.StatusChange,
+                    updatedTimeUtc: mockPostDto.updatedTimeUtc + 1,
+                }),
+            ]);
+
+            expect(listener).toHaveBeenCalledWith([
+                {
+                    docId: mockPostDto._id,
+                    docType: DocType.Post,
+                    deleteReason: DeleteReason.StatusChange,
+                },
+            ]);
+        });
+
+        it("reports the groups a permission change moves the document to", async () => {
+            await db.bulkPut([
+                deleteCmd(mockEnglishContentDto._id, {
+                    deleteReason: DeleteReason.PermissionChange,
+                    newMemberOf: ["inaccessible-group"],
+                }),
+            ]);
+
+            expect(listener).toHaveBeenCalledWith([
+                expect.objectContaining({
+                    docId: mockEnglishContentDto._id,
+                    deleteReason: DeleteReason.PermissionChange,
+                    newMemberOf: ["inaccessible-group"],
+                }),
+            ]);
+        });
+
+        it("reports a batch once, and a document named by two commands once", async () => {
+            await db.bulkPut([
+                deleteCmd(mockEnglishContentDto._id),
+                { ...deleteCmd(mockEnglishContentDto._id), _id: "delete-cmd-duplicate" },
+                deleteCmd(mockFrenchContentDto._id, {
+                    deleteReason: DeleteReason.PermissionChange,
+                    newMemberOf: ["inaccessible-group"],
+                }),
+            ]);
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener.mock.calls[0][0].map((d: { docId: string }) => d.docId)).toEqual([
+                mockEnglishContentDto._id,
+                mockFrenchContentDto._id,
+            ]);
+        });
+
+        it("does not report a command that matches no stored document", async () => {
+            await db.bulkPut([deleteCmd("content-not-stored")]);
+
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("does not report a command superseded by a newer stored copy", async () => {
+            await db.bulkPut([
+                deleteCmd(mockEnglishContentDto._id, {
+                    updatedTimeUtc: mockEnglishContentDto.updatedTimeUtc,
+                }),
+            ]);
+
+            expect(await db.get(mockEnglishContentDto._id)).toBeDefined();
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("reports only the applied command in a batch that also holds a superseded one", async () => {
+            await db.bulkPut([
+                deleteCmd(mockEnglishContentDto._id),
+                deleteCmd(mockFrenchContentDto._id, {
+                    updatedTimeUtc: mockFrenchContentDto.updatedTimeUtc,
+                }),
+            ]);
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener.mock.calls[0][0].map((d: { docId: string }) => d.docId)).toEqual([
+                mockEnglishContentDto._id,
+            ]);
+            expect(await db.get(mockEnglishContentDto._id)).toBeUndefined();
+            expect(await db.get(mockFrenchContentDto._id)).toBeDefined();
+        });
+
+        it("reports once when the batch is retried after a transient write error", async () => {
+            const spy = vi
+                .spyOn(db.docs, "bulkPut")
+                .mockRejectedValueOnce(new DOMException("Transaction aborted", "AbortError"));
+
+            try {
+                await db.bulkPut([
+                    deleteCmd(mockEnglishContentDto._id),
+                    { ...mockPostDto, updatedTimeUtc: mockPostDto.updatedTimeUtc + 1 },
+                ]);
+
+                expect(spy).toHaveBeenCalledTimes(2);
+                expect(listener).toHaveBeenCalledTimes(1);
+                expect(listener.mock.calls[0][0].map((d: { docId: string }) => d.docId)).toEqual([
+                    mockEnglishContentDto._id,
+                ]);
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it("does not report a command the client does not act on", async () => {
+            config.cms = true;
+
+            await db.bulkPut([
+                deleteCmd(mockEnglishContentDto._id, { deleteReason: DeleteReason.StatusChange }),
+                deleteCmd(mockFrenchContentDto._id, { deleteReason: DeleteReason.SlugChange }),
+            ]);
+
+            expect(await db.get(mockEnglishContentDto._id)).toBeDefined();
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("does not report an expired document dropped by bulkPut", async () => {
+            await db.bulkPut([{ ...mockEnglishContentDto, expiryDate: Date.now() - 1000 }]);
+
+            expect(await db.get(mockEnglishContentDto._id)).toBeUndefined();
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("does not report deleteExpired", async () => {
+            await db.docs.put({ ...mockEnglishContentDto, expiryDate: Date.now() - 1000 });
+
+            await db.deleteExpired();
+
+            expect(await db.get(mockEnglishContentDto._id)).toBeUndefined();
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("does not report deleteRevoked", async () => {
+            accessMap.value = {
+                "group-unrelated": { [DocType.Post]: { [AclPermission.View]: true } },
+            };
+
+            await db.deleteRevoked();
+
+            expect(await db.get(mockPostDto._id)).toBeUndefined();
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("does not report purge", async () => {
+            await db.purge();
+
+            expect(await db.docs.count()).toBe(0);
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("stops reporting once unsubscribed", async () => {
+            unsubscribe();
+
+            await db.bulkPut([deleteCmd(mockEnglishContentDto._id)]);
+
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it("keeps notifying other listeners and finishes the batch when one throws", async () => {
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+            const other = vi.fn();
+            const unsubscribeThrowing = onDocsDeletedByCommand(() => {
+                throw new Error("listener failed");
+            });
+            const unsubscribeOther = onDocsDeletedByCommand(other);
+
+            try {
+                await db.bulkPut([
+                    deleteCmd(mockEnglishContentDto._id),
+                    { ...mockPostDto, updatedTimeUtc: mockPostDto.updatedTimeUtc + 1 },
+                ]);
+
+                expect(other).toHaveBeenCalledTimes(1);
+                expect(error).toHaveBeenCalled();
+                expect((await db.get(mockPostDto._id))?.updatedTimeUtc).toBe(
+                    mockPostDto.updatedTimeUtc + 1,
+                );
+            } finally {
+                unsubscribeThrowing();
+                unsubscribeOther();
+                error.mockRestore();
+            }
         });
     });
 });

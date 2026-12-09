@@ -26,7 +26,7 @@ const variants = {
     secondary:
         "bg-white dark:bg-slate-600 dark:hover:bg-slate-600/50 ring-1 dark:ring-slate-400 shadow-sm dark:text-slate-200 text-zinc-900 ring-zinc-300 hover:bg-zinc-100 active:bg-zinc-200/70 disabled:bg-zinc-100 disabled:text-zinc-500",
     tertiary:
-        "bg-transparent text-zinc-900 hover:text-zinc-950 hover:bg-zinc-100 active:bg-zinc-200 disabled:text-zinc-500 disabled:hover:bg-transparent",
+        "bg-transparent text-zinc-900 dark:text-zinc-200 hover:text-zinc-950 hover:bg-zinc-100 active:bg-zinc-200 disabled:text-zinc-500 disabled:hover:bg-transparent",
     danger: "bg-red-500 ring-1 shadow-sm text-white ring-red-700/60 hover:bg-red-500 active:bg-red-700 disabled:bg-red-200 disabled:text-red-400 disabled:ring-red-200",
 };
 
@@ -62,11 +62,7 @@ const roundingClasses = {
         ]"
     >
         <template v-if="typeof icon === 'string'">
-            <img
-                :src="icon"
-                alt="Icon"
-                class="order-2 h-5 w-5"
-            />
+            <img :src="icon" alt="Icon" class="order-2 h-5 w-5 dark:bg-zinc-200" />
         </template>
         <component
             v-if="icon"
@@ -80,10 +76,6 @@ const roundingClasses = {
                 '-ml-0.5': !iconRight && $slots.default,
             }"
         />
-        <span
-            v-if="$slots.default"
-            :class="[iconRight ? 'order-1' : 'order-3']"
-            ><slot
-        /></span>
+        <span v-if="$slots.default" :class="[iconRight ? 'order-1' : 'order-3']"><slot /></span>
     </component>
 </template>

@@ -27,6 +27,7 @@ const availablePermissionsPerDocType = {
         AclPermission.Translate,
         AclPermission.Publish,
         AclPermission.Share,
+        AclPermission.Download,
         AclPermission.CmsView,
     ],
     [DocType.Tag]: [
@@ -37,6 +38,7 @@ const availablePermissionsPerDocType = {
         AclPermission.Translate,
         AclPermission.Publish,
         AclPermission.Share,
+        AclPermission.Download,
         AclPermission.CmsView,
     ],
     [DocType.User]: [
@@ -72,6 +74,7 @@ const availablePermissionsPerDocType = {
         AclPermission.Assign,
         AclPermission.CmsView,
     ],
+    [DocType.DefaultAffinity]: [AclPermission.View, AclPermission.Edit, AclPermission.CmsView],
 };
 
 // Derived from the map keys, NOT the DocType enum — so omitting Crypto/Sidecar

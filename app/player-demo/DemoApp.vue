@@ -82,6 +82,18 @@ const nextUp = Array.from({ length: Number(query.get("nextup") ?? 0) || 0 }, (_,
     title: `Up next ${i + 1}: a title long enough to need a second line`,
     section: i === 0 ? "Next in this series" : "Related",
 }));
+// `?datasaver=off|light` gives the quality card its Data Saver switch; light caps the picture at 180p, the
+// fixtures' lower rung, in place, as the app caps it.
+const DATA_SAVER_CAP = 180;
+const dataSaverParam = query.get("datasaver");
+const dataSaver = ref<"off" | "light" | undefined>(
+    dataSaverParam === "off" || dataSaverParam === "light" ? dataSaverParam : undefined,
+);
+function onNowPlayingAction(action: string, value: string) {
+    if (action !== "dataSaver" || (value !== "off" && value !== "light")) return;
+    dataSaver.value = value;
+    player.value?.controller?.setMaxHeight(value === "light" ? DATA_SAVER_CAP : null);
+}
 // `?embed` drops the form and the notes, for a side-by-side page that only wants the player.
 const embed = query.has("embed");
 onMounted(() => {
@@ -164,6 +176,12 @@ function load() {
         masterUrl: url,
         ...(afs ? { startAngleId: AUDIO_ONLY_ANGLE_ID } : {}),
         ...(keyHex ? { keyHex } : {}),
+        ...(dataSaver.value
+            ? {
+                  maxHeightInPlace: true,
+                  ...(dataSaver.value === "light" ? { maxHeight: DATA_SAVER_CAP } : {}),
+              }
+            : {}),
         ...(form.thumbs || form.chapters
             ? {
                   sidecars: {
@@ -214,11 +232,7 @@ const fmt = (n: number | undefined) => (n ?? 0).toFixed(1);
     <main class="demo">
         <h1 v-if="!embed">Luminary player (Video.js) — test harness</h1>
 
-        <form
-            v-if="!embed"
-            class="demo-form"
-            @submit.prevent="load"
-        >
+        <form v-if="!embed" class="demo-form" @submit.prevent="load">
             <label>
                 Master playlist URL — or a YouTube link, which switches the player into YouTube mode
                 <input
@@ -266,40 +280,25 @@ const fmt = (n: number | undefined) => (n ?? 0).toFixed(1);
                 />
             </label>
             <label class="demo-check">
-                <input
-                    v-model="form.prefetchDebug"
-                    type="checkbox"
-                />
+                <input v-model="form.prefetchDebug" type="checkbox" />
                 Log chunk warming to the console (applies on Load)
             </label>
             <label class="demo-check">
-                <input
-                    v-model="form.bare"
-                    type="checkbox"
-                />
+                <input v-model="form.bare" type="checkbox" />
                 Bare when windowed — no controls outside fullscreen; double-click for fullscreen, as
                 the encoder embeds it (applies on Load)
             </label>
             <label class="demo-check">
-                <input
-                    v-model="form.thumbs"
-                    type="checkbox"
-                />
+                <input v-model="form.thumbs" type="checkbox" />
                 Scrub thumbnails — a <code>thumbnails.vtt</code> beside the master (applies on Load)
             </label>
             <label class="demo-check">
-                <input
-                    v-model="form.chapters"
-                    type="checkbox"
-                />
+                <input v-model="form.chapters" type="checkbox" />
                 Chapters — a <code>chapters/en.vtt</code> beside the master: the timeline is cut at
                 them (applies on Load)
             </label>
             <button type="submit">Load</button>
-            <p
-                v-if="formError"
-                class="demo-error"
-            >
+            <p v-if="formError" class="demo-error">
                 {{ formError }}
             </p>
         </form>
@@ -316,79 +315,46 @@ const fmt = (n: number | undefined) => (n ?? 0).toFixed(1);
                 :now-playing="nowPlaying"
                 :appearance="appearance"
                 :next-up="nextUp.length ? nextUp : undefined"
+                :data-saver="dataSaver"
+                @nowplayingaction="onNowPlayingAction"
             />
 
-            <p
-                v-if="youtubeMode"
-                class="demo-hint"
-            >
+            <p v-if="youtubeMode" class="demo-hint">
                 YouTube mode: the LMC pipeline is bypassed, so the exposed controller is
                 <code>null</code> and the state readout below stays at its initial values. The
                 chrome is fully functional.
             </p>
 
-            <div
-                v-if="state && !youtubeMode"
-                class="demo-controls"
-            >
+            <div v-if="state && !youtubeMode" class="demo-controls">
                 <label v-if="(state.angles?.length ?? 0) > 1">
                     Angle
-                    <select
-                        v-model="angleModel"
-                        @change="onAngle"
-                    >
-                        <option
-                            v-for="a in state.angles"
-                            :key="a.id"
-                            :value="a.id"
-                        >
+                    <select v-model="angleModel" @change="onAngle">
+                        <option v-for="a in state.angles" :key="a.id" :value="a.id">
                             {{ a.name }}
                         </option>
                     </select>
                 </label>
                 <label v-if="(state.qualities?.length ?? 0) > 1">
                     Quality
-                    <select
-                        v-model="qualityModel"
-                        @change="onQuality"
-                    >
+                    <select v-model="qualityModel" @change="onQuality">
                         <option value="auto">auto</option>
-                        <option
-                            v-for="q in state.qualities"
-                            :key="q.id"
-                            :value="q.id"
-                        >
+                        <option v-for="q in state.qualities" :key="q.id" :value="q.id">
                             {{ q.label }}
                         </option>
                     </select>
                 </label>
                 <label v-if="(state.audioTracks?.length ?? 0) > 1">
                     Audio
-                    <select
-                        v-model="audioModel"
-                        @change="onAudio"
-                    >
-                        <option
-                            v-for="t in state.audioTracks"
-                            :key="t.id"
-                            :value="t.id"
-                        >
+                    <select v-model="audioModel" @change="onAudio">
+                        <option v-for="t in state.audioTracks" :key="t.id" :value="t.id">
                             {{ t.label || t.id }}
                         </option>
                     </select>
                 </label>
-                <button
-                    type="button"
-                    @click="player?.enterFullscreen()"
-                >
-                    Fullscreen
-                </button>
+                <button type="button" @click="player?.enterFullscreen()">Fullscreen</button>
             </div>
 
-            <dl
-                v-if="state"
-                class="demo-state"
-            >
+            <dl v-if="state" class="demo-state">
                 <div>
                     <dt>lifecycle</dt>
                     <dd>{{ state.lifecycle }}</dd>
@@ -411,10 +377,7 @@ const fmt = (n: number | undefined) => (n ?? 0).toFixed(1);
                 </div>
             </dl>
 
-            <p
-                v-if="!embed"
-                class="demo-hint"
-            >
+            <p v-if="!embed" class="demo-hint">
                 Encrypted output should produce <em>no</em> request carrying the key and no
                 <code>luminary://</code> request at all — the key is served to VHS from memory.
                 Chunk warming shows up as a single <code>Range: bytes=0-65535</code> request per

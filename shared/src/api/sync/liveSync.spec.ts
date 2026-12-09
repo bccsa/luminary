@@ -4,6 +4,7 @@ import { applyLiveData } from "./liveSync";
 import { syncList } from "./state";
 import type { SyncListEntry } from "./types";
 import { db, initDatabase } from "../../db/database";
+import { pinRetention } from "../../db/retention";
 import { initConfig, config } from "../../config";
 import { DocType } from "../../types";
 
@@ -79,14 +80,32 @@ describe("liveSync.applyLiveData (sync live persister)", () => {
         // just because an incoming update fails the keep gate.
         syncList.value = []; // no entries → isSyncableDoc rejects all content
         await db.docs.bulkPut([
-            { type: DocType.Content, _id: "held-en", parentType: DocType.Post, language: "en", updatedTimeUtc: 100 },
-            { type: DocType.Content, _id: "held-fr", parentType: DocType.Post, language: "fr", updatedTimeUtc: 100 },
+            {
+                type: DocType.Content,
+                _id: "held-en",
+                parentType: DocType.Post,
+                language: "en",
+                updatedTimeUtc: 100,
+            },
+            {
+                type: DocType.Content,
+                _id: "held-fr",
+                parentType: DocType.Post,
+                language: "fr",
+                updatedTimeUtc: 100,
+            },
         ] as any);
 
         await applyLiveData({
             docs: [
                 // A newer update for a held doc that fails the (empty-syncList) keep gate.
-                { type: DocType.Content, _id: "held-en", parentType: DocType.Post, language: "en", updatedTimeUtc: 200 },
+                {
+                    type: DocType.Content,
+                    _id: "held-en",
+                    parentType: DocType.Post,
+                    language: "en",
+                    updatedTimeUtc: 200,
+                },
             ] as any,
         });
 
@@ -152,6 +171,29 @@ describe("liveSync.applyLiveData (sync live persister)", () => {
         expect(ids).toContain("above"); // above-cutoff → always persisted
         expect(ids).toContain("kept"); // below-cutoff but retention-listed
         expect(ids).not.toContain("uncached"); // below-cutoff, not kept → dropped
+    });
+
+    it("persists below-cutoff Content that is pinned but has no keep-alive stamp", async () => {
+        const CUTOFF = 1_000_000;
+        config.contentPublishDateCutoff = CUTOFF;
+        syncList.value = [
+            entry({ chunkType: `${DocType.Content}:${DocType.Post}`, languages: ["en"] }),
+        ];
+        await pinRetention(["pinned"]);
+
+        await applyLiveData({
+            docs: [
+                {
+                    type: DocType.Content,
+                    _id: "pinned",
+                    parentType: DocType.Post,
+                    language: "en",
+                    publishDate: CUTOFF - 1000,
+                },
+            ] as any,
+        });
+
+        expect(await db.docs.get("pinned")).toBeDefined();
     });
 
     it("persists below-cutoff Content when parentAlwaysOffline is true without a retention row", async () => {

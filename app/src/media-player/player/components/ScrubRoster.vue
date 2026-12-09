@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
+import { rosterTileBox } from "../ui/scrubPreview";
+import type { WaveBar } from "../ui/waveform";
+import ScrubWaveform from "./ScrubWaveform.vue";
+import ThumbHashWash from "../../wash/ThumbHashWash.vue";
 
 /**
  * The strip of frames shown under the timeline while it is held: the stretch of the video around the
  * playhead, sliding past a marker that stays under the pointer.
  *
- * Each frame is a crop of a sprite sheet, drawn the way `ScrubThumbnail` draws one: a window the size of
- * the crop, scaled to the roster's height. A tile without a cue yet stays dark rather than leaving a hole.
+ * Each frame is a crop of a sprite sheet: a window the size of the crop, stretched over its whole tile as the
+ * native strips draw one, so the frames meet edge to edge. A tile without a cue yet stays dark rather than leaving a hole.
  */
 const props = defineProps<{
     tiles: { key: string; left: number; width?: number; cue: ThumbnailSpriteCue | null }[];
@@ -20,13 +24,24 @@ const props = defineProps<{
     bottom: number;
     /** A pinned roster: it takes the pointer (to be dragged). A press outside it closes it. */
     interactive?: boolean;
+    /** The sound's waveform over the frames, at their scale, blended in. */
+    waveBars?: WaveBar[] | null;
+    /** The strip's left edge and width, in px; the full width when omitted. */
+    left?: number;
+    stripWidth?: number;
+    /** The cover's ThumbHash, base64: a strip without frames lies on its wash, stretched end to end. */
+    wash?: string;
 }>();
+
+const pixelRatio = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
 
 /** Slid into place rather than laid out: the strip moves every frame while the video plays under it. */
 function tileStyle(tile: { left: number; width?: number }) {
+    const width = tile.width ?? props.tileWidth;
+    const { x } = rosterTileBox(tile.left, width, props.height, { w: 0, h: 0 }, pixelRatio());
     return {
-        transform: `translate3d(${Math.round(tile.left)}px, 0, 0)`,
-        width: `${tile.width ?? props.tileWidth}px`,
+        transform: `translate3d(${x}px, 0, 0)`,
+        width: `${width}px`,
         height: `${props.height}px`,
     };
 }
@@ -43,17 +58,18 @@ function frameStyle(cue: ThumbnailSpriteCue, tileWidth: number) {
     }
     // A stretched end frame is scaled up to cover its wider tile and cropped top and bottom, not squashed.
     const stretched = tileWidth > props.tileWidth;
-    const scale = stretched
-        ? Math.max(props.height / cue.h, tileWidth / cue.w)
-        : props.height / cue.h;
-    const lift = stretched ? `translateY(${-(cue.h * scale - props.height) / 2}px) ` : "";
+    const cover = Math.max(props.height / cue.h, tileWidth / cue.w);
+    const { scaleX, scaleY } = stretched
+        ? { scaleX: cover, scaleY: cover }
+        : rosterTileBox(0, props.tileWidth, props.height, cue);
+    const lift = stretched ? `translateY(${-(cue.h * cover - props.height) / 2}px) ` : "";
     return {
         width: `${cue.w}px`,
         height: `${cue.h}px`,
         backgroundImage: `url("${cue.spriteUrl}")`,
         backgroundPosition: `-${cue.x}px -${cue.y}px`,
         backgroundRepeat: "no-repeat",
-        transform: `${lift}scale(${scale})`,
+        transform: `${lift}scale(${scaleX}, ${scaleY})`,
         transformOrigin: "top left",
     };
 }
@@ -61,7 +77,9 @@ function frameStyle(cue: ThumbnailSpriteCue, tileWidth: number) {
 const rosterStyle = computed(() => ({
     bottom: `${props.bottom}px`,
     height: `${props.height}px`,
-    "--lmpl-marker": `${props.markerX}px`,
+    ...(props.stripWidth
+        ? { left: `${props.left ?? 0}px`, right: "auto", width: `${props.stripWidth}px` }
+        : {}),
 }));
 
 const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
@@ -74,10 +92,12 @@ const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
         :style="rosterStyle"
         :aria-hidden="interactive ? undefined : 'true'"
     >
+        <ThumbHashWash v-if="wash" :hash="wash" stretch class="lmpl-roster-wash" />
         <div
             v-for="tile in tiles"
             :key="tile.key"
             class="lmpl-roster-tile"
+            :class="{ 'lmpl-roster-tile-washed': wash && !tile.cue }"
             :style="tileStyle(tile)"
         >
             <div
@@ -86,10 +106,14 @@ const markerStyle = computed(() => ({ left: `${props.markerX}px` }));
                 :style="frameStyle(tile.cue, tile.width ?? tileWidth)"
             ></div>
         </div>
+        <ScrubWaveform
+            v-if="waveBars?.length"
+            over-frames
+            :bars="waveBars"
+            :marker-x="markerX"
+            :height="height"
+        />
         <div class="lmpl-roster-vignette"></div>
-        <div
-            class="lmpl-roster-marker"
-            :style="markerStyle"
-        ></div>
+        <div class="lmpl-roster-marker" :style="markerStyle"></div>
     </div>
 </template>

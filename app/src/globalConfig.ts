@@ -2,6 +2,7 @@ import {
     DocType,
     HybridQuery,
     isConnected,
+    maxQueryLanguages,
     queryLocal,
     reportError,
     syncActive,
@@ -56,14 +57,56 @@ export const isDataSaverEnabled = (): boolean => {
 };
 
 /**
- * User-controlled "Data Saver" preference, persisted to localStorage and toggled from the Settings
- * page. Independent of the OS/browser `saveData` flag (`isDataSaverEnabled`) and the measured
- * connection speed (`useNetworkSpeedEstimator`) — any of the three being on reduces image quality. A
- * module-level singleton ref so every consumer (Settings toggle, image provider) shares one value.
+ * How much data to save: `light` keeps video but holds it to its lowest quality and lightens images;
+ * `strict` also starts media with the sound only. Chosen on the Settings page.
  */
-export const userDataSaverEnabled = ref(localStorage.getItem("dataSaver") === "true");
-watch(userDataSaverEnabled, (enabled) => {
-    localStorage.setItem("dataSaver", String(enabled));
+export type DataSaverLevel = "off" | "light" | "strict";
+
+const DATA_SAVER_LEVEL_KEY = "dataSaverLevel";
+const DATA_SAVER_LEVELS: readonly DataSaverLevel[] = ["off", "light", "strict"];
+
+/** The level stored, else the on/off switch it replaced (on meant what `strict` does); null until chosen. */
+function readDataSaverLevel(): DataSaverLevel | null {
+    const stored = localStorage.getItem(DATA_SAVER_LEVEL_KEY) as DataSaverLevel | null;
+    if (stored && DATA_SAVER_LEVELS.includes(stored)) return stored;
+    const legacy = localStorage.getItem("dataSaver");
+    if (legacy === "true") return "strict";
+    if (legacy === "false") return "off";
+    return null;
+}
+
+/** The level the user chose on the Settings page; null until they choose one. */
+export const dataSaverLevel = ref<DataSaverLevel | null>(readDataSaverLevel());
+watch(dataSaverLevel, (level) => {
+    if (level === null) localStorage.removeItem(DATA_SAVER_LEVEL_KEY);
+    else localStorage.setItem(DATA_SAVER_LEVEL_KEY, level);
+    localStorage.removeItem("dataSaver");
+});
+
+/**
+ * The level in force: the user's choice, else `light` while the device's own Data Saver is on. The
+ * measured connection speed (`useNetworkSpeedEstimator`) lightens images on its own, apart from this.
+ */
+export const effectiveDataSaverLevel = computed<DataSaverLevel>(
+    () => dataSaverLevel.value ?? (isDataSaverEnabled() ? "light" : "off"),
+);
+
+/** Any data saving is in force (light or strict). */
+export const dataSaverOn = computed(() => effectiveDataSaverLevel.value !== "off");
+
+/** The user chose to save data (light or strict); setting it picks `strict` or `off`. */
+export const userDataSaverEnabled = computed<boolean>({
+    get: () => dataSaverLevel.value === "light" || dataSaverLevel.value === "strict",
+    set: (enabled) => (dataSaverLevel.value = enabled ? "strict" : "off"),
+});
+
+/**
+ * Whether the next video plays by itself when one ends (a short countdown first). On unless the user turns it off,
+ * on the Settings page or the now-playing screen. Persisted to localStorage.
+ */
+export const autoplayNext = ref(localStorage.getItem("autoplay") !== "false");
+watch(autoplayNext, (on) => {
+    localStorage.setItem("autoplay", String(on));
 });
 
 /**
@@ -77,7 +120,7 @@ watch(subtitlesOnVideo, (onVideo) => {
 
 /**
  * The subtitles the viewer last chose, carried to every video and audio opened after: `on` is whether they were left
- * on, `lang` the language picked. Persisted to localStorage.
+ * on, `lang` the language picked. On until the viewer turns them off. Persisted to localStorage.
  */
 export const subtitlePreference = ref<{ on: boolean; lang?: string }>(
     (() => {
@@ -87,7 +130,7 @@ export const subtitlePreference = ref<{ on: boolean; lang?: string }>(
         } catch {
             /* an unreadable value is no preference */
         }
-        return { on: false };
+        return { on: true };
     })(),
 );
 watch(subtitlePreference, (preference) => {
@@ -173,22 +216,31 @@ watch(
     { deep: true },
 );
 
+/** Preferred-language cap until the API has sent its query language cap (older APIs never do). */
+export const DEFAULT_MAX_PREFERRED_LANGUAGES = 3;
+
 /**
- * Product cap on how many languages a user may prefer / sync. Enforced authoritatively by the API
- * (`QUERY_MAX_LANGUAGES`); these client-side caps keep the UI within it and give good UX. The
- * display default (English) is auto-appended in `appDisplayLanguageIdsAsRef` and is NOT counted
- * against the preferred cap, so a content query references at most cap + 1 languages.
+ * How many languages a user may prefer: the API's query language cap (`maxQueryLanguages`, sent in
+ * `clientConfig`) minus one, because the display default (English) is auto-appended in
+ * `appDisplayLanguageIdsAsRef` and also counts against the API's cap. Never under one, so a cap of
+ * one still leaves the user a language rather than the default cap, which would exceed it.
  */
-export const MAX_PREFERRED_LANGUAGES = 3;
+export const maxPreferredLanguages = computed(() =>
+    maxQueryLanguages.value > 0
+        ? Math.max(1, maxQueryLanguages.value - 1)
+        : DEFAULT_MAX_PREFERRED_LANGUAGES,
+);
+
+/** Product cap on how many languages a user may sync (download for offline). */
 export const MAX_SYNCED_LANGUAGES = 3;
 
 /**
- * Normalize the preferred order: drop null/duplicate ids and cap to MAX_PREFERRED_LANGUAGES. Applied
+ * Normalize the preferred order: drop null/duplicate ids and cap to `maxPreferredLanguages`. Applied
  * on load (`initLanguage` + a module watcher, to normalize an over-cap persisted set) and on the
  * LanguageModal Save commit.
  */
 export const normalizePreferredLanguages = (order: string[]): string[] =>
-    [...new Set(order.filter((id) => id != null))].slice(0, MAX_PREFERRED_LANGUAGES);
+    [...new Set(order.filter((id) => id != null))].slice(0, maxPreferredLanguages.value);
 
 /**
  * Normalize a synced-language set against the preferred order: drop ids that are no longer preferred
@@ -204,13 +256,14 @@ export const normalizeSyncedLanguages = (synced: string[], order: string[]): str
     return next.slice(0, MAX_SYNCED_LANGUAGES);
 };
 
-// Cap the preferred set to MAX_PREFERRED_LANGUAGES. Self-normalizing: idempotent, so the change-guard
-// stops it re-firing after one convergence tick. `immediate` also normalizes an over-cap persisted set
-// on load (before content sync runs), so downstream reads never see more than the cap. Declared before
-// the synced ref/watcher so the preferred set is capped before the synced set is normalized against it.
+// Cap the preferred set to maxPreferredLanguages, again whenever the API lowers its cap. Self-
+// normalizing: idempotent, so the change-guard stops it re-firing after one convergence tick.
+// `immediate` also normalizes an over-cap persisted set on load (before content sync runs), so
+// downstream reads never see more than the cap. Declared before the synced ref/watcher so the
+// preferred set is capped before the synced set is normalized against it.
 watch(
-    appLanguageIdsAsRef,
-    (order) => {
+    [appLanguageIdsAsRef, maxPreferredLanguages],
+    ([order]) => {
         const normalized = normalizePreferredLanguages(order);
         const changed =
             normalized.length !== order.length || normalized.some((id, i) => id !== order[i]);
