@@ -109,7 +109,7 @@ onMounted(() => {
     <DisplayCard
         :title="``"
         :updatedTimeUtc="0"
-        class="rounded-md border !px-0 !py-0 dark:border-slate-700 dark:bg-slate-800"
+        class="rounded-md border !bg-zinc-50/60 !px-0 !py-0 hover:!bg-zinc-100/80 dark:border-slate-700 dark:!bg-slate-700/30 dark:hover:!bg-slate-700/50"
         @click="isVisible = true"
     >
         <template #content>
@@ -141,10 +141,13 @@ onMounted(() => {
                     />
                 </div>
             </div>
-            <div v-if="typesWithActivePermissions.length > 0" class="group relative py-1">
+            <div
+                v-if="typesWithActivePermissions.length > 0"
+                class="group relative border-t border-zinc-100 py-1 dark:border-slate-700"
+            >
                 <div
                     v-if="canScrollLeft"
-                    class="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-12 items-center justify-start bg-gradient-to-r from-white to-transparent pl-1 dark:from-slate-800"
+                    class="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-12 items-center justify-start bg-gradient-to-r from-zinc-50 to-transparent pl-1 dark:from-slate-800"
                 >
                     <ChevronLeftIcon class="h-3 w-3 text-zinc-400 dark:text-zinc-400" />
                 </div>
@@ -172,12 +175,15 @@ onMounted(() => {
                 </div>
                 <div
                     v-if="canScrollRight"
-                    class="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-12 items-center justify-end bg-gradient-to-l from-white to-transparent pr-1 dark:from-slate-800"
+                    class="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-12 items-center justify-end bg-gradient-to-l from-zinc-50 to-transparent pr-1 dark:from-slate-800"
                 >
                     <ChevronRightIcon class="h-3 w-3 text-zinc-500 dark:text-zinc-400" />
                 </div>
             </div>
-            <div v-else class="px-2 py-1 text-center text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div
+                v-else
+                class="border-t border-zinc-100 px-2 py-1 text-center text-[11px] text-zinc-500 dark:border-slate-700 dark:text-zinc-400"
+            >
                 No active permissions, click to add
             </div>
         </template>

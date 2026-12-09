@@ -34,7 +34,7 @@ defineProps<{
                     via {{ entry.inheritedViaGroupName }}
                 </div>
             </div>
-            <div class="group relative py-1">
+            <div class="group relative border-t border-zinc-200 py-1 dark:border-slate-800">
                 <div class="mx-1 flex gap-1 overflow-x-auto scrollbar-hide">
                     <template v-for="(permissions, type) in entry.permissionsByDocType" :key="type">
                         <div
