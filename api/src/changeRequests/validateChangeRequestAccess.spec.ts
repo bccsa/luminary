@@ -574,10 +574,12 @@ describe("validateChangeRequestAccess", () => {
             expect(res.error).toBe("No 'Publish' access to document type 'Content'");
         });
 
-        it("can reject a document with an invalid language", async () => {
+        it("can reject a new document with an invalid language", async () => {
             const testChangeReq_invalidLanguage = plainToClass(ChangeReqDto, {
                 doc: {
-                    _id: "content-blog2-eng",
+                    // Exercise language validation for a new translation independently
+                    // of any stored translation's identity.
+                    _id: "test-new-content-invalid-language",
                     type: "content",
                     memberOf: ["group-private-content"],
                     parentId: "post-blog2",

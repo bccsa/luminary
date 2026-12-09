@@ -1,3 +1,4 @@
+import type { ArticleRegroupingService } from "./articleRegrouping.service";
 import { HttpException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -41,6 +42,7 @@ export type LiveChangeState = {
 };
 
 export type McpToolDeps = {
+    articleRegroupingService: ArticleRegroupingService;
     queryService: QueryService;
     ftsSearchService: FtsSearchService;
     changeRequestService: ChangeRequestService;

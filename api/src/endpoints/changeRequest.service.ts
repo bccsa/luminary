@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { DbService } from "../db/db.service";
 import { AckStatus, AclPermission, DocType, Uuid } from "../enums";
 import { JwtUserDetails } from "../auth/authIdentity.service";
+import { ArticleMutationUnavailable } from "../changeRequests/articleMutationLock";
 import { processChangeRequest } from "../changeRequests/processChangeRequest";
 import { ChangeReqAckDto } from "../dto/ChangeReqAckDto";
 import { PermissionSystem } from "../permissions/permissions.service";
@@ -56,6 +57,7 @@ export class ChangeRequestService {
                 return ack;
             })
             .catch(async (err) => {
+                if (err instanceof ArticleMutationUnavailable) throw err;
                 return await this.upsertDocAck(
                     changeRequest,
                     AckStatus.Rejected,

@@ -1,3 +1,4 @@
+import { hasArticleHistory } from "@/userActivity/articleIdentity";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import {
     decay,
@@ -401,7 +402,7 @@ export function useRecommendations({
         // otherwise ineligible docs still consume slots in the per-tag MMR cap and push
         // eligible content into overflow (and past `slice(0, limit)` entirely).
         const isEligible = (doc: ContentDto) =>
-            !viewedParentIds.value.has(doc.parentId) && !hasPinnedParent(doc);
+            !hasArticleHistory(doc, viewedParentIds.value) && !hasPinnedParent(doc);
         const eligibleTagCandidates = content.value.filter((c) => isEligible(c));
         const eligibleFtsCandidates = ftsResults.value.filter((r) => isEligible(r.doc));
         return rank(eligibleTagCandidates, eligibleFtsCandidates, decayedAffinity.value, {
