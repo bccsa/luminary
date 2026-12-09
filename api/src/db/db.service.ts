@@ -1,4 +1,4 @@
-import { Injectable, Inject } from "@nestjs/common";
+import { Injectable, Inject, ConflictException } from "@nestjs/common";
 import * as nano from "nano";
 import { DeleteReason, DocType, PublishStatus, Uuid } from "../enums";
 import { ConfigService } from "@nestjs/config";
@@ -431,6 +431,13 @@ export class DbService extends EventEmitter {
                         throw new Error(err.message || err.reason || String(err));
                     }
                 } else {
+                    if (
+                        maxRetries === 0 &&
+                        (err.statusCode === 409 || err.reason === "Document update conflict.")
+                    )
+                        throw new ConflictException(
+                            "The document changed while saving. Reload it before retrying.",
+                        );
                     throw new Error(err.message || err.reason || String(err));
                 }
             }
@@ -441,7 +448,7 @@ export class DbService extends EventEmitter {
      * Insert or update a document with given ID.
      * @param doc - CouchDB document with an _id field
      */
-    async upsertDoc(doc: any): Promise<DbUpsertResult> {
+    async upsertDoc(doc: any, expectedRevision?: string): Promise<DbUpsertResult> {
         if (!doc._id) {
             throw new Error(
                 "Invalid document: The passed document does not have an '_id' property",
@@ -453,6 +460,21 @@ export class DbService extends EventEmitter {
         let existing: _baseDto; // if no existing document, this will be undefined
         if (res.docs && res.docs.length > 0) {
             existing = res.docs[0];
+        }
+
+        if (expectedRevision !== undefined && existing?._rev !== expectedRevision)
+            throw new ConflictException(
+                "The article changed while saving; reload before retrying.",
+            );
+        if (doc.type === DocType.Content)
+            doc.articleRegroupingId = (existing as ContentDto)?.articleRegroupingId;
+        const regroupingId = (existing as ContentDto)?.articleRegroupingId;
+        if (doc.deleteReq && regroupingId) {
+            const receipt = (await this.getDoc(regroupingId)).docs?.[0] as any;
+            if (receipt?.status === "applying")
+                throw new ConflictException(
+                    "Finish the interrupted regrouping before deleting this translation.",
+                );
         }
 
         // Check that the document type is not changed
@@ -566,7 +588,10 @@ export class DbService extends EventEmitter {
 
         // Convert the document to plain object to compare with the existing document
         const docPlain = instanceToPlain(doc);
-        docPlain.updatedTimeUtc = Date.now();
+        docPlain.updatedTimeUtc =
+            expectedRevision === undefined
+                ? Date.now()
+                : Math.max(Date.now(), (existing?.updatedTimeUtc ?? 0) + 1);
         docPlain._rev = rev;
 
         if (!existing) {
@@ -589,7 +614,10 @@ export class DbService extends EventEmitter {
 
         // Passed document is different than document in DB: update
         const changes = this.calculateDiff(docPlain, existing);
-        const insertResult = await this.insertDoc(docPlain);
+        const insertResult = await this.insertDoc(
+            docPlain,
+            expectedRevision === undefined ? undefined : 0,
+        );
         insertResult.updatedTimeUtc = docPlain.updatedTimeUtc;
         insertResult.changes = changes;
         return insertResult;
@@ -664,6 +692,8 @@ export class DbService extends EventEmitter {
          * `previousSlugs`, or the vacated slug on a rename).
          */
         slugOverride?: string;
+        /** A committed move and its eviction share a timestamp so the moved copy wins. */
+        updatedTimeUtc?: number;
     }): Promise<DbUpsertResult> {
         if (!options.prevDoc) {
             return {
@@ -683,7 +713,7 @@ export class DbService extends EventEmitter {
                 options.doc.type === DocType.Content
                     ? (options.doc as unknown as ContentDto).parentType
                     : options.doc.type,
-            updatedTimeUtc: Date.now(),
+            updatedTimeUtc: options.updatedTimeUtc ?? Date.now(),
             deleteReason: options.reason,
         } as DeleteCmdDto;
 
@@ -1052,6 +1082,17 @@ export class DbService extends EventEmitter {
             docs: queryRes.rows.map((row) => row.doc).filter((doc) => doc.type == DocType.Content),
             warnings: queryRes.warnings,
         } as DbQueryResult;
+    }
+
+    /** Fresh, bounded child metadata for structural checks; never loads article bodies. */
+    async getArticleChildren(parentId: string): Promise<any[]> {
+        await this.ensureConnected();
+        const result = await this.db.view("editorial-children", "editorial-children", {
+            key: parentId,
+            limit: 101,
+            update: true,
+        });
+        return result.rows.map((row) => row.value);
     }
 
     /**

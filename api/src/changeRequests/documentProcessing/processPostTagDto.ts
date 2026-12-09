@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { ContentDto } from "../../dto/ContentDto";
 import { PostDto } from "../../dto/PostDto";
 import { TagDto } from "../../dto/TagDto";
@@ -42,6 +43,16 @@ export default async function processPostTagDto(
     // Cascade delete for Post and Tag documents to content documents
     if (doc.deleteReq) {
         const contentDocs = await db.getContentByParentId(doc._id);
+        // Check every child before starting a cascade so a pending structural move
+        // cannot be deleted halfway through its recovery.
+        for (const child of contentDocs.docs) {
+            if (!child.articleRegroupingId) continue;
+            const receipt = (await db.getDoc(child.articleRegroupingId)).docs?.[0] as any;
+            if (receipt?.status === "applying")
+                throw new ConflictException(
+                    "Finish the interrupted regrouping before deleting this article.",
+                );
+        }
         for (const contentDoc of contentDocs.docs) {
             contentDoc.deleteReq = true;
             await db.upsertDoc(contentDoc);

@@ -100,6 +100,7 @@ was.
 | `list_documents` | Documents of one other type (languages, redirects, groups, users, …) |
 | `audit_article` | Read-only comparison of an article's translations: headings, structure, formatting, localised media, missing or duplicate languages |
 | `find_article_matches` | Read-only suggestions for reference articles that may belong with a separately stored translation; evidence and review flags, never an automatic match |
+| `propose_article_regrouping` | Directly link an orphaned translation to its English article; no approval proposal is created. Published changes require MCP confirmation. The source article is retained. |
 | `save_post` / `save_tag` | Create a post/tag, or change its groups, tags and settings (not images or media) |
 | `save_translation` | Create a draft translation, or edit one (paginated bodies via `textChunks`) |
 | `set_publish_status` | Publish, schedule, unpublish, set expiry (always confirmed) |
@@ -211,7 +212,7 @@ timestamp and document ID without changing existing sync indexes or client curso
 Refresh the AI connector's discovered tool list after deploying. If its interface provides no
 tool refresh control, create a fresh custom connector with the same URL and OAuth settings.
 Follow the [setup guide](../../docs/guides/mcp-chatgpt-setup.md#check-article-structure-and-possible-matches)
-for prompts to review the results. CMS approval and article regrouping remain later phases.
+for prompts to review the results. Editor approval remains separate work. Direct article linking is described below.
 
 ## Limits and logs
 
@@ -243,3 +244,55 @@ for prompts to review the results. CMS approval and article regrouping remain la
 - `src/endpoints/query.service.ts`: `filterReadable`, the predicate form of the read permission filter.
 - Tests: `src/mcp/*.spec.ts` run without CouchDB. `src/mcp/mcp.parity.spec.ts` needs CouchDB: it
   compares MCP reads and writes with `/query` and change requests on the seeded data.
+
+
+## Direct linking of orphaned translations
+
+`propose_article_regrouping` retains its historical name but **applies the link directly**.
+It does not submit an editorial proposal or require a CMS approval decision.
+The required `mode: "apply"` prevents old cached proposal calls from becoming direct writes. First use
+`audit_article`, `find_article_matches`, `fetch` and all `fetch_text` pages to verify the
+complete source and reference texts. Matching scores are suggestions, not proof of meaning.
+
+Fetch the source Content, destination Post and its English Content, then call:
+
+```json
+{
+  "mode": "apply",
+  "translationId": "<orphaned-content-id>",
+  "version": "<source-content-version>",
+  "destinationArticleId": "<matching-post-id>",
+  "destinationVersion": "<destination-post-version>",
+  "referenceTranslationId": "<english-content-id>",
+  "referenceVersion": "<english-content-version>",
+  "reason": "I compared the full translations and verified that they belong together.",
+  "deleteEmptySource": false
+}
+```
+
+The source must have no English translation, both parents must have the same Blog/Page
+post type, and the destination must have one English reference and no translation in the
+source language. Duplicate language records, conflicting shared media/encryption keys or
+localized image dependencies stop the move. Existing Edit, Translate and McpView permissions
+are checked for both articles and their languages; changed groups also require Assign, and
+published content requires Publish and the existing MCP user-confirmation round trip.
+Draft-only moves proceed after validation without an approval proposal.
+
+The same translation ID, text, slug, language, dates and localized media are retained.
+The destination supplies groups, tags, images and layout. Language lists are repaired on
+both articles. Server-set `previousParentIds` preserve saved activity across the move.
+The source Post is always retained; `deleteEmptySource: true` is rejected.
+
+Success returns `status: "applied"`, `applied: true`, the translation/source/destination IDs,
+its current version and `sourceRetained: true`. A declined or cancelled confirmation changes
+nothing. Stale document versions require a fresh fetch and a new request.
+
+CouchDB does not commit multiple documents atomically. A private Sidecar execution receipt
+is written only when an authorized move starts, and a server-controlled receipt ID on the
+translation makes retries safe. This is execution bookkeeping, with no proposed content or
+approval state. It never enters ordinary queries or sync. After an interrupted operation,
+retry the **exact same arguments** to finish language-list repairs and record completion
+without reapplying the move or replacing a later content edit. Ordinary writes coordinate
+through article locks; locks left by a crashed process require administrator recovery after
+draining the affected API writers. The `editorial-children` metadata view must ship with the
+API. Deploy compatible API instances together before using direct regrouping.

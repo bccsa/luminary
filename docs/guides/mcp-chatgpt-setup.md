@@ -584,8 +584,9 @@ do not claim an exhaustive or confirmed match. Oversized analyses return an erro
 can reduce the candidate set or inspect full text with `fetch` and `fetch_text`.
 
 **Checkpoint:** you can review article findings and suggested matches, and no content has
-been changed. CMS proposals, approval controls, moving translations and deleting duplicate
-articles belong to later phases. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
+been changed. These tools only inspect articles. To link a translation directly, follow
+[Test direct linking after the branch split](#test-direct-linking-after-the-branch-split).
+Editor approval and article deletion are separate workflows. See the [tool contracts and limits](../../api/docs/mcp.md#read-only-editorial-checks).
 
 ## Restarting development later
 
@@ -894,3 +895,24 @@ verified, and editors have the information needed to connect and request support
 
 Keep access tokens, refresh tokens, authorization codes, cookies, client secrets, and the
 ngrok authtoken out of screenshots and shared logs.
+
+
+## Test direct linking after the branch split
+
+The MCP branch includes `propose_article_regrouping` as a direct linking action. The separate
+editorial proposal branch retains its CMS approval workflow. Refresh the connector and start
+a new chat after changing branches so the tool description matches the running API.
+
+1. Create an English Blog draft, and a separate French-only Blog draft containing its translation.
+2. Ask `audit_article` to inspect the French article, then use `find_article_matches` with the
+   English article as an explicit candidate. Read both complete texts to confirm their meaning.
+3. Fetch the French translation, English article and English translation and keep all three versions.
+4. Ask `propose_article_regrouping` to link the French translation to the English article,
+   passing `mode: "apply"`, those IDs/versions and a reason. Keep `deleteEmptySource` false.
+5. Confirm that the returned status is `applied`, both languages appear under the English
+   article in the CMS, and the French translation retains its ID and text. The empty source
+   article remains. No proposal is submitted and no CMS approval is needed.
+6. If published content is involved, test declining the MCP confirmation first: nothing should
+   move. Retry and accept to apply the link. Test an outdated version: it must be rejected.
+7. If a request is interrupted, retry the exact same arguments rather than creating another
+   translation. Completion must preserve later content edits and avoid duplicate translations.

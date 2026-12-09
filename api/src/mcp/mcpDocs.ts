@@ -58,6 +58,7 @@ const EDITABLE_FIELDS: Partial<Record<DocType, string[]>> = {
 
 /** Fields never returned to an AI client: internal, credential-related, or bulky. */
 const HIDDEN_FIELDS = [
+    "articleRegroupingId",
     "editorialApproval",
     "_rev",
     "fts",

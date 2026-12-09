@@ -26,6 +26,11 @@ import { isTrackableSlugChange } from "./computePreviousSlugs";
 import processDefaultAffinityDto from "./documentProcessing/processDefaultAffinityDto";
 import { DefaultAffinityDto } from "../dto/DefaultAffinityDto";
 
+import { randomUUID } from "crypto";
+import { withArticleMutationLocks } from "./articleMutationLock";
+import { validateChangeRequestAccess } from "./validateChangeRequestAccess";
+import { ValidationResult } from "./ValidationResult";
+
 type ProcessChangeRequestResult = {
     result: DbUpsertResult;
     warnings?: string[];
@@ -38,8 +43,50 @@ export async function processChangeRequest(
     groupMembership: Array<Uuid>,
     db: DbService,
 ): Promise<ProcessChangeRequestResult> {
+    if (![DocType.Post, DocType.Tag, DocType.Content].includes(changeRequest?.doc?.type))
+        return processLocked(userId, changeRequest, groupMembership, db);
+    const validation = await validateChangeRequest(changeRequest, groupMembership, db);
+    if (!validation.validated) throw new Error(validation.error);
+    const doc = validation.validatedData;
+    const previous = (await db.getDoc(doc._id)).docs?.[0] as any;
+    const ids =
+        doc.type === DocType.Content
+            ? [(doc as ContentDto).parentId, previous?.parentId]
+            : [doc._id];
+    return withArticleMutationLocks(db, ids, randomUUID(), async () => {
+        const access = await validateChangeRequestAccess(
+            { ...changeRequest, doc },
+            groupMembership,
+            db,
+        );
+        if (!access.validated) throw new Error(access.error);
+        if (doc.type === DocType.Content && !(await db.getDoc(doc._id)).docs?.length) {
+            const siblings =
+                (await db.getContentByParentId((doc as ContentDto).parentId)).docs ?? [];
+            if (
+                siblings.some(
+                    (child) =>
+                        child._id !== doc._id &&
+                        child.language === (doc as ContentDto).language &&
+                        !child.deleteReq,
+                )
+            )
+                throw new Error("This article already has a translation in that language");
+        }
+        return processLocked(userId, changeRequest, groupMembership, db, validation);
+    });
+}
+
+async function processLocked(
+    userId: string,
+    changeRequest: ChangeReqDto,
+    groupMembership: Array<Uuid>,
+    db: DbService,
+    prevalidated?: ValidationResult,
+): Promise<ProcessChangeRequestResult> {
     // Validate change request
-    const validationResult = await validateChangeRequest(changeRequest, groupMembership, db);
+    const validationResult =
+        prevalidated ?? (await validateChangeRequest(changeRequest, groupMembership, db));
 
     if (!validationResult.validated) {
         throw new Error(validationResult.error);

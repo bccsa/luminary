@@ -100,3 +100,14 @@ change the user declined.
   to both.
 - Writes follow the change-request validator's rules, so a change to those rules applies to both
   transports.
+
+
+### Direct article linking
+
+The MCP-only branch also exposes `propose_article_regrouping` with direct-application
+semantics. It uses current CMS permissions and the existing MCP confirmation mechanism for
+published changes; it does not create or approve an editorial proposal. The orphaned
+translation keeps its ID and content, inherits the destination's article fields, and retains
+former parent IDs for saved reader activity. The source article is retained. Private Sidecar
+execution receipts and coordinated conditional writes support interrupted requests without
+claiming a multi-document transaction. Editor-reviewed proposals remain separate work.

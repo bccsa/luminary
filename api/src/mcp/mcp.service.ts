@@ -1,3 +1,5 @@
+import { registerRegroupingTool } from "./tools/regroupingTool";
+import { ArticleRegroupingService } from "./articleRegrouping.service";
 import { hkdfSync } from "crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -32,7 +34,8 @@ const INSTRUCTIONS =
     "Create a post or tag before its translations. Updates need the version from the latest fetch. " +
     "Changes to published content, redirects and languages need user confirmation. " +
     "Article text is HTML (p, br, h1-h6, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, a). " +
-    "Use audit_article and find_article_matches for read-only editorial checks. Candidate scores are heuristics, never proof of matching meaning; review full text before recommending regrouping.";
+    "Use audit_article and find_article_matches for read-only editorial checks. Candidate scores are heuristics, never proof of matching meaning; review full text before recommending regrouping. " +
+    "propose_article_regrouping links an orphaned translation directly, without a stored approval proposal; published changes require confirmation and the source article is retained.";
 
 /** Session of the request a server instance serves, passed through the SDK as `authInfo.extra`. */
 function sessionOf(ctx: { authInfo?: { extra?: Record<string, unknown> } } | undefined) {
@@ -54,9 +57,11 @@ export class McpService {
         changeRequestRateLimiter: ChangeRequestRateLimiterService,
         mcpRateLimiter: McpRateLimiterService,
         db: DbService,
+        articleRegroupingService: ArticleRegroupingService,
         @Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger,
     ) {
         this.deps = {
+            articleRegroupingService,
             queryService,
             ftsSearchService,
             changeRequestService,
@@ -105,6 +110,7 @@ export class McpService {
         registerReadTools(server, env);
         registerEditorialTools(server, env);
         registerWriteTools(server, env);
+        registerRegroupingTool(server, env);
         return server;
     }
 

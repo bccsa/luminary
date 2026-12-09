@@ -1,3 +1,4 @@
+import { ArticleRegroupingService } from "./articleRegrouping.service";
 import "reflect-metadata";
 import { Test } from "@nestjs/testing";
 import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
@@ -295,6 +296,7 @@ describe("McpController (HTTP + MCP tools)", () => {
             controllers: [McpController],
             providers: [
                 McpService,
+                ArticleRegroupingService,
                 QueryService,
                 QueryRateLimiterService,
                 ChangeRequestRateLimiterService,
@@ -494,6 +496,7 @@ describe("McpController (HTTP + MCP tools)", () => {
                     "fetch_text",
                     "audit_article",
                     "find_article_matches",
+                    "propose_article_regrouping",
                     "list_content",
                     "list_documents",
                     "save_language",
@@ -1048,6 +1051,106 @@ describe("McpController (HTTP + MCP tools)", () => {
             const oversized = await call(client, "audit_article", { id: source._id });
             expect(oversized.isError).toBe(true);
             expect(JSON.stringify(oversized)).toContain("analysis exceeds");
+            await client.close();
+        });
+    });
+
+    describe("direct regrouping tool", () => {
+        const args = () => ({
+            mode: "apply",
+            translationId: DRAFT._id,
+            version: docVersion(DRAFT),
+            destinationArticleId: POST._id,
+            destinationVersion: docVersion(POST),
+            referenceTranslationId: PUBLISHED._id,
+            referenceVersion: docVersion(PUBLISHED),
+            reason: "Verified the complete English and French text",
+        });
+        function stub(live: boolean) {
+            const service = app.get(ArticleRegroupingService);
+            jest.spyOn(service, "prepare").mockResolvedValue({
+                operation: {
+                    targetId: DRAFT._id,
+                    baseVersion: docVersion(DRAFT),
+                    baseFingerprint: "stable-fingerprint",
+                    requestHash: "stable-request",
+                    live,
+                } as any,
+                resumed: false,
+            });
+            jest.spyOn(service, "describe").mockReturnValue(
+                "Link the French translation to its English article.",
+            );
+            return jest.spyOn(service, "apply").mockResolvedValue({
+                status: "applied",
+                applied: true,
+                translationId: DRAFT._id,
+                sourceArticleId: "source",
+                destinationArticleId: POST._id,
+                version: "current",
+                duplicate: false,
+                sourceRetained: true,
+                message: "Linked directly",
+            });
+        }
+
+        it("links a draft directly without an approval proposal", async () => {
+            const apply = stub(false);
+            const client = await connect("editor-token");
+            const result = await call(client, "propose_article_regrouping", args());
+            expect(result.structuredContent.applied).toBe(true);
+            expect(apply).toHaveBeenCalledTimes(1);
+            expect(elicited).toEqual([]);
+            await client.close();
+        });
+
+        it("confirms a published move before applying it", async () => {
+            const apply = stub(true);
+            const client = await connect("editor-token", "modern", "accept");
+            const result = await call(client, "propose_article_regrouping", args());
+            expect(result.structuredContent.applied).toBe(true);
+            expect(apply).toHaveBeenCalledTimes(1);
+            expect(elicited).toEqual(["Link the French translation to its English article."]);
+            await client.close();
+        });
+
+        it.each(["decline", "cancel"] as const)(
+            "leaves articles unchanged on %s",
+            async (answer) => {
+                const apply = stub(true);
+                const client = await connect("editor-token", "modern", answer);
+                const result = await call(client, "propose_article_regrouping", args());
+                expect(result.structuredContent.status).toBe("not_applied");
+                expect(apply).not.toHaveBeenCalled();
+                await client.close();
+            },
+        );
+
+        it("refuses a live move when confirmation is unavailable", async () => {
+            const apply = stub(true);
+            const client = await connect("editor-token");
+            const result = await call(client, "propose_article_regrouping", args());
+            expect(result.isError).toBe(true);
+            expect(result.content[0].text).toContain("needs your confirmation");
+            expect(apply).not.toHaveBeenCalled();
+            await client.close();
+        });
+
+        it("rejects requests to delete the source or forge confirmation", async () => {
+            const apply = stub(false);
+            const client = await connect("editor-token");
+            for (const extra of [{ deleteEmptySource: true }, { confirmed: true }]) {
+                const result = await call(client, "propose_article_regrouping", {
+                    ...args(),
+                    ...extra,
+                });
+                expect(result.isError).toBe(true);
+            }
+            const legacyProposalArgs: Record<string, unknown> = { ...args() };
+            delete legacyProposalArgs.mode;
+            const legacy = await call(client, "propose_article_regrouping", legacyProposalArgs);
+            expect(legacy.isError).toBe(true);
+            expect(apply).not.toHaveBeenCalled();
             await client.close();
         });
     });

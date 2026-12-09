@@ -221,4 +221,17 @@ export class ContentDto extends _contentBaseDto {
     @IsString({ each: true })
     @Expose()
     previousSlugs?: string[];
+
+    /** Server-set former article IDs used to preserve saved reader activity after regrouping. */
+    @IsOptional()
+    @IsArray()
+    @IsString({ each: true })
+    @Expose()
+    previousParentIds?: Uuid[];
+
+    /** Server-set pointer to the private receipt of the most recent direct regrouping. */
+    @IsOptional()
+    @IsString()
+    @Expose()
+    articleRegroupingId?: string;
 }

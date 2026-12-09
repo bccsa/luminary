@@ -145,6 +145,10 @@ export type ContentDto = ContentBaseDto & {
     statusChangeDeleteCmdId?: Uuid;
     /** Server-set history of past slugs this doc was published under. Reserved for future ISR/SSG use. */
     previousSlugs?: string[];
+    /** Server-set former article IDs used to preserve saved reader activity after regrouping. */
+    previousParentIds?: Uuid[];
+    /** Server-set pointer to the private receipt of the most recent direct regrouping. */
+    articleRegroupingId?: string;
 };
 
 export type ContentParentDto = ContentBaseDto & {
