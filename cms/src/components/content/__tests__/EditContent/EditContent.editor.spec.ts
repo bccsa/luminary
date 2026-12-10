@@ -88,6 +88,42 @@ describe("EditContent - Rich Text Editor and Slug Management", () => {
         });
     });
 
+    const saveAuthorChange = async () => {
+        const wrapper = mount(EditContent, {
+            props: {
+                docType: DocType.Post,
+                id: mockPostDto._id,
+                languageCode: "eng",
+                tagOrPostType: PostType.Blog,
+            },
+        });
+        await waitForExpect(() => {
+            expect(wrapper.find('input[name="author"]').exists()).toBe(true);
+        });
+        await wrapper.find('input[name="author"]').setValue("New Author");
+        await wrapper.find('[data-test="save-button"]').trigger("click");
+
+        let types: string[] = [];
+        await waitForExpect(async () => {
+            const res = await db.localChanges.orderBy("id").toArray();
+            expect(res.length).toBe(2);
+            types = res.map((change) => change.doc!.type);
+        });
+        return types;
+    };
+
+    it("queues the content before a post the server already has", async () => {
+        // The server re-stamps a post's content from its stored copy when the post is saved,
+        // so content queued after the post would come back with the text from before the save.
+        await db.docs.put({ ...mockPostDto, _rev: "1-abc" });
+
+        expect(await saveAuthorChange()).toEqual([DocType.Content, DocType.Post]);
+    });
+
+    it("queues a post the server doesn't have yet before its content", async () => {
+        expect(await saveAuthorChange()).toEqual([DocType.Post, DocType.Content]);
+    });
+
     it("queues the slug change without creating a client-side redirect", async () => {
         const wrapper = mount(EditContent, {
             props: {
