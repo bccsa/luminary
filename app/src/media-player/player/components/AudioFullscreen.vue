@@ -1248,7 +1248,6 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
 
                 <div class="lmpl-afs-controls">
                     <div
-                        v-if="!isLive || isVideo"
                         class="lmpl-afs-timeline"
                     >
                         <span

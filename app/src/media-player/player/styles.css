@@ -2458,6 +2458,7 @@
     position: relative;
     z-index: 36;
     display: flex;
+    transform: translateY(-13px);
     align-items: stretch;
     justify-content: center;
     gap: 0;
