@@ -39,16 +39,19 @@ config.global.stubs.Teleport = true;
 
 const openMenu = async (wrapper: any) => {
     await nextTick();
-    await wrapper.find("input[type='checkbox'][aria-hidden='true']").setValue(true);
+    await wrapper.find("button[name='profile-menu-btn']").trigger("click");
+    await nextTick();
 };
 
 const closeMenu = async (wrapper: any) => {
     await nextTick();
-    await wrapper.find("input[type='checkbox'][aria-hidden='true']").setValue(false);
+    await wrapper.find("button[aria-label='Close menu']").trigger("click");
+    await nextTick();
 };
 
 const isMenuOpen = async (wrapper: any) => {
-    return wrapper.find("input[type='checkbox'][aria-hidden='true']").element.checked;
+    await nextTick();
+    return wrapper.find("button[aria-label='Close menu']").exists();
 };
 
 describe("ProfileMenu", () => {
