@@ -5,7 +5,7 @@ import ProfileMenu from "./ProfileMenu.vue";
 import * as auth from "@/auth";
 import { setActivePinia } from "pinia";
 import { createTestingPinia } from "@pinia/testing";
-import { ref, nextTick } from "vue";
+import { ref, nextTick, defineComponent, type PropType } from "vue";
 import waitForExpect from "wait-for-expect";
 import { mockLanguageDtoEng } from "@/tests/mockdata";
 import { isConnected } from "luminary-shared";
