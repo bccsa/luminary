@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from "vue";
+import { useSheetDrag } from "../ui/useSheetDrag";
 
 /** One row, as the native player's `ChoiceMenu.Row`: a radio choice, or a switch when `toggle`. */
 export type ChoiceSheetRow = {
@@ -51,26 +52,7 @@ function onKeydown(event: KeyboardEvent): void {
     emit("close");
 }
 
-/** How far a drag down on the grip goes before it lets the drawer go. */
-const DRAG_CLOSE_PX = 64;
-const dragFrom = ref<{ id: number; y: number } | null>(null);
-const dragBy = ref(0);
-function onGripDown(event: PointerEvent): void {
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-    dragFrom.value = { id: event.pointerId, y: event.clientY };
-    dragBy.value = 0;
-}
-function onGripMove(event: PointerEvent): void {
-    if (dragFrom.value?.id !== event.pointerId) return;
-    dragBy.value = Math.max(0, event.clientY - dragFrom.value.y);
-}
-function onGripUp(event: PointerEvent): void {
-    if (dragFrom.value?.id !== event.pointerId) return;
-    const far = dragBy.value >= DRAG_CLOSE_PX;
-    dragFrom.value = null;
-    dragBy.value = 0;
-    if (far && event.type === "pointerup") emit("close");
-}
+const sheetDrag = useSheetDrag(el, () => emit("close"), ".lmpl-choice-list");
 
 onMounted(async () => {
     await nextTick();
@@ -92,26 +74,26 @@ onMounted(async () => {
         <div
             ref="el"
             class="lmpl-browse lmpl-sheet-fit lmpl-choice"
-            :class="{ 'lmpl-browse-dragging': dragFrom !== null }"
-            :style="dragBy ? { transform: `translateY(${dragBy}px)` } : undefined"
+            :class="{ 'lmpl-browse-dragging': sheetDrag.dragging.value }"
+            :style="sheetDrag.style.value"
             role="dialog"
             :aria-label="title"
             tabindex="-1"
             data-test="choiceSheet"
             @keydown="onKeydown"
-            @pointerdown.stop
-            @pointerup.stop
+            @pointerdown.stop="sheetDrag.pointer.onPointerdown"
+            @pointermove="sheetDrag.pointer.onPointermove"
+            @pointerup.stop="sheetDrag.pointer.onPointerup"
+            @pointercancel="sheetDrag.pointer.onPointercancel"
+            @lostpointercapture="sheetDrag.pointer.onLostpointercapture"
+            @touchstart.passive="sheetDrag.touch.onTouchstart"
+            @touchmove="sheetDrag.touch.onTouchmove"
+            @touchend="sheetDrag.touch.onTouchend"
+            @touchcancel="sheetDrag.touch.onTouchcancel"
             @dblclick.stop
             @click.stop
         >
-            <div
-                class="lmpl-browse-grip"
-                aria-hidden="true"
-                @pointerdown="onGripDown"
-                @pointermove="onGripMove"
-                @pointerup="onGripUp"
-                @pointercancel="onGripUp"
-            >
+            <div class="lmpl-browse-grip" aria-hidden="true">
                 <span></span>
             </div>
             <div class="lmpl-choice-head">

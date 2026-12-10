@@ -242,11 +242,13 @@ const menu = ref<MenuId | null>(null);
 const rootEl = ref<HTMLElement | null>(null);
 
 const MENU_GAP = 12;
+/** How far a menu stands off its button, as on Android. */
+const MENU_FROM_TOOL = 8;
 
 /**
- * Keeps an open menu on the screen: no taller than the room above its button, scrolling inside if it is longer,
- * and no further out than the screen's edges. The menu sits over its button centred, which in a short, wide view
- * puts it past the edge or the top.
+ * Keeps an open menu on the screen: over its button, or under it when there is more room there and not enough above
+ * (as Android's menu flips), no taller than that room, scrolling inside if it is longer, and no further out than the
+ * screen's edges.
  */
 function placeMenu(): void {
     const root = rootEl.value;
@@ -254,8 +256,14 @@ function placeMenu(): void {
     const tool = menuEl?.parentElement;
     if (!root || !menuEl || !tool) return;
     const bounds = root.getBoundingClientRect();
-    const room = tool.getBoundingClientRect().top - bounds.top - MENU_GAP - 8;
-    menuEl.style.maxHeight = `${Math.max(120, room)}px`;
+    const toolRect = tool.getBoundingClientRect();
+    const above = toolRect.top - bounds.top - MENU_FROM_TOOL - MENU_GAP;
+    const below = bounds.bottom - toolRect.bottom - MENU_FROM_TOOL - MENU_GAP;
+    menuEl.classList.remove("lmpl-afs-menu-below");
+    menuEl.style.maxHeight = "";
+    const flip = menuEl.scrollHeight > above && below > above;
+    menuEl.classList.toggle("lmpl-afs-menu-below", flip);
+    menuEl.style.maxHeight = `${Math.max(120, flip ? below : above)}px`;
     menuEl.style.translate = "0 0";
     const rect = menuEl.getBoundingClientRect();
     const over = rect.right - (bounds.right - MENU_GAP);
@@ -1456,6 +1464,146 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 </div>
                             </div>
 
+                            <div v-if="!isVideo" class="lmpl-afs-tool">
+                                <button
+                                    type="button"
+                                    class="lmpl-afs-toolcell"
+                                    :aria-label="messages.sleepTimer"
+                                    :aria-expanded="menu === 'sleep'"
+                                    aria-haspopup="menu"
+                                    :class="{ 'lmpl-afs-on': sleepTimer }"
+                                    data-test="afsSleep"
+                                    @click="toggleMenu('sleep')"
+                                >
+                                    <span class="lmpl-afs-toolbadge">
+                                        <span
+                                            v-if="sleepCaption"
+                                            class="lmpl-afs-badge"
+                                            data-test="afsSleepCaption"
+                                            >{{ sleepCaption }}</span
+                                        >
+                                    </span>
+                                    <NowPlayingGlyph
+                                        class="lmpl-afs-toolglyph"
+                                        :glyph="sleepTimer ? moonFilled : moon"
+                                        :data-glyph="sleepTimer ? 'moonFilled' : 'moon'"
+                                    />
+                                    <span class="lmpl-afs-toollabel">{{
+                                        messages.sleepShort
+                                    }}</span>
+                                </button>
+                                <div
+                                    v-if="menu === 'sleep'"
+                                    class="lmpl-afs-menu"
+                                    role="menu"
+                                    :aria-label="messages.sleepTimer"
+                                >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.sleepTimer }}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="menuitemradio"
+                                        :aria-checked="sleepTimer === null"
+                                        class="lmpl-afs-menuitem"
+                                        data-test="afsSleepOff"
+                                        @click="chooseSleep(null)"
+                                    >
+                                        {{ messages.sleepOff }}
+                                    </button>
+                                    <button
+                                        v-for="minutes in SLEEP_MINUTES"
+                                        :key="minutes"
+                                        type="button"
+                                        role="menuitemradio"
+                                        :aria-checked="
+                                            sleepTimer?.kind === 'minutes' &&
+                                            sleepMinutes === minutes
+                                        "
+                                        class="lmpl-afs-menuitem"
+                                        :data-test="`afsSleep${minutes}`"
+                                        @click="chooseSleep({ kind: 'minutes', minutes })"
+                                    >
+                                        {{ formatMinutes(messages.sleepMinutes, minutes) }}
+                                    </button>
+                                    <button
+                                        v-if="chapters.length > 1 && chapterIndex >= 0"
+                                        type="button"
+                                        role="menuitemradio"
+                                        :aria-checked="sleepTimer?.kind === 'chapter'"
+                                        class="lmpl-afs-menuitem"
+                                        data-test="afsSleepChapter"
+                                        @click="chooseSleep({ kind: 'chapter' })"
+                                    >
+                                        {{ messages.sleepEndOfChapter }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Subtitles, with sound alone too (where they show as the lyrics): one tool, one name. -->
+                            <div v-if="subtitleTracks.length > 0" class="lmpl-afs-tool">
+                                <button
+                                    type="button"
+                                    class="lmpl-afs-toolcell"
+                                    :class="{ 'lmpl-afs-on': activeSubtitleTrackId }"
+                                    :aria-label="messages.subtitlesMenuLabel"
+                                    :aria-expanded="menu === 'subtitles'"
+                                    aria-haspopup="menu"
+                                    :data-test="isVideo ? 'afsSubtitles' : 'afsLyricsLanguage'"
+                                    @click="toggleMenu('subtitles')"
+                                >
+                                    <span class="lmpl-afs-toolbadge">
+                                        <span
+                                            v-if="subtitlesBadgeText"
+                                            class="lmpl-afs-badge"
+                                            data-test="afsSubtitlesBadge"
+                                            >{{ subtitlesBadgeText }}</span
+                                        >
+                                    </span>
+                                    <NowPlayingGlyph
+                                        class="lmpl-afs-toolglyph"
+                                        :glyph="activeSubtitleTrackId ? captionsOn : captionsOff"
+                                        :data-glyph="
+                                            activeSubtitleTrackId ? 'captionsOn' : 'captionsOff'
+                                        "
+                                    />
+                                    <span class="lmpl-afs-toollabel">{{
+                                        messages.subtitlesMenuLabel
+                                    }}</span>
+                                </button>
+                                <div
+                                    v-if="menu === 'subtitles'"
+                                    class="lmpl-afs-menu"
+                                    role="menu"
+                                    :aria-label="messages.subtitlesMenuLabel"
+                                >
+                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
+                                        {{ messages.subtitlesMenuLabel }}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="menuitemradio"
+                                        :aria-checked="!activeSubtitleTrackId"
+                                        class="lmpl-afs-menuitem"
+                                        :data-test="isVideo ? 'afsSubtitlesOff' : 'afsLyricsOff'"
+                                        @click="chooseSubtitles(null)"
+                                    >
+                                        {{ messages.subtitlesOff }}
+                                    </button>
+                                    <button
+                                        v-for="track in subtitleTracks"
+                                        :key="track.id"
+                                        type="button"
+                                        role="menuitemradio"
+                                        :aria-checked="track.id === activeSubtitleTrackId"
+                                        class="lmpl-afs-menuitem"
+                                        @click="chooseSubtitles(track.id)"
+                                    >
+                                        {{ track.label }}
+                                    </button>
+                                </div>
+                            </div>
+
                             <div v-if="qualityTool" class="lmpl-afs-tool">
                                 <button
                                     type="button"
@@ -1546,82 +1694,6 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                 </div>
                             </div>
 
-                            <div v-if="!isVideo" class="lmpl-afs-tool">
-                                <button
-                                    type="button"
-                                    class="lmpl-afs-toolcell"
-                                    :aria-label="messages.sleepTimer"
-                                    :aria-expanded="menu === 'sleep'"
-                                    aria-haspopup="menu"
-                                    :class="{ 'lmpl-afs-on': sleepTimer }"
-                                    data-test="afsSleep"
-                                    @click="toggleMenu('sleep')"
-                                >
-                                    <span class="lmpl-afs-toolbadge">
-                                        <span
-                                            v-if="sleepCaption"
-                                            class="lmpl-afs-badge"
-                                            data-test="afsSleepCaption"
-                                            >{{ sleepCaption }}</span
-                                        >
-                                    </span>
-                                    <NowPlayingGlyph
-                                        class="lmpl-afs-toolglyph"
-                                        :glyph="sleepTimer ? moonFilled : moon"
-                                        :data-glyph="sleepTimer ? 'moonFilled' : 'moon'"
-                                    />
-                                    <span class="lmpl-afs-toollabel">{{
-                                        messages.sleepShort
-                                    }}</span>
-                                </button>
-                                <div
-                                    v-if="menu === 'sleep'"
-                                    class="lmpl-afs-menu"
-                                    role="menu"
-                                    :aria-label="messages.sleepTimer"
-                                >
-                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
-                                        {{ messages.sleepTimer }}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        role="menuitemradio"
-                                        :aria-checked="sleepTimer === null"
-                                        class="lmpl-afs-menuitem"
-                                        data-test="afsSleepOff"
-                                        @click="chooseSleep(null)"
-                                    >
-                                        {{ messages.sleepOff }}
-                                    </button>
-                                    <button
-                                        v-for="minutes in SLEEP_MINUTES"
-                                        :key="minutes"
-                                        type="button"
-                                        role="menuitemradio"
-                                        :aria-checked="
-                                            sleepTimer?.kind === 'minutes' &&
-                                            sleepMinutes === minutes
-                                        "
-                                        class="lmpl-afs-menuitem"
-                                        :data-test="`afsSleep${minutes}`"
-                                        @click="chooseSleep({ kind: 'minutes', minutes })"
-                                    >
-                                        {{ formatMinutes(messages.sleepMinutes, minutes) }}
-                                    </button>
-                                    <button
-                                        v-if="chapters.length > 1 && chapterIndex >= 0"
-                                        type="button"
-                                        role="menuitemradio"
-                                        :aria-checked="sleepTimer?.kind === 'chapter'"
-                                        class="lmpl-afs-menuitem"
-                                        data-test="afsSleepChapter"
-                                        @click="chooseSleep({ kind: 'chapter' })"
-                                    >
-                                        {{ messages.sleepEndOfChapter }}
-                                    </button>
-                                </div>
-                            </div>
-
                             <div v-if="audioTracks.length > 1" class="lmpl-afs-tool">
                                 <button
                                     type="button"
@@ -1665,70 +1737,6 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                                         :aria-checked="track.id === activeAudioTrackId"
                                         class="lmpl-afs-menuitem"
                                         @click="chooseTrack(track.id)"
-                                    >
-                                        {{ track.label }}
-                                    </button>
-                                </div>
-                            </div>
-
-                            <!-- Subtitles, with sound alone too (where they show as the lyrics): one tool, one name. -->
-                            <div v-if="subtitleTracks.length > 0" class="lmpl-afs-tool">
-                                <button
-                                    type="button"
-                                    class="lmpl-afs-toolcell"
-                                    :class="{ 'lmpl-afs-on': activeSubtitleTrackId }"
-                                    :aria-label="messages.subtitlesMenuLabel"
-                                    :aria-expanded="menu === 'subtitles'"
-                                    aria-haspopup="menu"
-                                    :data-test="isVideo ? 'afsSubtitles' : 'afsLyricsLanguage'"
-                                    @click="toggleMenu('subtitles')"
-                                >
-                                    <span class="lmpl-afs-toolbadge">
-                                        <span
-                                            v-if="subtitlesBadgeText"
-                                            class="lmpl-afs-badge"
-                                            data-test="afsSubtitlesBadge"
-                                            >{{ subtitlesBadgeText }}</span
-                                        >
-                                    </span>
-                                    <NowPlayingGlyph
-                                        class="lmpl-afs-toolglyph"
-                                        :glyph="activeSubtitleTrackId ? captionsOn : captionsOff"
-                                        :data-glyph="
-                                            activeSubtitleTrackId ? 'captionsOn' : 'captionsOff'
-                                        "
-                                    />
-                                    <span class="lmpl-afs-toollabel">{{
-                                        messages.subtitlesMenuLabel
-                                    }}</span>
-                                </button>
-                                <div
-                                    v-if="menu === 'subtitles'"
-                                    class="lmpl-afs-menu"
-                                    role="menu"
-                                    :aria-label="messages.subtitlesMenuLabel"
-                                >
-                                    <div class="lmpl-afs-menutitle" aria-hidden="true">
-                                        {{ messages.subtitlesMenuLabel }}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        role="menuitemradio"
-                                        :aria-checked="!activeSubtitleTrackId"
-                                        class="lmpl-afs-menuitem"
-                                        :data-test="isVideo ? 'afsSubtitlesOff' : 'afsLyricsOff'"
-                                        @click="chooseSubtitles(null)"
-                                    >
-                                        {{ messages.subtitlesOff }}
-                                    </button>
-                                    <button
-                                        v-for="track in subtitleTracks"
-                                        :key="track.id"
-                                        type="button"
-                                        role="menuitemradio"
-                                        :aria-checked="track.id === activeSubtitleTrackId"
-                                        class="lmpl-afs-menuitem"
-                                        @click="chooseSubtitles(track.id)"
                                     >
                                         {{ track.label }}
                                     </button>

@@ -407,3 +407,46 @@ describe("LuminaryPlayer chapter skips", () => {
         expect(step(1).getAttribute("aria-label")).toBe("Volgende");
     });
 });
+
+describe("BrowsePanel — dragged down", () => {
+    const panel = (w: VueWrapper) => w.find("[data-test=browsePanel]");
+    const at = (clientY: number, extra: Record<string, unknown> = {}) => ({
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+        buttons: 1,
+        clientX: 50,
+        clientY,
+        ...extra,
+    });
+
+    it("follows the pointer from its head, and springs back when a lost release leaves only a hover", async () => {
+        const w = mountPanel();
+        const grip = w.find("[data-test=browseGrip]");
+        await grip.trigger("pointerdown", at(100));
+        await grip.trigger("pointermove", at(160));
+        expect(panel(w).attributes("style")).toContain("translateY(60px)");
+        // The button came up somewhere this never heard of: a hover moves nothing.
+        await grip.trigger("pointermove", at(140, { buttons: 0 }));
+        expect(panel(w).attributes("style") ?? "").not.toContain("translateY");
+        await grip.trigger("pointermove", at(200, { buttons: 0 }));
+        expect(panel(w).attributes("style") ?? "").not.toContain("translateY");
+        expect(w.emitted("close")).toBeUndefined();
+    });
+
+    it("slides out and closes when let go past a quarter of its height", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const w = mountPanel();
+            const grip = w.find("[data-test=browseGrip]");
+            await grip.trigger("pointerdown", at(100));
+            await grip.trigger("pointermove", at(400));
+            await grip.trigger("pointerup", at(400, { buttons: 0 }));
+            expect(w.emitted("close")).toBeUndefined();
+            vi.advanceTimersByTime(320);
+            expect(w.emitted("close")).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

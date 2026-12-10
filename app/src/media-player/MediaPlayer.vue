@@ -40,6 +40,11 @@ import type {
 } from "@luminary-media-converter/player-web";
 // Straight from their modules: the player's index also loads the web player, which the native app does not use.
 import AudioFullscreen from "@/media-player/player/components/AudioFullscreen.vue";
+import {
+    createVerticalDrag,
+    SETTLE_EASING,
+    sheetCloses,
+} from "@/media-player/player/ui/dragGesture";
 import ScrubPicture from "@/media-player/player/components/ScrubPicture.vue";
 import ScrubRoster from "@/media-player/player/components/ScrubRoster.vue";
 import type { ScrubPosition } from "@/media-player/player/ui/audioFullscreen";
@@ -324,44 +329,39 @@ const sectionEl = ref<HTMLElement | null>(null);
 const sheetTop = ref(0);
 /** The shortest stretch a drag's speed is read over. */
 const MIN_SPEED_SAMPLE_MS = 4;
-/** How long the sheet takes to slide away or spring back once let go. */
-const SHEET_SLIDE_MS = 200;
+/** How long the sheet takes to slide away or spring back once let go (native's sheet slide). */
+const SHEET_SLIDE_MS = 300;
 const sheetDragY = ref(0);
 const sheetDragging = ref(false);
 /** Sliding out: the sheet is on its way off, and goes when it has gone. */
 const sheetLeaving = ref(false);
 const sheetEl = ref<HTMLElement | null>(null);
-let sheetTouchY: number | null = null;
-let sheetLastY = 0;
-let sheetLastTime = 0;
-let sheetSpeed = 0;
 let sheetLeaveTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(sheetLeaveTimer));
-/** The touch began on a list that is at its top (or on no list): a pull down is for the sheet. */
-let sheetTouchAtTop = true;
-function onSheetTouchStart(event: TouchEvent) {
-    if (sheetLeaving.value) return;
-    sheetTouchY = event.touches[0]?.clientY ?? null;
-    sheetLastY = sheetTouchY ?? 0;
-    sheetLastTime = event.timeStamp;
-    sheetSpeed = 0;
-    const scroller = (event.target as HTMLElement | null)?.closest<HTMLElement>(".overflow-y-auto");
-    sheetTouchAtTop = !scroller || scroller.scrollTop <= 0;
-}
-function onSheetTouchMove(event: TouchEvent) {
-    if (sheetTouchY === null || !sheetTouchAtTop) return;
-    const y = event.touches[0]?.clientY ?? sheetTouchY;
-    const pull = y - sheetTouchY;
-    if (pull <= 0 && !sheetDragging.value) return;
-    const elapsed = event.timeStamp - sheetLastTime;
-    if (elapsed >= MIN_SPEED_SAMPLE_MS) sheetSpeed = (y - sheetLastY) / elapsed;
-    sheetLastY = y;
-    sheetLastTime = event.timeStamp;
-    // The page does not scroll or bounce under a pull that is the sheet's.
-    if (event.cancelable) event.preventDefault();
-    sheetDragging.value = true;
-    sheetDragY.value = Math.max(0, pull);
-}
+const sheetScrollerOf = (target: EventTarget | null): HTMLElement | null =>
+    target instanceof Element ? target.closest<HTMLElement>(".overflow-y-auto") : null;
+/** A pull down follows the pointer: from the sheet's head at any time, from its list once that is at its top. */
+const sheetGesture = createVerticalDrag({
+    claim: (dy, target) => {
+        if (dy <= 0 || sheetLeaving.value) return false;
+        const scroller = sheetScrollerOf(target);
+        return !scroller || scroller.scrollTop <= 0;
+    },
+    scroller: sheetScrollerOf,
+    move: (dy) => {
+        sheetDragging.value = true;
+        sheetDragY.value = Math.max(0, dy);
+    },
+    end: ({ dy, velocity, lifted }) => {
+        sheetDragging.value = false;
+        if (lifted && sheetCloses(dy, velocity, sheetEl.value?.offsetHeight || window.innerHeight))
+            closeSheet();
+        else sheetDragY.value = 0;
+    },
+});
+onBeforeUnmount(() => {
+    clearTimeout(sheetLeaveTimer);
+    sheetGesture.dispose();
+});
 function closeSheet() {
     // Out through the foot of the player, then gone: an element that is removed cannot slide.
     sheetLeaving.value = true;
@@ -372,14 +372,6 @@ function closeSheet() {
         sheetLeaving.value = false;
         sheetDragY.value = 0;
     }, SHEET_SLIDE_MS);
-}
-function onSheetTouchEnd() {
-    if (sheetTouchY === null) return;
-    const moved = sheetDragY.value;
-    sheetTouchY = null;
-    sheetDragging.value = false;
-    if (letsGo(moved, sheetSpeed, sheetEl.value?.offsetHeight || window.innerHeight)) closeSheet();
-    else sheetDragY.value = 0;
 }
 
 /** A tab of the open sheet: it shows that one, and the sheet stays where it is. */
@@ -2526,7 +2518,8 @@ function onDragMove(event: PointerEvent) {
     dragLastTime = event.timeStamp;
     playerDragY.value = Math.max(0, event.clientY - dragStartY);
     playerDragging.value = playerDragY.value > 0;
-    if (playerDragging.value) nudgeInlineVideo();
+    // Only the platform's own video needs it: on the web a resize every frame re-lays the whole page out.
+    if (playerDragging.value && inlineHole.value) nudgeInlineVideo();
 }
 function onDragEnd() {
     if (dragStartY === null) return;
@@ -2561,50 +2554,104 @@ useEventListener(document, "fullscreenchange", cancelDrag);
 useEventListener(document, "webkitfullscreenchange", cancelDrag);
 
 /**
- * A pull up on the bar opens the player, as a tap does: past a quarter of the bar's height, or a flick up. The bar
- * rises a little under the finger, never more than `BAR_RISE_MAX_PX`, so the pull reads as one.
+ * The bar follows a drag as the native mini player does. Up, the player rises from the bar's top with the pointer
+ * and opens past a quarter of the way it has to come, or on a flick up; otherwise it slides back down. Down, the bar
+ * follows and fades, and closes the player past 40 % of its height or on a flick down; otherwise it settles back.
  */
-const BAR_OPEN_FRACTION = 0.25;
-/** In px per ms (600 px/s). */
-const BAR_FLICK_SPEED = 0.6;
-const BAR_RISE_MAX_PX = 24;
-const barPull = ref(0);
-let barPullStart: { id: number; y: number; captured: boolean } | null = null;
-let barPullLastY = 0;
-let barPullLastTime = 0;
-let barPullSpeed = 0;
-function onBarPullStart(event: PointerEvent) {
-    barPullStart = { id: event.pointerId, y: event.clientY, captured: false };
-    barPullLastY = event.clientY;
-    barPullLastTime = event.timeStamp;
-    barPullSpeed = 0;
+const BAR_EXPAND_FRACTION = 0.25;
+/** In px per ms (native's 600 dp/s). */
+const BAR_EXPAND_FLING = 0.6;
+const BAR_CLOSE_FRACTION = 0.4;
+/** In px per ms (native's 1000 dp/s). */
+const BAR_CLOSE_FLING = 1;
+/** Native's mini player slide. */
+const BAR_SLIDE_MS = 220;
+/** How far the player stands below its place while the bar is pulled up; null when it is not. */
+const playerRise = ref<number | null>(null);
+const barDown = ref(0);
+const barSettling = ref(false);
+let barDirection: "up" | "down" | null = null;
+let riseFrom = 0;
+let riseNaturalTop = 0;
+let barSettleTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(barSettleTimer));
+function barHeight(): number {
+    return bar.value?.offsetHeight || 64;
 }
-function onBarPullMove(event: PointerEvent) {
-    const start = barPullStart;
-    if (!start || event.pointerId !== start.id) return;
-    const up = start.y - event.clientY;
-    // Until it moves up past a tap's slop the press is its button's.
-    if (!start.captured) {
-        if (up <= TAP_SLOP_PX) return;
-        start.captured = true;
-        (event.currentTarget as Element | null)?.setPointerCapture?.(event.pointerId);
-    }
-    const elapsed = event.timeStamp - barPullLastTime;
-    if (elapsed >= MIN_SPEED_SAMPLE_MS) barPullSpeed = (event.clientY - barPullLastY) / elapsed;
-    barPullLastY = event.clientY;
-    barPullLastTime = event.timeStamp;
-    barPull.value = Math.max(0, BAR_RISE_MAX_PX * (1 - Math.exp(-up / (BAR_RISE_MAX_PX * 2))));
+function settleBar(then?: () => void) {
+    barSettling.value = true;
+    clearTimeout(barSettleTimer);
+    barSettleTimer = setTimeout(() => {
+        barSettling.value = false;
+        then?.();
+    }, BAR_SLIDE_MS);
 }
-function onBarPullEnd(event: PointerEvent) {
-    const start = barPullStart;
-    if (!start || event.pointerId !== start.id) return;
-    barPullStart = null;
-    barPull.value = 0;
-    if (!start.captured || event.type !== "pointerup") return;
-    const up = start.y - event.clientY;
-    const height = (event.currentTarget as HTMLElement | null)?.offsetHeight || 64;
-    if (up > height * BAR_OPEN_FRACTION || barPullSpeed <= -BAR_FLICK_SPEED) expandMediaPlayer();
+/** A click on the bar's own background opens the player too; its controls keep their own clicks. */
+function onBarClick(event: MouseEvent) {
+    if ((event.target as Element | null)?.closest?.("button, a, [role=status]")) return;
+    expandMediaPlayer();
 }
+const barGesture = createVerticalDrag({
+    slop: TAP_SLOP_PX,
+    claim: (dy) => {
+        barDirection = dy < 0 ? "up" : "down";
+        if (barDirection === "up") {
+            riseFrom = bar.value?.getBoundingClientRect().top ?? window.innerHeight;
+            riseNaturalTop = sectionEl.value?.offsetTop ?? 0;
+        }
+        clearTimeout(barSettleTimer);
+        barSettling.value = false;
+        return true;
+    },
+    move: (dy) => {
+        if (barDirection === "up")
+            playerRise.value = Math.max(0, riseFrom - riseNaturalTop - Math.max(0, -dy));
+        else barDown.value = Math.max(0, dy);
+    },
+    end: ({ dy, velocity, lifted }) => {
+        const direction = barDirection;
+        barDirection = null;
+        if (direction === "up") {
+            const up = Math.max(0, -dy);
+            playerRise.value = null;
+            if (
+                lifted &&
+                up > 0 &&
+                (up >= riseFrom * BAR_EXPAND_FRACTION || -velocity >= BAR_EXPAND_FLING)
+            )
+                expandMediaPlayer();
+            return;
+        }
+        const down = Math.max(0, dy);
+        if (
+            lifted &&
+            down > 0 &&
+            (down >= barHeight() * BAR_CLOSE_FRACTION || velocity >= BAR_CLOSE_FLING)
+        ) {
+            barDown.value = barHeight() * 2;
+            settleBar(() => {
+                barDown.value = 0;
+                closeMediaPlayer();
+            });
+        } else {
+            barDown.value = 0;
+            settleBar();
+        }
+    },
+});
+onBeforeUnmount(() => barGesture.dispose());
+/** The bar's own motion under a drag, added to where the page's menu puts it. */
+const barDragStyle = computed(() => {
+    if (!barDown.value && !barSettling.value) return {};
+    return {
+        translate: `0 ${barDown.value}px`,
+        opacity: String(1 - Math.min(0.8, barDown.value / (barHeight() * 1.5))),
+        transition:
+            barDown.value && !barSettling.value
+                ? "none"
+                : `translate ${BAR_SLIDE_MS}ms ${SETTLE_EASING}, opacity ${BAR_SLIDE_MS}ms ${SETTLE_EASING}`,
+    };
+});
 
 /**
  * While the player is away from its place over the video the platform draws behind the page (drawn down,
@@ -2727,6 +2774,10 @@ function onKeydown(event: KeyboardEvent) {
             :style="{
                 ...(playerDragging
                     ? { '--tw-translate-y': `${playerDragY}px`, transition: 'none' }
+                    : {}),
+                // Pulled up from the bar: the player rises with the pointer.
+                ...(playerRise !== null
+                    ? { '--tw-translate-y': `${playerRise}px`, transition: 'none' }
                     : {}),
                 // Hidden under the platform's screen: no slide of its own to composite every frame.
                 ...(nativeOwnsScreen ? { transition: 'none' } : {}),
@@ -3650,16 +3701,23 @@ function onKeydown(event: KeyboardEvent) {
                 :style="{
                     top: `${sheetTop}px`,
                     transform: sheetDragY ? `translateY(${sheetDragY}px)` : undefined,
-                    transition: sheetDragging ? 'none' : `transform ${SHEET_SLIDE_MS}ms ease-out`,
+                    transition: sheetDragging
+                        ? 'none'
+                        : `transform ${SHEET_SLIDE_MS}ms ${SETTLE_EASING}`,
                 }"
                 ref="sheetEl"
                 role="region"
                 :aria-label="sheetLabel"
                 data-test="mediaPlayerSheet"
-                @touchstart.passive="onSheetTouchStart"
-                @touchmove="onSheetTouchMove"
-                @touchend="onSheetTouchEnd"
-                @touchcancel="onSheetTouchEnd"
+                @pointerdown.stop="sheetGesture.pointer.onPointerdown"
+                @pointermove="sheetGesture.pointer.onPointermove"
+                @pointerup="sheetGesture.pointer.onPointerup"
+                @pointercancel="sheetGesture.pointer.onPointercancel"
+                @lostpointercapture="sheetGesture.pointer.onLostpointercapture"
+                @touchstart.passive="sheetGesture.touch.onTouchstart"
+                @touchmove="sheetGesture.touch.onTouchmove"
+                @touchend="sheetGesture.touch.onTouchend"
+                @touchcancel="sheetGesture.touch.onTouchcancel"
             >
                 <!-- The grabber closes the sheet; the tabs under it say where the viewer is and switch. -->
                 <button
@@ -3913,7 +3971,7 @@ function onKeydown(event: KeyboardEvent) {
             v-if="!expanded"
             v-show="!keyboardOpen"
             ref="bar"
-            class="group fixed z-40 flex h-16 touch-none select-none items-center gap-0.5 pr-1 text-white transition-[transform,left,right,bottom,border-radius,box-shadow] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform after:content-[''] lg:bottom-5 lg:left-auto lg:right-5 lg:w-96 lg:translate-y-0 lg:overflow-hidden lg:rounded-xl lg:shadow-2xl lg:shadow-black/30 lg:after:hidden"
+            class="group fixed z-40 flex h-16 cursor-pointer touch-none select-none items-center gap-0.5 pr-1 text-white transition-[transform,left,right,bottom,border-radius,box-shadow] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform after:content-[''] lg:bottom-5 lg:left-auto lg:right-5 lg:w-96 lg:translate-y-0 lg:overflow-hidden lg:rounded-xl lg:shadow-2xl lg:shadow-black/30 lg:after:hidden"
             :class="[
                 floatingCard
                     ? 'inset-x-2 bottom-[calc(var(--mobile-menu-h,0px)+var(--card-gap)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))] overflow-hidden rounded-[14px] shadow-xl shadow-black/30 [--card-gap:max(6px,env(safe-area-inset-bottom)_-_16px,var(--native-inset-bottom,0px)_+_6px)]'
@@ -3924,16 +3982,15 @@ function onKeydown(event: KeyboardEvent) {
                     ? 'translate-y-[calc(var(--mobile-menu-h,0px)-max(env(safe-area-inset-bottom),var(--native-inset-bottom,0px)))]'
                     : 'translate-y-0',
             ]"
-            :style="[
-                barFill,
-                barPull ? { transform: `translateY(${-barPull}px)`, transition: 'none' } : {},
-            ]"
+            :style="[barFill, barDragStyle]"
             :aria-hidden="nativeOwnsBar || undefined"
             data-test="mediaPlayerBar"
-            @pointerdown="onBarPullStart"
-            @pointermove="onBarPullMove"
-            @pointerup="onBarPullEnd"
-            @pointercancel="onBarPullEnd"
+            @pointerdown="barGesture.pointer.onPointerdown"
+            @pointermove="barGesture.pointer.onPointermove"
+            @pointerup="barGesture.pointer.onPointerup"
+            @pointercancel="barGesture.pointer.onPointercancel"
+            @lostpointercapture="barGesture.pointer.onLostpointercapture"
+            @click="onBarClick"
             @transitionrun="nativeOwnsBar && followBarFrames()"
             @transitionend="nativeOwnsBar && stopFollowingBar()"
             @transitioncancel="nativeOwnsBar && stopFollowingBar()"
@@ -3998,7 +4055,7 @@ function onKeydown(event: KeyboardEvent) {
             </button>
             <button
                 type="button"
-                class="flex min-w-0 flex-1 flex-col pl-3 text-left"
+                class="flex h-full min-w-0 flex-1 flex-col justify-center pl-3 text-left"
                 data-test="mediaPlayerBarTitle"
                 @click="expandMediaPlayer"
             >

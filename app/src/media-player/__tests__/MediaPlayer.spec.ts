@@ -1737,6 +1737,15 @@ describe("MediaPlayer", () => {
                 await wrapper.find("[data-test='mediaPlayerVolumeSlider']").setValue("0.25");
                 expect(engine.handle.setVolume).toHaveBeenLastCalledWith(0.25);
 
+                // A drag that carries the pointer off the card keeps it open until the drag ends.
+                await wrapper.find("[data-test='mediaPlayerVolumeSlider']").trigger("pointerdown");
+                mute.element.parentElement!.dispatchEvent(new Event("mouseleave"));
+                await flushPromises();
+                expect(wrapper.find("[data-test='mediaPlayerVolume']").exists()).toBe(true);
+                window.dispatchEvent(new Event("pointerup"));
+                await flushPromises();
+                expect(wrapper.find("[data-test='mediaPlayerVolume']").exists()).toBe(false);
+
                 await mute.trigger("click");
                 expect(engine.handle.setMuted).toHaveBeenLastCalledWith(true);
             }));
@@ -2055,9 +2064,47 @@ describe("MediaPlayer", () => {
 
             await bar.trigger("pointerdown", { pointerId: 1, clientY: 500 });
             await bar.trigger("pointermove", { pointerId: 1, clientY: 470 });
-            expect(bar.attributes("style")).toContain("translateY(-");
+            // The player rises with the pointer rather than the bar alone.
+            expect(find(wrapper, "mediaPlayer").attributes("style")).toContain("--tw-translate-y");
             await bar.trigger("pointerup", { pointerId: 1, clientY: 470 });
             expect(mediaPlayerView.value).toBe("expanded");
+            expect(find(wrapper, "mediaPlayer").attributes("style") ?? "").not.toContain(
+                "--tw-translate-y",
+            );
+        });
+
+        it("opens from a click anywhere on the bar's background, but not from play or close", async () => {
+            const wrapper = await playing();
+            minimiseMediaPlayer();
+            await flushPromises();
+            await find(wrapper, "mediaPlayerBar").trigger("click");
+            expect(mediaPlayerView.value).toBe("expanded");
+
+            minimiseMediaPlayer();
+            await flushPromises();
+            await find(wrapper, "mediaPlayerBarPlayPause").trigger("click");
+            expect(mediaPlayerView.value).toBe("mini");
+        });
+
+        it("closes from the bar with a swipe down, the bar following and fading on its way", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const wrapper = await playing();
+                minimiseMediaPlayer();
+                await flushPromises();
+                const bar = find(wrapper, "mediaPlayerBar");
+                await bar.trigger("pointerdown", { pointerId: 1, clientY: 500 });
+                await bar.trigger("pointermove", { pointerId: 1, clientY: 540 });
+                expect(bar.attributes("style")).toContain("translate: 0 40px");
+                expect(bar.attributes("style")).toContain("opacity");
+                await bar.trigger("pointerup", { pointerId: 1, clientY: 540 });
+                expect(mediaPlayerItem.value).not.toBeNull();
+                vi.advanceTimersByTime(250);
+                await flushPromises();
+                expect(mediaPlayerItem.value).toBeNull();
+            } finally {
+                vi.useRealTimers();
+            }
         });
 
         it("takes the card's place, dark, with the engine playing in its stage", async () => {
