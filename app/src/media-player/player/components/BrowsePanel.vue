@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import { useSheetDrag } from "../ui/useSheetDrag";
 import type { Chapter, ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import type { PlayerMessages } from "../messages";
 import { numberedChapter } from "../ui/chapterBar";
@@ -155,26 +156,7 @@ onMounted(async () => {
         ?.focus({ preventScroll: true });
 });
 
-/** How far a drag down on the grip goes before it lets the drawer go. */
-const DRAG_CLOSE_PX = 64;
-const dragFrom = ref<{ id: number; y: number } | null>(null);
-const dragBy = ref(0);
-function onGripDown(event: PointerEvent): void {
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-    dragFrom.value = { id: event.pointerId, y: event.clientY };
-    dragBy.value = 0;
-}
-function onGripMove(event: PointerEvent): void {
-    if (dragFrom.value?.id !== event.pointerId) return;
-    dragBy.value = Math.max(0, event.clientY - dragFrom.value.y);
-}
-function onGripUp(event: PointerEvent): void {
-    if (dragFrom.value?.id !== event.pointerId) return;
-    const far = dragBy.value >= DRAG_CLOSE_PX;
-    dragFrom.value = null;
-    dragBy.value = 0;
-    if (far && event.type === "pointerup") emit("close");
-}
+const sheetDrag = useSheetDrag(el, () => emit("close"), ".lmpl-browse-body");
 
 /** Whether the focus is in the panel, so the host knows to give it back to its button. */
 function hasFocus(): boolean {
@@ -197,26 +179,25 @@ defineExpose({ hasFocus });
         :id="baseId"
         ref="el"
         class="lmpl-browse"
-        :class="{ 'lmpl-browse-dragging': dragFrom !== null }"
-        :style="dragBy ? { transform: `translateY(${dragBy}px)` } : undefined"
+        :class="{ 'lmpl-browse-dragging': sheetDrag.dragging.value }"
+        :style="sheetDrag.style.value"
         role="dialog"
         :aria-label="messages.browse"
         data-test="browsePanel"
         @keydown="onKeydown"
-        @pointerdown.stop
-        @pointerup.stop
+        @pointerdown.stop="sheetDrag.pointer.onPointerdown"
+        @pointermove="sheetDrag.pointer.onPointermove"
+        @pointerup.stop="sheetDrag.pointer.onPointerup"
+        @pointercancel="sheetDrag.pointer.onPointercancel"
+        @lostpointercapture="sheetDrag.pointer.onLostpointercapture"
+        @touchstart.passive="sheetDrag.touch.onTouchstart"
+        @touchmove="sheetDrag.touch.onTouchmove"
+        @touchend="sheetDrag.touch.onTouchend"
+        @touchcancel="sheetDrag.touch.onTouchcancel"
         @dblclick.stop
         @click.stop
     >
-        <div
-            class="lmpl-browse-grip"
-            aria-hidden="true"
-            data-test="browseGrip"
-            @pointerdown="onGripDown"
-            @pointermove="onGripMove"
-            @pointerup="onGripUp"
-            @pointercancel="onGripUp"
-        >
+        <div class="lmpl-browse-grip" aria-hidden="true" data-test="browseGrip">
             <span></span>
         </div>
         <div class="lmpl-browse-head">

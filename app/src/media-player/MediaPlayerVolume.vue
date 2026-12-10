@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * Mute, and with a pointer over it the volume: the player's own card of plus, an upright slider and minus,
- * for a now-playing screen whose tools row has no volume of its own. Sits in that row as one of its tools.
+ * Mute, and with a pointer over it the volume: a dropdown in the now-playing menus' style with minus, a slider and
+ * plus, for a now-playing screen whose tools row has no volume of its own. Sits in that row as one of its tools.
  */
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { MinusIcon, PlusIcon } from "@heroicons/vue/20/solid";
 import PlayerIcon from "./PlayerIcon.vue";
@@ -18,7 +18,34 @@ const { t } = useI18n();
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
+let pointerInside = false;
+// A drag on the slider carries the pointer off the card; it stays open until the drag ends.
+let dragging = false;
+
+function onEnter() {
+    pointerInside = true;
+    open.value = true;
+}
+function onLeave() {
+    pointerInside = false;
+    if (!dragging) open.value = false;
+}
+function endDrag() {
+    window.removeEventListener("pointerup", endDrag);
+    window.removeEventListener("pointercancel", endDrag);
+    if (!dragging) return;
+    dragging = false;
+    if (!pointerInside) open.value = false;
+}
+function startDrag() {
+    dragging = true;
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+}
+onBeforeUnmount(endDrag);
+
 function onFocusOut(event: FocusEvent) {
+    if (dragging || pointerInside) return;
     if (!root.value?.contains(event.relatedTarget as Node | null)) open.value = false;
 }
 const level = () => (props.muted ? 0 : props.volume);
@@ -28,8 +55,8 @@ const level = () => (props.muted ? 0 : props.volume);
     <div
         ref="root"
         class="lmpl-afs-tool"
-        @mouseenter="open = true"
-        @mouseleave="open = false"
+        @mouseenter="onEnter"
+        @mouseleave="onLeave"
         @focusin="open = true"
         @focusout="onFocusOut"
     >
@@ -46,83 +73,158 @@ const level = () => (props.muted ? 0 : props.volume);
             <span class="lmpl-afs-toollabel">{{ t("media_player.volume") }}</span>
         </button>
         <!-- Padded below rather than spaced off, so the pointer crossing to the card stays over the tool. -->
-        <div
-            v-if="open"
-            class="absolute bottom-full left-1/2 z-[5] -translate-x-1/2 pb-2"
-            data-test="mediaPlayerVolume"
-        >
+        <div v-if="open" class="volume-pop" data-test="mediaPlayerVolume">
             <div
-                class="flex flex-col items-center gap-1 rounded-xl bg-zinc-900/[0.97] px-1 py-1.5 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.14),0_10px_30px_rgb(0_0_0/0.35)]"
+                class="lmpl-afs-menu volume-menu"
+                role="group"
+                :aria-label="t('media_player.volume')"
             >
-                <button
-                    type="button"
-                    class="flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15"
-                    :aria-label="t('video_player.volume_up')"
-                    data-test="mediaPlayerVolumeUp"
-                    @click="emit('step', 1)"
-                >
-                    <PlusIcon class="h-5 w-5" />
-                </button>
-                <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    class="volume-slider h-[132px] w-9 cursor-pointer"
-                    :style="{ '--level': `${level() * 100}%` }"
-                    :value="level()"
-                    :aria-label="t('media_player.volume')"
-                    :aria-valuetext="`${Math.round(level() * 100)}%`"
-                    data-test="mediaPlayerVolumeSlider"
-                    @input="emit('volume', Number(($event.target as HTMLInputElement).value))"
-                />
-                <button
-                    type="button"
-                    class="flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15"
-                    :aria-label="t('video_player.volume_down')"
-                    data-test="mediaPlayerVolumeDown"
-                    @click="emit('step', -1)"
-                >
-                    <MinusIcon class="h-5 w-5" />
-                </button>
+                <div class="lmpl-afs-menutitle" aria-hidden="true">
+                    {{ t("media_player.volume") }}
+                </div>
+                <div class="volume-row">
+                    <button
+                        type="button"
+                        class="volume-step"
+                        :aria-label="t('video_player.volume_down')"
+                        data-test="mediaPlayerVolumeDown"
+                        @click="emit('step', -1)"
+                    >
+                        <MinusIcon class="h-5 w-5" />
+                    </button>
+                    <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        class="volume-slider"
+                        :style="{ '--level': `${level() * 100}%` }"
+                        :value="level()"
+                        :aria-label="t('media_player.volume')"
+                        :aria-valuetext="`${Math.round(level() * 100)}%`"
+                        data-test="mediaPlayerVolumeSlider"
+                        @pointerdown="startDrag"
+                        @input="emit('volume', Number(($event.target as HTMLInputElement).value))"
+                    />
+                    <button
+                        type="button"
+                        class="volume-step"
+                        :aria-label="t('video_player.volume_up')"
+                        data-test="mediaPlayerVolumeUp"
+                        @click="emit('step', 1)"
+                    >
+                        <PlusIcon class="h-5 w-5" />
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 </template>
 
 <style scoped>
-/* Upright, bottom to top, with no thumb: the fill is the level, as on the player's own card. */
+.volume-pop {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    z-index: 5;
+    padding-bottom: 8px;
+    transform: translateX(-50%);
+}
+
+/* The menus' card, in the flow of its padded holder rather than placed over the tool itself. */
+.volume-menu {
+    position: static;
+    min-width: 200px;
+    overflow: visible;
+    transform: none;
+}
+
+.volume-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px 0;
+}
+
+.volume-step {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--lmpl-sheet-text);
+    cursor: pointer;
+}
+.volume-step:active {
+    color: var(--lmpl-sheet-hover-ink);
+}
+@media (hover: hover) {
+    .volume-step:hover {
+        color: var(--lmpl-sheet-hover-ink);
+    }
+}
+.volume-step:focus-visible {
+    outline: 2px solid var(--lmpl-sheet-accent);
+    outline-offset: -2px;
+    border-radius: 6px;
+}
+
+/* The level in the accent on the menus' track, as the quality menu's Data Saver switch is. */
 .volume-slider {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    margin: 0;
     appearance: none;
-    writing-mode: vertical-lr;
-    direction: rtl;
     background: transparent;
+    cursor: pointer;
 }
 .volume-slider::-webkit-slider-runnable-track {
-    inline-size: 100%;
-    block-size: 14px;
+    height: 6px;
     border-radius: 9999px;
-    background: linear-gradient(to top, #fff var(--level), rgb(255 255 255 / 0.26) var(--level));
+    background: linear-gradient(
+        to right,
+        var(--lmpl-sheet-accent) var(--level),
+        var(--lmpl-sheet-track) var(--level)
+    );
 }
 .volume-slider::-moz-range-track {
-    inline-size: 100%;
-    block-size: 14px;
+    height: 6px;
     border-radius: 9999px;
-    background: linear-gradient(to top, #fff var(--level), rgb(255 255 255 / 0.26) var(--level));
+    background: linear-gradient(
+        to right,
+        var(--lmpl-sheet-accent) var(--level),
+        var(--lmpl-sheet-track) var(--level)
+    );
 }
 .volume-slider::-webkit-slider-thumb {
-    appearance: none;
-    inline-size: 14px;
-    block-size: 14px;
-    background: transparent;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
     border: 0;
+    border-radius: 50%;
+    appearance: none;
+    background: #fff;
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.12),
+        0 1px 3px rgb(0 0 0 / 0.3);
 }
 .volume-slider::-moz-range-thumb {
-    opacity: 0;
+    width: 16px;
+    height: 16px;
     border: 0;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.12),
+        0 1px 3px rgb(0 0 0 / 0.3);
 }
 .volume-slider:focus-visible {
-    outline: 2px solid #fff;
+    outline: 2px solid var(--lmpl-sheet-accent);
     outline-offset: 2px;
     border-radius: 9999px;
 }

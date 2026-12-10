@@ -740,7 +740,42 @@ describe("AudioFullscreen — the menus", () => {
             expect(menu.style.maxHeight).toBe("310px");
             // The menu ends at 840, past the 832 that keeps a 12 px margin: it moves 8 px in.
             expect(menu.style.translate).toBe("-8px 0");
+            expect(menu.classList.contains("lmpl-afs-menu-below")).toBe(false);
         } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("open under their button when there is no room above and more below", async () => {
+        const rect = (left: number, top: number, width: number, height: number) => ({
+            left,
+            top,
+            width,
+            height,
+            right: left + width,
+            bottom: top + height,
+            x: left,
+            y: top,
+            toJSON: () => ({}),
+        });
+        const spy = vi
+            .spyOn(Element.prototype, "getBoundingClientRect")
+            .mockImplementation(function (this: Element) {
+                if (this.matches(".lmpl-afs")) return rect(0, 0, 844, 390) as DOMRect;
+                if (this.matches(".lmpl-afs-tool")) return rect(400, 40, 52, 52) as DOMRect;
+                return rect(0, 0, 0, 0) as DOMRect;
+            });
+        const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(290);
+        try {
+            const wrapper = mountScreen();
+            await find(wrapper, "afsSleep").trigger("click");
+            await wrapper.vm.$nextTick();
+            const menu = wrapper.find("[role=menu]").element as HTMLElement;
+            expect(menu.classList.contains("lmpl-afs-menu-below")).toBe(true);
+            // 390 (the screen's foot) - 92 (the button's foot) - 8 (off the button) - 12 (the gap) leaves 278 px.
+            expect(menu.style.maxHeight).toBe("278px");
+        } finally {
+            height.mockRestore();
             spy.mockRestore();
         }
     });
@@ -1004,7 +1039,7 @@ describe("AudioFullscreen: badges, gear menu, end panel, tool slots", () => {
         wrapper.unmount();
     });
 
-    it("keeps the headphones in their slot when sound and picture switch", async () => {
+    it("lays the tools out in the native order, keeping the headphones in their slot when sound and picture switch", async () => {
         const order = (w: ReturnType<typeof mountScreen>) =>
             w.findAll("[data-afs-tools] [data-test]").map((el) => el.attributes("data-test"));
         const wrapper = mountScreen({
@@ -1022,8 +1057,19 @@ describe("AudioFullscreen: badges, gear menu, end panel, tool slots", () => {
         const video = order(wrapper).filter((id) => !id?.endsWith("Badge"));
         await wrapper.setProps({ stage: "cover" });
         const sound = order(wrapper).filter((id) => !id?.endsWith("Badge"));
-        expect(video.slice(0, 3)).toEqual(["afsSpeed", "afsQuality", "afsLanguage"]);
-        expect(sound.slice(0, 4)).toEqual(["afsSpeed", "afsQuality", "afsSleep", "afsLanguage"]);
+        expect(video.slice(0, 4)).toEqual([
+            "afsSpeed",
+            "afsSubtitles",
+            "afsQuality",
+            "afsLanguage",
+        ]);
+        expect(sound.slice(0, 5)).toEqual([
+            "afsSpeed",
+            "afsSleep",
+            "afsLyricsLanguage",
+            "afsQuality",
+            "afsLanguage",
+        ]);
         wrapper.unmount();
     });
 

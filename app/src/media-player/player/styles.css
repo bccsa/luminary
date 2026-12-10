@@ -44,6 +44,8 @@
     --lmpl-sheet-grip: #d4d4d8;
     --lmpl-sheet-pressed: rgb(24 24 27 / 0.06);
     --lmpl-sheet-scrim: rgb(0 0 0 / 0.6);
+    /* Hover lights a control's text in the accent rather than shading it (native SheetPalette accentText). */
+    --lmpl-sheet-hover-ink: #a16207;
 }
 
 .dark .lmpl-root,
@@ -58,6 +60,7 @@
     --lmpl-sheet-ring: rgb(255 255 255 / 0.1);
     --lmpl-sheet-grip: #475569;
     --lmpl-sheet-pressed: rgb(255 255 255 / 0.12);
+    --lmpl-sheet-hover-ink: #eab308;
 }
 
 .lmpl-artwork {
@@ -1326,7 +1329,8 @@
     color: var(--lmpl-sheet-text);
     font-size: calc(14px * var(--lmpl-s));
     box-shadow: 0 -8px 24px rgb(0 0 0 / 0.25);
-    animation: lmpl-drawer-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    /* Backwards only: a fill that outlasts the slide in would hold the transform a drag needs. */
+    animation: lmpl-drawer-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
     transition: transform 0.2s ease-out;
 }
 
@@ -1380,6 +1384,8 @@
     gap: calc(4px * var(--lmpl-s));
     padding: 0 calc(8px * var(--lmpl-s)) 0 calc(10px * var(--lmpl-s));
     border-bottom: 1px solid var(--lmpl-sheet-divider);
+    /* A vertical drag here is the sheet's (see `useSheetDrag`); the tabs may still scroll sideways. */
+    touch-action: pan-x;
 }
 
 .lmpl-browse-tabs {
@@ -1439,14 +1445,17 @@
     cursor: pointer;
 }
 
-.lmpl-root .lmpl-browse-close:hover {
-    background: var(--lmpl-sheet-pressed);
+@media (hover: hover) {
+    .lmpl-root .lmpl-browse-close:hover {
+        color: var(--lmpl-sheet-hover-ink);
+    }
 }
 
 .lmpl-browse-body {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    touch-action: pan-y;
     overscroll-behavior: contain;
     scrollbar-width: thin;
 }
@@ -1486,7 +1495,7 @@
 
 @media (hover: hover) {
     .lmpl-root .lmpl-browse-row:hover {
-        background: var(--lmpl-sheet-pressed);
+        color: var(--lmpl-sheet-hover-ink);
     }
 }
 
@@ -1585,6 +1594,7 @@
     min-height: 44px;
     padding: 0 8px 4px 20px;
     border-bottom: 1px solid var(--lmpl-sheet-divider);
+    touch-action: none;
 }
 
 .lmpl-choice-title {
@@ -1619,6 +1629,7 @@
 
 .lmpl-choice-list {
     overflow-y: auto;
+    touch-action: pan-y;
     padding-bottom: 16px;
 }
 
@@ -1864,6 +1875,10 @@
     color: #fff;
     background: #0e1013;
     container: lmpl-afs / size;
+    /* A control under the pointer, pressed or open: its glyph and words in the native download mark's yellow, never a backing. */
+    --lmpl-afs-hover: #eab308;
+    /* The same on a white disc or button, where the light yellow would not read. */
+    --lmpl-afs-hover-on-light: #a16207;
 }
 
 .lmpl-afs-bg {
@@ -1935,14 +1950,26 @@
 }
 
 .lmpl-afs-iconbtn[aria-expanded="true"],
-.lmpl-afs-iconbtn:active {
-    background: rgb(255 255 255 / 0.14);
+.lmpl-afs-iconbtn:active,
+.lmpl-afs-skip:active,
+.lmpl-afs-chapter:active:not(:disabled),
+.lmpl-afs-cuebtn:active,
+.lmpl-afs-lyricsback:active,
+.lmpl-afs-stripclose:active,
+.lmpl-afs-pill:active {
+    color: var(--lmpl-afs-hover);
 }
 
 /* A touch leaves :hover on the last thing tapped, so the highlight is for a pointer that can hover. */
 @media (hover: hover) {
-    .lmpl-afs-iconbtn:hover {
-        background: rgb(255 255 255 / 0.14);
+    .lmpl-afs-iconbtn:hover,
+    .lmpl-afs-skip:hover,
+    .lmpl-afs-chapter:hover:not(:disabled),
+    .lmpl-afs-cuebtn:hover,
+    .lmpl-afs-lyricsback:hover,
+    .lmpl-afs-stripclose:hover,
+    .lmpl-afs-pill:hover {
+        color: var(--lmpl-afs-hover);
     }
 }
 
@@ -2165,7 +2192,7 @@
     transition: transform 100ms ease;
 }
 .lmpl-afs-cuebtn:active {
-    transform: scale(0.92);
+    transform: scale(0.94);
 }
 .lmpl-afs-cuebtn:focus-visible {
     outline: 2px solid #fff;
@@ -2199,9 +2226,9 @@
     max-width: 100%;
     box-sizing: border-box;
     min-height: 23px;
-    padding: 3px 10px;
+    padding: 4px 10px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.12);
+    background: rgb(255 255 255 / 0.1);
     font-size: calc(12px * var(--lmpl-s));
     white-space: nowrap;
 }
@@ -2380,6 +2407,23 @@
     background: rgb(255 255 255 / 0.86);
     color: #111;
     cursor: pointer;
+    transition:
+        transform 120ms ease,
+        background-color 120ms ease;
+}
+
+/* The white disc takes a tint of the hover yellow; its glyph stays dark. */
+.lmpl-afs-playbtn:active {
+    transform: scale(0.94);
+    background: #efc646;
+    background: color-mix(in srgb, var(--lmpl-afs-hover) 75%, #fff);
+}
+
+@media (hover: hover) {
+    .lmpl-afs-playbtn:hover {
+        background: #efc646;
+        background: color-mix(in srgb, var(--lmpl-afs-hover) 75%, #fff);
+    }
 }
 
 .lmpl-afs-skip {
@@ -2491,30 +2535,21 @@
     cursor: pointer;
 }
 
-/* Pressed, or its menu open: a soft rounded backing over the cell, inset a little. */
-.lmpl-afs-toolcell::before {
-    content: "";
-    position: absolute;
-    inset: 2px;
-    border-radius: 12px;
-    background: rgb(255 255 255 / 0.14);
-    opacity: 0;
-    pointer-events: none;
-}
-.lmpl-afs-toolcell:active::before {
-    opacity: 1;
-}
-@media (hover: hover) {
-    .lmpl-afs-toolcell:hover::before {
-        opacity: 1;
-    }
-}
 .lmpl-afs-toolcell:focus-visible {
     outline: 2px solid #fff;
     outline-offset: -2px;
 }
 .lmpl-afs-toolcell.lmpl-afs-on {
     color: #fff;
+}
+.lmpl-afs-toolcell:active,
+.lmpl-afs-toolcell[aria-expanded="true"] {
+    color: var(--lmpl-afs-hover);
+}
+@media (hover: hover) {
+    .lmpl-afs-toolcell:hover {
+        color: var(--lmpl-afs-hover);
+    }
 }
 
 /* The badge's room is kept whether it shows or not, so the glyphs stand level along the row. */
@@ -2599,7 +2634,7 @@
 
 .lmpl-afs-menu {
     position: absolute;
-    bottom: calc(100% + 28px);
+    bottom: calc(100% + 8px);
     left: 50%;
     z-index: 5;
     display: flex;
@@ -2621,10 +2656,16 @@
     transform: none;
 }
 
-/* Longer than the room above its button: it scrolls inside (see `placeMenu`). */
+/* Longer than the room it opens into: it scrolls inside (see `placeMenu`). */
 .lmpl-afs-menu {
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+
+/* No room above its button, more below: it opens under it, as Android's menu flips. */
+.lmpl-afs-menu.lmpl-afs-menu-below {
+    top: calc(100% + 8px);
+    bottom: auto;
 }
 
 .lmpl-afs-menutitle {
@@ -2660,15 +2701,18 @@
     cursor: pointer;
 }
 
-.lmpl-afs-menuitem:active,
+.lmpl-afs-menuitem:active {
+    color: var(--lmpl-sheet-hover-ink);
+}
+
 .lmpl-afs-menuitem:focus-visible {
-    background: var(--lmpl-sheet-pressed);
-    outline: none;
+    outline: 2px solid var(--lmpl-sheet-accent);
+    outline-offset: -2px;
 }
 
 @media (hover: hover) {
     .lmpl-afs-menuitem:hover {
-        background: var(--lmpl-sheet-pressed);
+        color: var(--lmpl-sheet-hover-ink);
     }
 }
 
@@ -2935,7 +2979,7 @@
     bottom: 8px;
 }
 .lmpl-afs-lyricsback:active {
-    transform: translateX(-50%) scale(0.92);
+    transform: translateX(-50%) scale(0.94);
 }
 .lmpl-afs-lyricsback:focus-visible {
     outline: 2px solid #fff;
@@ -3487,9 +3531,6 @@
     font-weight: 600;
     cursor: pointer;
 }
-.lmpl-afs-pill:hover {
-    background: rgb(255 255 255 / 0.22);
-}
 .lmpl-afs-pill:focus-visible {
     outline: 2px solid #fff;
     outline-offset: 2px;
@@ -3570,7 +3611,13 @@
 }
 
 .lmpl-afs-endpanel-btn:active {
-    background: rgb(255 255 255 / 0.12);
+    color: var(--lmpl-afs-hover);
+}
+
+@media (hover: hover) {
+    .lmpl-afs-endpanel-btn:hover {
+        color: var(--lmpl-afs-hover);
+    }
 }
 
 .lmpl-afs-endpanel-primary {
@@ -3580,7 +3627,13 @@
 }
 
 .lmpl-afs-endpanel-primary:active {
-    background: rgb(255 255 255 / 0.86);
+    color: var(--lmpl-afs-hover-on-light);
+}
+
+@media (hover: hover) {
+    .lmpl-afs-endpanel-primary:hover {
+        color: var(--lmpl-afs-hover-on-light);
+    }
 }
 
 /* --- Review round: switches, the wide sound layout, no text selection ----------------------------------------- */
@@ -3682,7 +3735,7 @@
     gap: 12px;
     width: 100%;
     min-height: 52px;
-    padding: 10px 16px;
+    padding: 10px 12px 10px 16px;
     border: 0;
     border-radius: inherit;
     background: none;
@@ -3699,12 +3752,19 @@
 
 .lmpl-afs-autoplaytitle {
     flex: 1;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
 }
 
+@media (hover: hover) {
+    .lmpl-afs-autoplayswitch:hover .lmpl-afs-autoplaytitle {
+        color: var(--lmpl-afs-hover);
+    }
+}
+
 .lmpl-afs-autoplayswitch .lmpl-afs-switch {
-    background: rgb(255 255 255 / 0.3);
+    width: 44px;
+    background: rgb(255 255 255 / 0.28);
 }
 
 .lmpl-afs-autoplayswitch[aria-checked="true"] .lmpl-afs-switch {
@@ -3712,7 +3772,7 @@
 }
 
 .lmpl-afs-autoplayswitch[aria-checked="true"] .lmpl-afs-switch::after {
-    translate: 17px 0;
+    translate: 18px 0;
 }
 
 /* Too narrow for the whole transport (with the chapter skips, 296 px): they go, the ±10 and play stay. */
