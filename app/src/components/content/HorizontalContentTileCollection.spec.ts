@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { mount } from "@vue/test-utils";
+import { defineComponent, h, KeepAlive } from "vue";
 import HorizontalContentTileCollection from "./HorizontalContentTileCollection.vue";
 import { mockEnglishContentDto, mockLanguageDtoEng } from "@/tests/mockdata";
 import waitForExpect from "wait-for-expect";
@@ -335,6 +336,33 @@ describe("HorizontalContentTileCollection", () => {
         // Both spin buttons should be hidden in portrait mode
         // The ArrowLeftCircleIcon and ArrowRightCircleIcon use v-if, so they won't be in the DOM
         expect(wrapper.find(".mt-7.h-10.w-10").exists()).toBe(false);
+    });
+
+    it("restores its horizontal position when a kept-alive page comes back", async () => {
+        const Page = defineComponent({
+            props: { active: Boolean },
+            setup: (props) => () =>
+                h(KeepAlive, null, {
+                    default: () =>
+                        props.active
+                            ? h(HorizontalContentTileCollection, {
+                                  contentDocs: [mockEnglishContentDto],
+                              })
+                            : null,
+                }),
+        });
+        const wrapper = mount(Page, { props: { active: true }, attachTo: document.body });
+        const scrollElement = wrapper.find(".overflow-x-scroll");
+
+        scrollElement.element.scrollLeft = 300;
+        await scrollElement.trigger("scroll");
+        await wrapper.setProps({ active: false });
+        // jsdom keeps scrollLeft on detached elements, browsers reset it
+        scrollElement.element.scrollLeft = 0;
+        await wrapper.setProps({ active: true });
+
+        expect(wrapper.find(".overflow-x-scroll").element.scrollLeft).toBe(300);
+        wrapper.unmount();
     });
 
     it("stops loading more tiles once every doc is shown", async () => {
