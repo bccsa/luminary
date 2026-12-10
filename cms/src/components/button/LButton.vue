@@ -30,7 +30,7 @@ const buttonClasses = cva({
         {
             variant: "primary",
             context: "danger",
-            class: "bg-red-600 ring-red-700/60 dark:ring-white/10 hover:bg-red-600/80 dark:bg-red-500 dark:hover:bg-red-400 active:text-white active:bg-red-600/70 dark:active:bg-red-600 disabled:bg-red-300 dark:disabled:bg-red-900/50 disabled:text-red-50 dark:disabled:text-red-300 disabled:ring-red-300/90 dark:disabled:ring-red-900",
+            class: "bg-red-600 ring-red-700/60 dark:ring-white/10 hover:bg-red-600/80 dark:bg-red-500 dark:text-white dark:hover:bg-red-400 active:text-white dark:active:text-white active:bg-red-600/70 dark:active:bg-red-600 disabled:bg-red-300 dark:disabled:bg-red-900/50 disabled:text-red-50 dark:disabled:text-red-300 disabled:ring-red-300/90 dark:disabled:ring-red-900",
         },
         {
             variant: "secondary",

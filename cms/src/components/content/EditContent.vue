@@ -655,7 +655,7 @@ watch(isLgScreen, (isLg) => {
         <div
             v-if="hasIncomingChanges"
             data-test="incoming-changes-banner"
-            class="mx-2 mb-2 mt-2 flex items-center gap-2 rounded-md border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/20 dark:text-yellow-400 lg:mx-8"
+            class="mx-2 mb-2 mt-2 flex items-center gap-2 rounded-md border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/20 dark:text-yellow-400 lg:ml-10 lg:mr-8"
         >
             <ExclamationTriangleIcon
                 class="h-5 w-5 flex-shrink-0 text-yellow-500 dark:text-yellow-400"
@@ -676,7 +676,7 @@ watch(isLgScreen, (isLg) => {
             v-for="warning in accessWarnings"
             :key="warning.key"
             :data-test="`${warning.key}-access-banner`"
-            class="mx-2 mb-2 mt-2 lg:mx-8"
+            class="mx-2 mb-2 mt-2 lg:ml-10 lg:mr-8"
             :groups="warning.groups"
             :subject="warning.subject"
         />
