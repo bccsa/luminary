@@ -393,17 +393,31 @@ export function useEditContentSource(options: UseEditContentSourceOptions): UseE
         // The parent is always persisted on save (even when unedited): this is the editor's
         // established contract, so it is written directly rather than via parentEditable.save()
         // (which would no-op an unedited parent).
-        await db.upsert({ doc: parent });
-        parentEditable.updateShadow(parent._id);
+        const saveParent = async () => {
+            await db.upsert({ doc: parent });
+            parentEditable.updateShadow(parent._id);
+        };
 
         const children = [...editableContent.value];
         if (parent.linkDates) {
             fillLinkedDates(children, preferredLanguage);
             await nextTick(); // let toEditable's dirty tracking see the filled dates
         }
-        await Promise.all(
-            children.map((c) => (c.deleteReq ? removeContent(c._id) : saveContent(c._id))),
-        );
+        const saveChildren = () =>
+            Promise.all(
+                children.map((c) => (c.deleteReq ? removeContent(c._id) : saveContent(c._id))),
+            );
+
+        // Saving a parent makes the server re-save its content from the stored copies, so
+        // content queued after it would come back briefly with the text from before this save.
+        // A parent the server doesn't have yet (no `_rev`) goes first: its content needs it.
+        if (parent._rev) {
+            await saveChildren();
+            await saveParent();
+        } else {
+            await saveParent();
+            await saveChildren();
+        }
     };
 
     /**
