@@ -15,10 +15,15 @@ import {
     type WashTone,
 } from "./thumbHashWash";
 
-const props = withDefaults(defineProps<{ hash?: string; tone?: WashTone }>(), {
-    hash: undefined,
-    tone: "dark",
-});
+const props = withDefaults(
+    defineProps<{
+        hash?: string;
+        tone?: WashTone;
+        /** Stretched over the box, one colour per column, rather than fitted in its own proportions: for a long, thin strip. */
+        stretch?: boolean;
+    }>(),
+    { hash: undefined, tone: "dark", stretch: false },
+);
 
 const canvas = ref<HTMLCanvasElement | null>(null);
 let gl: WebGLRenderingContext | null = null;
@@ -152,10 +157,33 @@ function drawSmall(element: HTMLCanvasElement, wash: Wash, width: number, height
     context.putImageData(image, 0, 0);
 }
 
+/** Each column's colour averaged top to bottom: on a thin strip the hash's rows would read as stacked bands. */
+function drawColumns(element: HTMLCanvasElement, wash: Wash) {
+    const w = 64;
+    const rows = 8;
+    element.width = w;
+    element.height = 1;
+    const context = element.getContext("2d");
+    if (!context) return;
+    const image = context.createImageData(w, 1);
+    for (let x = 0; x < w; x++) {
+        const sum = [0, 0, 0];
+        for (let y = 0; y < rows; y++) {
+            washAt(wash, (x + 0.5) / w, (y + 0.5) / rows, wash.aspect).forEach(
+                (value, c) => (sum[c] += value),
+            );
+        }
+        sum.forEach((value, c) => (image.data[x * 4 + c] = Math.round((value / rows) * 255)));
+        image.data[x * 4 + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+}
+
 function draw() {
     const element = canvas.value;
     const wash = decoded();
     if (!element || !wash) return;
+    if (props.stretch) return drawColumns(element, wash);
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(element.clientWidth * ratio));
     const height = Math.max(1, Math.round(element.clientHeight * ratio));
@@ -175,7 +203,7 @@ onMounted(() => {
         observer.observe(canvas.value);
     }
 });
-watch(() => [props.hash, props.tone], draw);
+watch(() => [props.hash, props.tone, props.stretch], draw);
 onBeforeUnmount(() => {
     observer?.disconnect();
     gl?.getExtension("WEBGL_lose_context")?.loseContext();

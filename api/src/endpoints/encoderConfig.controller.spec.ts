@@ -104,6 +104,7 @@ describe("EncoderConfigController", () => {
         expect(res.body).not.toHaveProperty("byteRange");
         expect(res.body).not.toHaveProperty("byteRangeMaxFileSizeMB");
         expect(res.body).not.toHaveProperty("audioByteRangeMaxFileSizeMB");
+        expect(res.body).not.toHaveProperty("byteRangeBlockSeconds");
     });
 
     it("sends one chunk size as both the video and the audio limit", async () => {
@@ -116,6 +117,46 @@ describe("EncoderConfigController", () => {
         expect(res.body.audioByteRangeMaxFileSizeMB).toBe(100);
     });
 
+    it("sends the block length in the encoder's field name", async () => {
+        mockGetDoc.mockResolvedValue(bucket({ byteRange: true, blockSeconds: 60 }));
+
+        const res = await get().expect(200);
+
+        expect(res.body.byteRangeBlockSeconds).toBe(60);
+    });
+
+    it("sends a block length of 0, which turns blocks off", async () => {
+        mockGetDoc.mockResolvedValue(bucket({ byteRange: true, blockSeconds: 0 }));
+
+        const res = await get().expect(200);
+
+        expect(res.body.byteRangeBlockSeconds).toBe(0);
+    });
+
+    it("sends the block length when byte-range is left at its default", async () => {
+        mockGetDoc.mockResolvedValue(bucket({ blockSeconds: 0 }));
+
+        const res = await get().expect(200);
+
+        expect(res.body.byteRangeBlockSeconds).toBe(0);
+    });
+
+    it("omits the block length when byte-range is off", async () => {
+        mockGetDoc.mockResolvedValue(bucket({ byteRange: false, blockSeconds: 60 }));
+
+        const res = await get().expect(200);
+
+        expect(res.body).not.toHaveProperty("byteRangeBlockSeconds");
+    });
+
+    it("omits a stored null block length like an unset one", async () => {
+        mockGetDoc.mockResolvedValue(bucket({ byteRange: true, blockSeconds: null }));
+
+        const res = await get().expect(200);
+
+        expect(res.body).not.toHaveProperty("byteRangeBlockSeconds");
+    });
+
     it("still hands out the credentials and public URL beside the settings", async () => {
         mockGetDoc.mockResolvedValue(bucket({ encrypted: false }));
 
@@ -123,6 +164,67 @@ describe("EncoderConfigController", () => {
 
         expect(res.body.s3.bucket).toBe("media");
         expect(res.body.publicBaseUrl).toBe("https://cdn.example.com/media");
+    });
+
+    describe("the record of who was given the bucket's keys", () => {
+        const handedOut = () =>
+            logger.info.mock.calls.filter(
+                ([message]) => message === "Encoder credentials handed out",
+            );
+
+        beforeEach(() => logger.info.mockClear());
+
+        it("names the user, the bucket and the document", async () => {
+            mockGetDoc.mockImplementation(async (id: string) =>
+                id === "bucket-1"
+                    ? bucket()
+                    : {
+                          docs: [
+                              {
+                                  _id: "post-1",
+                                  type: "post",
+                                  memberOf: ["g"],
+                                  mediaBucketId: "bucket-1",
+                              },
+                          ],
+                      },
+            );
+
+            await request(app.getHttpServer())
+                .get("/storage/encoderconfig?bucketId=bucket-1&apiVersion=0.0.0&parentId=post-1")
+                .expect(200);
+
+            expect(handedOut()).toEqual([
+                [
+                    "Encoder credentials handed out",
+                    {
+                        userId: "user-123",
+                        bucketId: "bucket-1",
+                        bucket: "Media",
+                        parentId: "post-1",
+                    },
+                ],
+            ]);
+        });
+
+        it("never holds the keys themselves", async () => {
+            mockGetDoc.mockResolvedValue(bucket());
+
+            const res = await get().expect(200);
+
+            const logged = JSON.stringify(logger.info.mock.calls);
+            expect(logged).not.toContain(res.body.s3.accessKey);
+            expect(logged).not.toContain(res.body.s3.secretKey);
+        });
+
+        it("is not written when the keys are refused", async () => {
+            mockGetDoc.mockResolvedValue(bucket());
+            jest.spyOn(permissionsService.PermissionSystem, "verifyAccess").mockReturnValue(false);
+
+            await get().expect(403);
+
+            expect(handedOut()).toEqual([]);
+        });
     });
 
     describe("for an edit of a post's existing video", () => {
