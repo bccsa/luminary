@@ -846,8 +846,8 @@ watch([isLoading, content, is404], async () => {
                 <template v-else-if="content">
                     <article ref="articleRef" class="w-full lg:col-start-2">
                         <!-- Desktop: title row originates at the top of the page, level with the pinned
-                         topbar chrome, and scrolls away with the content like normal. Suppressed when
-                         a hero image is present, since its overlay carries the title instead. -->
+                             topbar chrome, and scrolls away with the content like normal. Suppressed when
+                             a hero image is present, since its overlay carries the title instead. -->
                         <div
                             v-if="!hasHeroImage"
                             ref="desktopTitleRef"
@@ -929,7 +929,7 @@ watch([isLoading, content, is404], async () => {
                                         </div>
 
                                         <!-- Title + summary scrim: the gradient carries just the title/summary
-                                         zone, not the whole image, so the photo above it stays readable. -->
+                                             zone, not the whole image, so the photo above it stays readable. -->
                                         <div
                                             class="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/85 via-black/45 to-transparent"
                                         ></div>
@@ -990,7 +990,10 @@ watch([isLoading, content, is404], async () => {
                         </div>
 
                         <div
-                            class="mt-4 flex flex-col items-center gap-2 px-4 text-sm text-zinc-500 dark:text-slate-400"
+                            class="flex flex-col items-center gap-2 px-4 text-sm text-zinc-500 dark:text-slate-400"
+                            :class="
+                                hasHeroImage && hasMediaSource(content) ? 'mt-10 lg:mt-12' : 'mt-4'
+                            "
                         >
                             <div class="flex flex-wrap items-center justify-center gap-y-1">
                                 <!-- Author -->
@@ -1019,8 +1022,8 @@ watch([isLoading, content, is404], async () => {
                                 </div>
 
                                 <!-- Fallback language: shown when the article isn't available in a
-                                 language the user chose (it fell through to the default / another).
-                                 Renders nothing for chosen-language content, so no stray separator. -->
+                                     language the user chose (it fell through to the default / another).
+                                     Renders nothing for chosen-language content, so no stray separator. -->
                                 <FallbackLanguageBadge :content="content" />
                             </div>
 
@@ -1107,8 +1110,9 @@ watch([isLoading, content, is404], async () => {
                                     'border-t border-zinc-100 pt-4 dark:border-slate-800':
                                         categoryTags.length == 0,
                                 }"
-                            ></div> </LHighlightable
-                        ><br />
+                            ></div>
+                        </LHighlightable>
+                        <br />
                         <div
                             v-if="content.copyright"
                             class="text-xs text-zinc-500 dark:text-slate-300"
