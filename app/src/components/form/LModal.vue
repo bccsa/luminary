@@ -49,7 +49,12 @@ const emit = defineEmits(["close"]);
                     <XMarkIcon class="h-6 w-6" />
                 </button>
             </div>
-            <h2 v-else class="mb-4 text-lg font-semibold">{{ heading }}</h2>
+            <h2
+                v-else
+                class="mb-4 text-lg font-semibold"
+            >
+                {{ heading }}
+            </h2>
             <div class="divide-y divide-zinc-200 dark:divide-slate-600">
                 <slot></slot>
             </div>

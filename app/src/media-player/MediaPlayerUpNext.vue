@@ -165,7 +165,10 @@ const tagsFor = (content: ContentDto): ContentDto[] => {
                                     {{ t("media_player.now_playing") }}
                                 </span>
                             </div>
-                            <div v-else class="absolute inset-0 flex items-center justify-center">
+                            <div
+                                v-else
+                                class="absolute inset-0 flex items-center justify-center"
+                            >
                                 <PlayIcon class="h-7 w-7 text-black blur-sm" />
                                 <PlayIcon class="absolute h-7 w-7 text-white" />
                             </div>

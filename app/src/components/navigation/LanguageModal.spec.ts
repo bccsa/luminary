@@ -211,7 +211,7 @@ describe("LanguageModal.vue", () => {
             // held reference stays valid even after the row moves.
             const handle = wrapper.findAll('[data-test="drag-handle"]')[0]!;
             await handle.trigger("pointerdown", { clientY: 0 });
-            await handle.trigger("pointermove", { clientY: ROW_HEIGHT + 5 });
+            await handle.trigger("pointermove", { clientY: ROW_HEIGHT + ROW_HEIGHT / 2 + 1 });
 
             expect(rowIds(wrapper)).toEqual([mockLanguageDtoFra._id, mockLanguageDtoEng._id]);
 
@@ -222,6 +222,33 @@ describe("LanguageModal.vue", () => {
                 mockLanguageDtoFra._id,
                 mockLanguageDtoEng._id,
             ]);
+        });
+
+        it("drags a row directly across multiple slots", async () => {
+            appLanguageIdsAsRef.value = [
+                mockLanguageDtoEng._id,
+                mockLanguageDtoFra._id,
+                mockLanguageDtoSwa._id,
+            ];
+            appSyncedLanguageIdsAsRef.value = [mockLanguageDtoEng._id];
+
+            const wrapper = mountModal();
+            await waitForExpect(async () => {
+                expect((await wrapper.findAll('[data-test="drag-handle"]')).length).toBe(3);
+            });
+            stubRowLayout();
+
+            const handle = wrapper.findAll('[data-test="drag-handle"]')[2]!;
+            await handle.trigger("pointerdown", { clientY: ROW_HEIGHT * 2 + ROW_HEIGHT / 2 });
+            await handle.trigger("pointermove", { clientY: ROW_HEIGHT / 2 - 1 });
+
+            expect(rowIds(wrapper)).toEqual([
+                mockLanguageDtoSwa._id,
+                mockLanguageDtoEng._id,
+                mockLanguageDtoFra._id,
+            ]);
+
+            await handle.trigger("pointerup");
         });
 
         it("ignores pointer movement after the drag has ended", async () => {

@@ -18,48 +18,64 @@ import { ref, type Ref } from "vue";
 export function useDragReorder(order: Ref<string[]>) {
     const draggingId = ref<string | null>(null);
     const dragTranslate = ref(0);
-    let dragStartY = 0;
-    let dragStartIndex = 0;
+    let lastPointerY = 0;
     let rowStep = 0; // px between adjacent row tops (rows are uniform height)
+    let dragRow: HTMLElement | null = null;
 
     const endDrag = () => {
         draggingId.value = null;
         dragTranslate.value = 0;
+        lastPointerY = 0;
+        rowStep = 0;
+        dragRow = null;
     };
 
     function onDragMove(e: PointerEvent) {
         const id = draggingId.value;
-        if (!id || rowStep <= 0) return; // rowStep is 0 in jsdom (no layout) — drag is a no-op there
+        if (!id || rowStep <= 0) return; // rowStep is 0 in jsdom (no layout)
         e.preventDefault(); // suppress text selection / touch scroll while dragging
-        // Clamp the travel to the list's own bounds, so a row can never be dragged outside it.
-        const last = order.value.length - 1;
-        const dy = Math.max(
-            -dragStartIndex * rowStep,
-            Math.min((last - dragStartIndex) * rowStep, e.clientY - dragStartY),
-        );
-        const target = dragStartIndex + Math.round(dy / rowStep);
+        const row = dragRow;
+        const rows = row?.parentElement?.querySelectorAll<HTMLElement>("[data-lang-row]");
+        if (!row || !rows?.length) return;
+
         const current = order.value.indexOf(id);
+        if (current === -1) return;
+        const remainingRows = Array.from(rows).filter((candidate) => candidate !== row);
+        const target = remainingRows.reduce(
+            (index, candidate) => {
+                const rect = candidate.getBoundingClientRect();
+                return e.clientY >= (rect.top + rect.bottom) / 2 ? index + 1 : index;
+            },
+            0,
+        );
+        const pointerDelta = e.clientY - lastPointerY;
+        lastPointerY = e.clientY;
+
         if (target !== current) {
             order.value.splice(target, 0, order.value.splice(current, 1)[0]!);
+            // The row's layout position changed by one row pitch per crossed slot.
+            dragTranslate.value -= (target - current) * rowStep;
         }
-        // Subtract the travel the reorder itself already absorbed, so the row stays under the finger.
-        dragTranslate.value = dy - (target - dragStartIndex) * rowStep;
+        dragTranslate.value += pointerDelta;
     }
 
     const startDrag = (id: string, e: PointerEvent) => {
         if (order.value.length <= 1 || e.button > 0) return;
         const handle = e.currentTarget as HTMLElement;
-        const row = handle.closest("[data-lang-row]");
-        const rows = (row?.parentElement?.children ?? []) as HTMLCollectionOf<HTMLElement>;
+        const row = handle.closest<HTMLElement>("[data-lang-row]");
+        if (!row || order.value.indexOf(id) === -1) return;
+        dragRow = row;
+        const rows = row.parentElement?.querySelectorAll<HTMLElement>("[data-lang-row]");
         rowStep =
-            rows.length > 1
+            rows && rows.length > 1
                 ? rows[1]!.getBoundingClientRect().top - rows[0]!.getBoundingClientRect().top
                 : 0;
-        dragStartY = e.clientY;
-        dragStartIndex = order.value.indexOf(id);
+        lastPointerY = e.clientY;
         draggingId.value = id;
         dragTranslate.value = 0;
-        handle.setPointerCapture?.(e.pointerId);
+        if (typeof handle.setPointerCapture === "function") {
+            handle.setPointerCapture(e.pointerId);
+        }
     };
 
     return { draggingId, dragTranslate, startDrag, onDragMove, endDrag };

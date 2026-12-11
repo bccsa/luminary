@@ -926,6 +926,8 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
             `lmpl-afs-${appearance}`,
             {
                 'lmpl-afs-video': isVideo,
+                'lmpl-afs-live': isLive,
+                'lmpl-afs-hide-timeline': isLive || (isVideo && !knownDuration),
                 'lmpl-afs-fill': fill && isVideo,
                 'lmpl-afs-hole': isVideo && stageHole,
                 'lmpl-afs-captions': isVideo && captionBand,
@@ -1253,7 +1255,9 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                 </div>
 
                 <div class="lmpl-afs-controls">
-                    <div class="lmpl-afs-timeline">
+                    <div
+                        class="lmpl-afs-timeline"
+                    >
                         <span
                             class="lmpl-time"
                             :style="{ minWidth: timeWidth }"
@@ -1261,6 +1265,7 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                             >{{ clock(shownTime, timeGuide) }}</span
                         >
                         <div
+                            v-if="!isLive"
                             ref="barEl"
                             class="lmpl-afs-bar"
                             :style="{ '--lmpl-afs-at': pct(shownTime) }"

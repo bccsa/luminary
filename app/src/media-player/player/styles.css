@@ -2270,6 +2270,10 @@
     row-gap: 0;
 }
 
+.lmpl-afs-hide-timeline .lmpl-afs-bar {
+    display: none;
+}
+
 .lmpl-afs-timeline > .lmpl-afs-bar {
     grid-column: 1 / -1;
     grid-row: 1;
@@ -2498,6 +2502,7 @@
     position: relative;
     z-index: 36;
     display: flex;
+    transform: translateY(-13px);
     align-items: stretch;
     justify-content: center;
     gap: 0;
@@ -3112,6 +3117,11 @@
  * whenever sound and picture are switched.
  */
 @container lmpl-afs (max-aspect-ratio: 6/5) {
+    .lmpl-afs-hide-timeline .lmpl-afs-timeline {
+        display: flex;
+        justify-content: space-between;
+    }
+
     .lmpl-afs-main {
         justify-content: space-evenly;
     }
