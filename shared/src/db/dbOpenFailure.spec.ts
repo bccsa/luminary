@@ -1,13 +1,48 @@
 import "fake-indexeddb/auto";
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import Dexie from "dexie";
-import { db, dbUpgradeBlocked, getDbVersion, initDatabase } from "./database";
+import { db, dbUpgradeBlocked, getDbVersion, initDatabase, openDatabase } from "./database";
 import { initConfig } from "../config";
+import { ref } from "vue";
 
 // The boot-path database opens run before the app is mounted, so a failure that is only
 // logged strands the user on the boot splash with nothing reported. A *blocked* open is
 // not a failure: it clears itself when the other connection closes.
 const originalIndexedDb = globalThis.indexedDB;
+
+describe("startup state reads", () => {
+    let database: Awaited<ReturnType<typeof openDatabase>>;
+    beforeAll(async () => {
+        database = await openDatabase({
+            name: "startup-state-read-tests",
+            docsIndex: "",
+            requestPersistentStorage: false,
+        });
+    });
+    afterEach(() => vi.restoreAllMocks());
+    afterAll(async () => {
+        await database.delete();
+    });
+
+    it("returns saved internal state, including false values", async () => {
+        const get = vi
+            .spyOn(database.luminaryInternals, "get")
+            .mockResolvedValue({ id: "state", value: false });
+        await expect(database.getLuminaryInternals("state")).resolves.toBe(false);
+        expect(get).toHaveBeenCalledWith("state");
+    });
+
+    it("returns undefined for internal state that has not been stored", async () => {
+        vi.spyOn(database.luminaryInternals, "get").mockResolvedValue(undefined);
+        await expect(database.getLuminaryInternals("state")).resolves.toBeUndefined();
+    });
+
+    it("propagates storage failures to sync startup instead of waiting indefinitely", async () => {
+        const failure = new Error("Local storage read failed");
+        vi.spyOn(database.luminaryInternals, "get").mockRejectedValue(failure);
+        await expect(database.getSyncList(ref([]))).rejects.toBe(failure);
+    });
+});
 
 function stubOpen(fire: "onsuccess" | "onblocked" | "onerror") {
     const request: Record<string, ((event?: unknown) => void) | undefined> = {};

@@ -1,12 +1,19 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, afterEach, vi, afterAll, beforeAll } from "vitest";
 import waitForExpect from "wait-for-expect";
-import { getSocket, isConnected, maxQueryLanguages, maxUploadFileSize } from "./socketio";
+import {
+    dataSources,
+    getSocket,
+    isConnected,
+    maxQueryLanguages,
+    maxUploadFileSize,
+} from "./socketio";
 import { Server } from "socket.io";
 import { db, initDatabase } from "../db/database";
 import { DocType } from "../types";
 import { accessMap } from "../permissions/permissions";
 import { initConfig } from "../config";
+import { tuplePaginationSupported } from "../clientConfig";
 import { ref } from "vue";
 import * as RestApi from "../api/RestApi";
 
@@ -141,18 +148,29 @@ describe("socketio", () => {
         });
 
         getSocket().disconnect();
-        foregroundDocument();
+        let disconnected = false;
+        const onDisconnect = () => {
+            disconnected = true;
+        };
+        getSocket().on("disconnect", onDisconnect);
+        try {
+            foregroundDocument();
+            await waitForExpect(() => {
+                expect(connectionCount).toEqual(1);
+                // isConnected is already false during the handshake; wait for the
+                // disconnect event that releases the pending foreground retry.
+                expect(disconnected).toBe(true);
+                expect(isConnected.value).toEqual(false);
+            });
 
-        await waitForExpect(() => {
-            expect(connectionCount).toEqual(1);
-            expect(isConnected.value).toEqual(false);
-        });
-
-        foregroundDocument();
-        await waitForExpect(() => {
-            expect(connectionCount).toEqual(2);
-            expect(isConnected.value).toEqual(true);
-        });
+            foregroundDocument();
+            await waitForExpect(() => {
+                expect(connectionCount).toEqual(2);
+                expect(isConnected.value).toEqual(true);
+            });
+        } finally {
+            getSocket().off("disconnect", onDisconnect);
+        }
     });
 
     it("can receive and apply a clientConfig message from the server", async () => {
@@ -167,6 +185,7 @@ describe("socketio", () => {
             },
             maxUploadFileSize: 1234,
             maxQueryLanguages: 5,
+            dataSources: ["user"],
         };
 
         socketServer.on("connection", (socket) => {
@@ -179,7 +198,62 @@ describe("socketio", () => {
             expect(accessMap.value).toEqual(clientConfig.accessMap);
             expect(maxUploadFileSize.value).toEqual(clientConfig.maxUploadFileSize);
             expect(maxQueryLanguages.value).toEqual(clientConfig.maxQueryLanguages);
+            expect(dataSources.value).toEqual(["user"]);
         });
+    });
+
+    it("resets dataSources to empty when clientConfig omits the field", async () => {
+        dataSources.value = ["user"];
+        socketServer.on("connection", (socket) => {
+            socket.emit("clientConfig", { accessMap: {}, maxUploadFileSize: 1 });
+        });
+
+        getSocket({ reconnect: true });
+
+        await waitForExpect(() => {
+            expect(dataSources.value).toEqual([]);
+        });
+    });
+
+    it.each([
+        ["timestamp-id-v1", true],
+        [undefined, false],
+        ["timestamp-id-v2", false],
+    ])("negotiates syncPagination %s from the API response", async (syncPagination, supported) => {
+        // A previous connection must not enable tuple requests against an older API.
+        tuplePaginationSupported.value = true;
+        socketServer.on("connection", (socket) => {
+            socket.on("clientConfigReq", () => {
+                socket.emit("clientConfig", {
+                    accessMap: {},
+                    maxUploadFileSize: 1,
+                    ...(syncPagination ? { syncPagination } : {}),
+                });
+            });
+        });
+
+        getSocket({ reconnect: true });
+
+        await waitForExpect(() => {
+            expect(isConnected.value).toBe(true);
+            expect(tuplePaginationSupported.value).toBe(supported);
+        });
+    });
+
+    it("clears the negotiated pagination capability when disconnected", async () => {
+        socketServer.on("connection", (socket) => {
+            socket.emit("clientConfig", { syncPagination: "timestamp-id-v1" });
+        });
+        getSocket({ reconnect: true });
+        await waitForExpect(() => {
+            expect(isConnected.value).toBe(true);
+            expect(tuplePaginationSupported.value).toBe(true);
+        });
+
+        getSocket().disconnect();
+
+        expect(isConnected.value).toBe(false);
+        expect(tuplePaginationSupported.value).toBe(false);
     });
 
     // NOTE: the live-update persistence path (filter → retention gate → bulkPut) moved

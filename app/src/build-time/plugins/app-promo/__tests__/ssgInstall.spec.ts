@@ -21,7 +21,10 @@ vi.mock("@/globalConfig", () => ({
     apiUrl: "",
     appLanguageIdsAsRef: { value: [] },
     initLanguage: vi.fn(),
+    initUserActivity: vi.fn(),
 }));
+vi.mock("@/userActivity/source", () => ({ initUserActivitySource: vi.fn(async () => {}) }));
+vi.mock("@/authFailure", () => ({ registerAuthFailureHandler: vi.fn() }));
 vi.mock("@/docsIndex", () => ({ APP_DOCS_INDEX: "" }));
 vi.mock("@/sync", () => ({ initAuthLangSync: vi.fn(), initSync: vi.fn() }));
 
