@@ -2,7 +2,7 @@
 import ContentTile from "@/components/content/ContentTile.vue";
 import { type AspectRatio, type ImageSize } from "../images/LImageProvider.vue";
 import { ArrowLeftCircleIcon, ArrowRightCircleIcon } from "@heroicons/vue/24/solid";
-import { computed, ref } from "vue";
+import { computed, onActivated, ref } from "vue";
 import { useInfiniteScroll, useResizeObserver } from "@vueuse/core";
 import { type ContentDto } from "luminary-shared";
 
@@ -89,6 +89,19 @@ const setSpinBtnVisibility = () => {
 
 useResizeObserver(scrollContent, setSpinBtnVisibility);
 
+// KeepAlive detaches the page's DOM, which resets the row's scrollLeft.
+let lastScrollLeft = 0;
+
+const onScroll = () => {
+    if (!scrollElement.value) return;
+    lastScrollLeft = scrollElement.value.scrollLeft;
+    setSpinBtnVisibility();
+};
+
+onActivated(() => {
+    if (scrollElement.value) scrollElement.value.scrollLeft = lastScrollLeft;
+});
+
 // TODO: We might need to set the scroll position to the maximum scroll position when pre-rendering the webpage with SSG (Static Site Generation)
 const scrollPosition = ref(10);
 const infiniteScrollData = computed(() => props.contentDocs.slice(0, scrollPosition.value));
@@ -149,7 +162,7 @@ useInfiniteScroll(
                 ref="scrollElement"
                 data-content-tile-scroll
                 class="flex overflow-x-scroll py-2 scrollbar-hide"
-                @scroll="setSpinBtnVisibility"
+                @scroll="onScroll"
             >
                 <div ref="scrollContent" class="flex flex-row gap-4 px-4">
                     <ContentTile
