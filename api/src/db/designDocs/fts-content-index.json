@@ -1,0 +1,12 @@
+{
+    "_id": "_design/fts-content-index",
+    "views": {
+        "trigrams": {
+            "map": "function (doc) {\n  if (doc.type === \"content\" && doc.fts) {\n    for (var i = 0; i < doc.fts.length; i++) {\n      var e = doc.fts[i];\n      var c = e.indexOf(\":\", 3);\n      emit([e.substring(0, c), doc.language], parseFloat(e.substring(c + 1)));\n    }\n  }\n}",
+            "reduce": "_count"
+        },
+        "docs": {
+            "map": "function (doc) {\n  if (doc.type === \"content\" && doc.fts) {\n    emit(doc._id, [\n      parseInt(doc._rev, 10),\n      doc.parentType,\n      doc.status,\n      doc.publishDate || null,\n      doc.expiryDate || null,\n      doc.language,\n      doc.memberOf,\n      doc.parentTags || [],\n      doc.updatedTimeUtc || null,\n      doc.title || null,\n      doc.author || null\n    ]);\n  }\n}"
+        }
+    }
+}

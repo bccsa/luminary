@@ -375,3 +375,21 @@ In CI, download the run's artifacts (see [Artifacts](#artifacts) for the names e
 ## Files you should not commit
 
 `.env`, `.auth/`, `playwright-report/`, `test-results/`, and `node_modules/` are all in the local [.gitignore](.gitignore). Keep it that way — `.auth/` in particular contains real access tokens.
+
+## Reload storm (local load generator)
+
+`stress/app-stress.mjs` is not a test. It drives several headless browsers against a **local**
+app dev server, reloading, navigating, searching and sometimes starting from an empty profile
+(a first sync), and prints the API requests that causes: count, p50/p95 per sync column,
+hybridQuery and `/fts`, errors, and requests cancelled by reloads. It refuses to run if the app
+talks to a non-local API unless `--allow-remote` is passed.
+
+```sh
+cd api && PERF_TRACE=true npm run start:dev                       # server p95 column needs tracing
+cd app && VITE_API_URL=http://localhost:3000 npm run dev          # app/.env points at the dev API
+cd playwright-tests && node stress/app-stress.mjs --clients=6 --duration=120 --out=storm.json
+```
+
+Flags: `--app=` (default `http://localhost:4174`), `--clients=` (4), `--duration=` seconds (60;
+`0` runs until Ctrl+C), `--fresh=` share of iterations from an empty profile (0.2), `--dwell=` ms
+after each action (1500), `--terms=` seed search terms, `--headed`, `--out=` JSON summary.

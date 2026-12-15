@@ -1,5 +1,6 @@
 import { Injectable, Inject } from "@nestjs/common";
 import * as nano from "nano";
+import { instrumentDbScope, perfTraceEnabled } from "../util/perfTrace";
 import { DeleteReason, DocType, PublishStatus, Uuid } from "../enums";
 import { ConfigService } from "@nestjs/config";
 import { DatabaseConfig, SyncConfig } from "../configuration";
@@ -73,14 +74,20 @@ export type DbUpsertResult = {
     changes?: any;
 };
 
+/** A candidate row from the `fts-content-index` trigram view. See ADR 0020. */
+export type FtsCandidateRow = {
+    trigram: string;
+    docId: Uuid;
+    /** Boosted term frequency of the trigram in the document. */
+    tf: number;
+};
+
 /**
- * Embedded value of a row in the `fts-trigram-index` CouchDB view.
- * Carries the document's term frequency for the row's trigram plus the doc-level
- * metadata needed to permission/visibility-filter candidates without loading the
- * documents. See ADR 0010.
+ * Value of a row in the `fts-content-index` docs view: what search filters and strict-sorts on,
+ * held once per document instead of on every trigram row.
  */
-export type FtsCandidateValue = [
-    number, // [0] tf (boosted term frequency)
+export type FtsContentDocValue = [
+    number, // [0] revision number (`_rev` prefix)
     DocType, // [1] parentType
     PublishStatus, // [2] status
     number | null, // [3] publishDate
@@ -93,16 +100,9 @@ export type FtsCandidateValue = [
     string | null, // [10] author (for strict-mode substring match)
 ];
 
-/** A single candidate row returned by {@link DbService.ftsTrigramCandidates}. */
-export type FtsCandidateRow = {
-    trigram: string;
-    docId: Uuid;
-    value: FtsCandidateValue;
-};
-
 /**
  * Named per-row metadata emitted by the per-doctype *aux* FTS trigram views
- * (`fts-trigram-index-user`, `fts-trigram-index-redirect`). Unlike {@link FtsCandidateValue}
+ * (`fts-trigram-index-user`, `fts-trigram-index-redirect`). Unlike {@link FtsContentDocValue}
  * (a positional tuple), aux views emit a self-describing object: `memberOf` for permission
  * scoping plus the searchable/sortable fields used by the strict search path. Strict mode
  * does not score, so there is no `tf`.
@@ -139,6 +139,9 @@ export type AuxFtsCandidateRow<M> = {
  * (ADR 0010).
  */
 const FTS_STALE_READ = { stable: true, update: "lazy" as const };
+
+/** Every `fts-content-index` trigram row for `trigram`, in any language. */
+const trigramRange = (trigram: string) => ({ startkey: [trigram], endkey: [trigram, {}] });
 
 /**
  * Database service for interacting with CouchDB.
@@ -222,7 +225,7 @@ export class DbService extends EventEmitter {
      * If the DB isn't available yet, the feed's error handler triggers reconnection.
      */
     private connect() {
-        this.db = nano({
+        const scope = nano({
             url: this.dbConfig.connectionString,
             requestDefaults: {
                 agent: new http.Agent({
@@ -234,6 +237,11 @@ export class DbService extends EventEmitter {
                 }),
             },
         }).use(this.dbConfig.database);
+
+        // Counting round trips at the scope covers every caller, including the ones
+        // outside the endpoints (auth identity lookups, schema upgrades). No-op unless
+        // PERF_TRACE=true.
+        this.db = perfTraceEnabled() ? instrumentDbScope(scope) : scope;
 
         // Start the changes feed immediately (its error handler will trigger reconnect if DB is down)
         this.startChangesFeed();
@@ -920,45 +928,69 @@ export class DbService extends EventEmitter {
     }
 
     /**
-     * FTS: document frequency (number of Content docs containing each trigram),
-     * served by the `fts-trigram-index` view's `_count` reduce with `group=true`.
+     * FTS: document frequency (number of Content docs containing each trigram, in any language
+     * and status), from the `fts-content-index` trigram view's `_count` reduce grouped by trigram.
      * Used to drop over-common trigrams and to compute IDF.
      */
     async ftsTrigramDf(trigrams: string[]): Promise<Map<string, number>> {
         await this.ensureConnected();
         const df = new Map<string, number>();
         if (!trigrams || trigrams.length === 0) return df;
-        const res = await this.db.view("fts-trigram-index", "fts-trigram-index", {
-            ...FTS_STALE_READ,
-            keys: trigrams,
-            group: true,
-            reduce: true,
+        const results = await this.ftsTrigramQueries(
+            trigrams.map((t) => ({ ...trigramRange(t), group_level: 1, reduce: true })),
+        );
+        results.forEach((res, i) => {
+            const count = res.rows[0]?.value;
+            if (count) df.set(trigrams[i], count);
         });
-        for (const row of res.rows) {
-            df.set(row.key, row.value);
-        }
         return df;
     }
 
     /**
-     * FTS: candidate rows for the given trigrams (non-reduced view query).
-     * Each row carries the document's term frequency for that trigram plus the
-     * doc-level metadata embedded in the view value, so permission/visibility
-     * filtering can be done without loading the documents. See {@link FtsCandidateValue}.
+     * FTS: candidate rows for the given trigrams in `languages` (`null` reads every language),
+     * grouped by trigram in the order given and each group in plain (byte) document id order: the
+     * order CouchDB gives rows with an equal key, which the search's first-seen bookkeeping relies on.
      */
-    async ftsTrigramCandidates(trigrams: string[]): Promise<FtsCandidateRow[]> {
+    async ftsTrigramCandidates(
+        trigrams: string[],
+        languages: Uuid[] | null,
+    ): Promise<FtsCandidateRow[]> {
         await this.ensureConnected();
-        if (!trigrams || trigrams.length === 0) return [];
-        const res = await this.db.view("fts-trigram-index", "fts-trigram-index", {
+        if (!trigrams || trigrams.length === 0 || languages?.length === 0) return [];
+        const results = await this.ftsTrigramQueries(
+            trigrams.map((t) => ({
+                ...(languages ? { keys: languages.map((l) => [t, l]) } : trigramRange(t)),
+                reduce: false,
+            })),
+        );
+        return results.flatMap((res, i) =>
+            res.rows
+                .map((row: any) => ({ trigram: trigrams[i], docId: row.id, tf: row.value }))
+                .sort((a, b) => (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)),
+        );
+    }
+
+    /**
+     * FTS: the `fts-content-index` docs view's details for `docIds`, or for every indexed
+     * Content document when omitted.
+     */
+    async ftsContentDocs(docIds?: Uuid[]): Promise<Map<Uuid, FtsContentDocValue>> {
+        await this.ensureConnected();
+        if (docIds?.length === 0) return new Map();
+        const res = await this.db.view("fts-content-index", "docs", {
             ...FTS_STALE_READ,
-            keys: trigrams,
-            reduce: false,
+            ...(docIds ? { keys: docIds } : {}),
         });
-        return res.rows.map((row: any) => ({
-            trigram: row.key,
-            docId: row.id,
-            value: row.value as FtsCandidateValue,
-        }));
+        return new Map(res.rows.map((row: any) => [row.id, row.value as FtsContentDocValue]));
+    }
+
+    /** One request with a query per trigram on the `fts-content-index` trigram view. */
+    private async ftsTrigramQueries(queries: object[]): Promise<{ rows: any[] }[]> {
+        // nano's own `queries` support posts to the plain view URL, which CouchDB 3 rejects.
+        const res = await this.db.view("fts-content-index", "trigrams/queries", {
+            queries: queries.map((q) => ({ ...FTS_STALE_READ, ...q })),
+        } as any);
+        return (res as any).results;
     }
 
     /**

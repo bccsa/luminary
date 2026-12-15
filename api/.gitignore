@@ -37,3 +37,9 @@ lerna-debug.log*
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+
+# Performance audit output
+perf-reports/
+
+# Token minted by scripts/perf/local-issuer.mjs
+.perf-token

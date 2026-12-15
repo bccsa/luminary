@@ -18,9 +18,11 @@ import {
     generateSearchTrigrams,
     idf,
     queryWords,
-    wordMatchScore,
+    wordMatchScoreOf,
 } from "../util/ftsScoring";
 import { normalizeText } from "../util/ftsIndexing";
+import { FtsScoringCache, FtsScoringEntry } from "./ftsScoringCache";
+import { FtsContentCache, FtsContentDetails, detailsFromDoc } from "./ftsContentCache";
 
 /** Document fields a strict (sorted) Content FTS search may order by. */
 const FTS_SORT_FIELDS = new Set(["title", "publishDate", "expiryDate", "updatedTimeUtc"]);
@@ -121,12 +123,16 @@ export type FtsSearchWithStats = {
 export class FtsSearchService {
     /** In-memory languages cache for the accessible-language filter (mirrors QueryService). */
     private languages: LanguageDto[] = [];
+    private readonly scoringCache: FtsScoringCache;
+    private readonly contentCache: FtsContentCache;
 
     constructor(
         @Inject(WINSTON_MODULE_PROVIDER)
         private readonly logger: Logger,
         private db: DbService,
     ) {
+        this.scoringCache = new FtsScoringCache(db);
+        this.contentCache = new FtsContentCache(db);
         this.db.on("languageUpdate", (doc) => {
             if (doc.type === DocType.Language) {
                 const i = this.languages.findIndex((l) => l._id == doc._id);
@@ -260,6 +266,65 @@ export class FtsSearchService {
             req.languages && req.languages.length ? new Set(req.languages) : null;
         const requestedTags = req.tags && req.tags.length ? new Set(req.tags) : null;
 
+        // Whether this user may see a document with these details, and the request's filters keep it.
+        const visible = (d: FtsContentDetails): boolean => {
+            // parentType / requested types
+            if (!requestedTypes.has(d.parentType)) return false;
+
+            // permission: doc's groups ∩ user's View groups for this parentType
+            const groups = groupsByParentType[d.parentType];
+            if (!groups || groups.size === 0) return false;
+            if (!d.memberOf || !d.memberOf.some((g) => groups.has(g))) return false;
+
+            // visibility (non-CMS): published, not scheduled, not expired, accessible language
+            if (!cms) {
+                if (d.status !== PublishStatus.Published) return false;
+                if (d.publishDate == null || d.publishDate > now) return false;
+                if (d.expiryDate != null && d.expiryDate <= now) return false;
+                if (!accessibleLanguages.has(d.language)) return false;
+            }
+
+            // optional request filters (each applied only when present)
+            if (requestedLanguages && !requestedLanguages.has(d.language)) return false;
+            if (cms && req.status && d.status !== req.status) return false;
+            if (requestedTags && !(d.parentTags || []).some((tg) => requestedTags.has(tg)))
+                return false;
+            if (
+                req.publishedAfter != null &&
+                (d.publishDate == null || d.publishDate < req.publishedAfter)
+            )
+                return false;
+            if (
+                req.publishedBefore != null &&
+                (d.publishDate == null || d.publishDate > req.publishedBefore)
+            )
+                return false;
+            if (
+                req.expiresAfter != null &&
+                (d.expiryDate == null || d.expiryDate < req.expiresAfter)
+            )
+                return false;
+            if (
+                req.expiresBefore != null &&
+                (d.expiryDate == null || d.expiryDate > req.expiresBefore)
+            )
+                return false;
+            return true;
+        };
+
+        // A fetched page document is returned only if its own body passes, and so does the newest
+        // revision known for it: the cache can trail the change feed, or hold a conflicting
+        // revision with the same number.
+        const visibleNow = (doc: ContentDto): boolean =>
+            visible(detailsFromDoc(doc)) && visible(this.contentCache.store(doc));
+
+        // The index is keyed by language, so only the languages `visible` can keep are read.
+        const readLanguages = cms
+            ? requestedLanguages && [...requestedLanguages]
+            : [...accessibleLanguages].filter(
+                  (l) => !requestedLanguages || requestedLanguages.has(l),
+              );
+
         // Step 3: corpus stats + document frequency — independent reads, run in parallel.
         const [{ docCount: N, totalTokenCount }, df] = await Promise.all([
             this.db.ftsCorpusStats(),
@@ -294,63 +359,20 @@ export class FtsSearchService {
         stats.estimatedCandidateRows = rowBudget;
         if (keptTrigrams.length === 0) return { results: [], stats };
 
-        // Step 4: fetch candidate rows and filter in JS straight from the embedded metadata
-        const candidates = await this.db.ftsTrigramCandidates(keptTrigrams);
+        // Step 4: fetch candidate rows and filter them on each document's cached details
+        const candidates = await this.db.ftsTrigramCandidates(keptTrigrams, readLanguages);
         stats.candidateRows = candidates.length;
+        const details = await this.contentCache.getMany([
+            ...new Set(candidates.map((row) => row.docId)),
+        ]);
         const perDocTf = new Map<string, Map<string, number>>();
         const accessibleDfDocs = new Map<string, Set<string>>(); // trigram → distinct surviving docIds
         // Doc-level metadata for the strict path (captured once per surviving doc).
         const perDocMeta = new Map<string, StrictMeta>();
 
         for (const row of candidates) {
-            const [
-                tf,
-                parentType,
-                status,
-                publishDate,
-                expiryDate,
-                language,
-                memberOf,
-                parentTags,
-                updatedTimeUtc,
-                title,
-                author,
-            ] = row.value;
-
-            // parentType / requested types
-            if (!requestedTypes.has(parentType)) continue;
-
-            // permission: doc's groups ∩ user's View groups for this parentType
-            const groups = groupsByParentType[parentType];
-            if (!groups || groups.size === 0) continue;
-            if (!memberOf || !memberOf.some((g) => groups.has(g))) continue;
-
-            // visibility (non-CMS): published, not scheduled, not expired, accessible language
-            if (!cms) {
-                if (status !== PublishStatus.Published) continue;
-                if (publishDate == null || publishDate > now) continue;
-                if (expiryDate != null && expiryDate <= now) continue;
-                if (!accessibleLanguages.has(language)) continue;
-            }
-
-            // optional request filters (each applied only when present)
-            if (requestedLanguages && !requestedLanguages.has(language)) continue;
-            if (cms && req.status && status !== req.status) continue;
-            if (requestedTags && !(parentTags || []).some((tg) => requestedTags.has(tg))) continue;
-            if (
-                req.publishedAfter != null &&
-                (publishDate == null || publishDate < req.publishedAfter)
-            )
-                continue;
-            if (
-                req.publishedBefore != null &&
-                (publishDate == null || publishDate > req.publishedBefore)
-            )
-                continue;
-            if (req.expiresAfter != null && (expiryDate == null || expiryDate < req.expiresAfter))
-                continue;
-            if (req.expiresBefore != null && (expiryDate == null || expiryDate > req.expiresBefore))
-                continue;
+            const d = details.get(row.docId);
+            if (!d || !visible(d)) continue;
 
             // survivor → record tf and accessible df
             let tfMap = perDocTf.get(row.docId);
@@ -358,7 +380,7 @@ export class FtsSearchService {
                 tfMap = new Map();
                 perDocTf.set(row.docId, tfMap);
             }
-            tfMap.set(row.trigram, tf);
+            tfMap.set(row.trigram, row.tf);
 
             let dfSet = accessibleDfDocs.get(row.trigram);
             if (!dfSet) {
@@ -370,11 +392,11 @@ export class FtsSearchService {
             // Capture doc-level metadata once (strict path: substring match + field sort).
             if (strict && !perDocMeta.has(row.docId)) {
                 perDocMeta.set(row.docId, {
-                    title,
-                    author,
-                    publishDate,
-                    expiryDate,
-                    updatedTimeUtc,
+                    title: d.title,
+                    author: d.author,
+                    publishDate: d.publishDate,
+                    expiryDate: d.expiryDate,
+                    updatedTimeUtc: d.updatedTimeUtc,
                 });
             }
         }
@@ -405,7 +427,7 @@ export class FtsSearchService {
             );
             const results = pageIds
                 .map((id) => docMap.get(id))
-                .filter((d): d is ContentDto => !!d)
+                .filter((d): d is ContentDto => !!d && visibleNow(d))
                 .map((doc) => ({
                     docId: doc._id,
                     score: 0,
@@ -438,36 +460,43 @@ export class FtsSearchService {
         const topKIds = prelim.slice(blockStart, blockEnd).map((c) => c.docId);
         stats.topK = topKIds.length;
 
-        // Step 7: fetch the top-K docs for the full BM25 + word-match pass and the
-        // returned doc body.
+        // Step 7: full BM25 + word-match pass over the top-K. Scoring needs only each doc's
+        // length and word-match text, which the scoring cache keeps, so only docs missing from it
+        // are fetched here; the page's bodies are fetched after ranking.
         // NOTE: use `_all_docs` by keys (getDocs), NOT a Mango `_find` with `_id: {$in}`.
         // Mango `$in` on `_id` range-scans the primary index between the min/max id in
         // the set — with random UUIDs that scans most of the DB and is ~6x slower.
         // `_all_docs` does direct point lookups. The `fts` array is stripped from the
         // response anyway (stripFtsFields), so the client payload is lean regardless.
-        const fetched = await this.db.getDocs(topKIds, [DocType.Content]);
-        const docMap = new Map<string, ContentDto>(
-            (fetched.docs as ContentDto[]).map((d) => [d._id, d]),
-        );
+        const fetched = new Map<string, ContentDto>();
+        const scoring = new Map<string, FtsScoringEntry>();
+        const misses: Uuid[] = [];
+        for (const docId of topKIds) {
+            const entry = this.scoringCache.get(docId);
+            if (entry) scoring.set(docId, entry);
+            else misses.push(docId);
+        }
+        if (misses.length > 0) {
+            const res = await this.db.getDocs(misses, [DocType.Content]);
+            for (const doc of res.docs as ContentDto[]) {
+                fetched.set(doc._id, doc);
+                scoring.set(doc._id, this.scoringCache.store(doc));
+            }
+        }
         const words = queryWords(req.queryString);
 
         // Ranked a block at a time: the score tolerance is not transitive, so sorting two
         // blocks together could order the first differently from sorting it alone.
-        const ranked: Array<{
-            docId: string;
-            score: number;
-            wordMatchScore: number;
-            doc: ContentDto;
-        }> = [];
+        const ranked: Array<{ docId: string; score: number; wordMatchScore: number }> = [];
         for (let i = 0; i < topKIds.length; i += FTS_TOP_K) {
             const block: typeof ranked = [];
             for (const docId of topKIds.slice(i, i + FTS_TOP_K)) {
-                const doc = docMap.get(docId);
-                if (!doc) continue;
+                const entry = scoring.get(docId);
+                if (!entry) continue;
                 const tfMap = perDocTf.get(docId)!;
-                const wm = wordMatchScore(words, doc as Record<string, any>);
-                const score = bm25Score(tfMap, doc.ftsTokenCount || 1, idfMap, avgdl, k1, b) + wm;
-                block.push({ docId, score, wordMatchScore: wm, doc });
+                const wm = wordMatchScoreOf(words, entry.text);
+                const score = bm25Score(tfMap, entry.tokenCount || 1, idfMap, avgdl, k1, b) + wm;
+                block.push({ docId, score, wordMatchScore: wm });
             }
             block.sort((a, b2) => {
                 if (Math.abs(b2.score - a.score) > 0.001) return b2.score - a.score;
@@ -476,14 +505,25 @@ export class FtsSearchService {
             ranked.push(...block);
         }
 
-        // Step 8: paginate and trim the FTS index fields before returning
+        // Step 8: paginate, fetch the page bodies not fetched above, and trim the FTS index fields
         const pageStart = offset - blockStart;
-        const results = ranked.slice(pageStart, pageStart + limit).map((r) => ({
-            docId: r.docId,
-            score: r.score,
-            wordMatchScore: r.wordMatchScore,
-            doc: stripFtsFields(r.doc),
-        }));
+        const page = ranked.slice(pageStart, pageStart + limit);
+        const bodiesToFetch = page.map((r) => r.docId).filter((id) => !fetched.has(id));
+        if (bodiesToFetch.length > 0) {
+            const res = await this.db.getDocs(bodiesToFetch, [DocType.Content]);
+            for (const doc of res.docs as ContentDto[]) fetched.set(doc._id, doc);
+            // Scored from the cache but gone since (deleted before the change feed said so).
+            for (const id of bodiesToFetch) if (!fetched.has(id)) this.scoringCache.delete(id);
+        }
+        // The page's documents were just read, so they are checked again (see `visibleNow`).
+        const results = page
+            .filter((r) => fetched.has(r.docId) && visibleNow(fetched.get(r.docId)))
+            .map((r) => ({
+                docId: r.docId,
+                score: r.score,
+                wordMatchScore: r.wordMatchScore,
+                doc: stripFtsFields(fetched.get(r.docId)),
+            }));
         return { results, stats };
     }
 

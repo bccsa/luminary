@@ -750,6 +750,38 @@ describe("AuthGuard (Integrated)", () => {
         expect(mockDbService.upsertDoc).toHaveBeenCalledWith(
             expect.objectContaining({ _id: "user-456" }),
         );
+
+        // The externalUserId index is partial, which CouchDB only uses when named.
+        const externalIdCall = mockDbService.executeFindQuery.mock.calls.find(
+            (c: any[]) => c[0]?.selector?.externalUserId !== undefined,
+        );
+        expect(externalIdCall[0].use_index).toBe("externalUserId-type-index");
+    });
+
+    it("should still sign in when saving lastLogin fails", async () => {
+        const existingUser = {
+            _id: "user-456",
+            _rev: "1-def",
+            email: "test@bccsa.org",
+            memberOf: ["group-members"],
+            providerId: "provider-id",
+            externalUserId: "auth0|123",
+        };
+        mockDbService.executeFindQuery
+            .mockResolvedValueOnce({ docs: [] }) // getDefaultGroups
+            .mockResolvedValueOnce({ docs: [] }) // getAutoGroupMappings(providerId)
+            .mockResolvedValueOnce({ docs: [] }) // userId lookup – no match
+            .mockResolvedValueOnce({ docs: [existingUser] }) // externalUserId lookup – found
+            .mockResolvedValueOnce({ docs: [existingUser] }); // email merge query
+        mockDbService.upsertDoc.mockRejectedValue(new Error("Document update conflict"));
+
+        const request: any = {
+            headers: { authorization: "Bearer valid-token", "x-auth-provider-id": "provider-id" },
+        };
+        const mockContext = { switchToHttp: () => ({ getRequest: () => request }) } as any;
+
+        await expect(guard.canActivate(mockContext)).resolves.toBe(true);
+        expect(mockDbService.upsertDoc).toHaveBeenCalledTimes(1);
     });
 
     it("should merge defaultGroups, dynamicGroups and staticGroups without duplicates", async () => {

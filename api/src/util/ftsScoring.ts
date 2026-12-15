@@ -114,21 +114,45 @@ export function wordMatchScore(
     doc: Record<string, any>,
     fields: FtsFieldConfig[] = FTS_FIELDS,
 ): number {
+    return wordMatchScoreOf(words, wordMatchText(doc, fields), fields);
+}
+
+/**
+ * A document's word-match fields, normalised once so they can be reused across searches.
+ * One entry per field in `fields` (null when the field is empty), padded with a space on each
+ * side: normalised text is single-space separated, so `" word "` is in it exactly when `word`
+ * is one of its words.
+ */
+export function wordMatchText(
+    doc: Record<string, any>,
+    fields: FtsFieldConfig[] = FTS_FIELDS,
+): Array<string | null> {
+    return fields.map((field) => {
+        const value = doc[field.name];
+        if (typeof value !== "string" || !value) return null;
+        return ` ${normalizeText(field.isHtml ? stripHtml(value) : value)} `;
+    });
+}
+
+/** {@link wordMatchScore} from text prepared by {@link wordMatchText} with the same `fields`. */
+export function wordMatchScoreOf(
+    words: string[],
+    text: Array<string | null>,
+    fields: FtsFieldConfig[] = FTS_FIELDS,
+): number {
     if (words.length === 0) return 0;
 
     let totalScore = 0;
-    for (const field of fields) {
-        const value = doc[field.name];
-        if (typeof value !== "string" || !value) continue;
-        const text = normalizeText(field.isHtml ? stripHtml(value) : value);
-        const docWords = new Set(text.split(" "));
+    fields.forEach((field, i) => {
+        const fieldText = text[i];
+        if (!fieldText) return;
         let matches = 0;
         for (const word of words) {
-            if (docWords.has(word)) matches++;
+            if (fieldText.includes(` ${word} `)) matches++;
         }
         if (matches > 0) {
             totalScore += matches * (field.boost || 1.0);
         }
-    }
+    });
     return totalScore;
 }
