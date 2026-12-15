@@ -7,7 +7,7 @@ import MediaPlayerWrapper from "../MediaPlayerWrapper.vue";
 import { mockEnglishContentDto } from "@/tests/mockdata";
 import { VideoPlayerKey } from "@/build-time/contracts/video-player/token";
 import { shareImageUrl } from "@/composables/useSocialShare";
-import { userDataSaverEnabled, youtubeAlwaysAllow } from "@/globalConfig";
+import { dataSaverLevel, userDataSaverEnabled, youtubeAlwaysAllow } from "@/globalConfig";
 import { fallbackArtworkDataUrl } from "@/util/fallbackArtwork";
 import { mediaSourceFor } from "@/util/mediaSource";
 import {
@@ -376,6 +376,101 @@ describe("MediaPlayerWrapper", () => {
                     expect(controllerMock.setMaxHeight).not.toHaveBeenCalled();
                     await setFullscreen(false);
                     expect(controllerMock.setMaxHeight).toHaveBeenLastCalledWith(144);
+                });
+            });
+
+            describe("the sound alone while minimised, where the engine hands over without a gap", () => {
+                const mock = controllerMock as typeof controllerMock & {
+                    canHandOverWarm?: boolean;
+                    setAngle?: ReturnType<typeof vi.fn<[string], Promise<void>>>;
+                };
+                beforeEach(() => {
+                    mock.canHandOverWarm = true;
+                    mock.setAngle = vi.fn(async (id: string) => {
+                        playerStateMock.current!.activeAngleId = id;
+                    });
+                    playerStateMock.current = {
+                        activeAngleId: "angle_0",
+                        duration: 120,
+                        qualities: [{ id: "720", height: 720 }],
+                    };
+                    controllerMock.setMaxHeight.mockClear();
+                });
+                afterEach(() => {
+                    delete mock.canHandOverWarm;
+                    delete mock.setAngle;
+                    playerStateMock.current = undefined;
+                    dataSaverLevel.value = null;
+                    vi.useRealTimers();
+                });
+                const minimise = async (wrapper: ReturnType<typeof mount>, minimised: boolean) => {
+                    await wrapper.setProps({ minimised });
+                    await vi.advanceTimersByTimeAsync(0);
+                };
+
+                it("plays the sound alone 2 s after minimising, and the camera again when opened", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    vi.useFakeTimers();
+                    // Mounting settles the Data Saver cap; only what follows counts.
+                    controllerMock.setMaxHeight.mockClear();
+                    await minimise(wrapper, true);
+                    await vi.advanceTimersByTimeAsync(1999);
+                    expect(mock.setAngle).not.toHaveBeenCalled();
+                    await vi.advanceTimersByTimeAsync(1);
+                    expect(mock.setAngle).toHaveBeenLastCalledWith("__audio__");
+                    expect(
+                        (wrapper.vm as unknown as { minimisedSound: boolean }).minimisedSound,
+                    ).toBe(true);
+                    // No quality cap: the picture is not fetched at all.
+                    expect(controllerMock.setMaxHeight).not.toHaveBeenCalled();
+
+                    await minimise(wrapper, false);
+                    expect(mock.setAngle).toHaveBeenLastCalledWith("angle_0");
+                    expect(
+                        (wrapper.vm as unknown as { minimisedSound: boolean }).minimisedSound,
+                    ).toBe(false);
+                });
+
+                it("keeps the picture when opened again within 2 s", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    vi.useFakeTimers();
+                    await minimise(wrapper, true);
+                    await vi.advanceTimersByTimeAsync(1000);
+                    await minimise(wrapper, false);
+                    await vi.advanceTimersByTimeAsync(5000);
+                    expect(mock.setAngle).not.toHaveBeenCalled();
+                });
+
+                it("leaves a live stream, and sound the viewer chose, as they are", async () => {
+                    playerStateMock.current!.live = true;
+                    const live = await mountPlayer({}, { minimised: false });
+                    vi.useFakeTimers();
+                    await minimise(live, true);
+                    await vi.advanceTimersByTimeAsync(3000);
+                    vi.useRealTimers();
+                    live.unmount();
+
+                    playerStateMock.current = {
+                        activeAngleId: "__audio__",
+                        duration: 120,
+                        qualities: [],
+                    };
+                    const sound = await mountPlayer({ _id: "chosen-sound" }, { minimised: false });
+                    vi.useFakeTimers();
+                    await minimise(sound, true);
+                    await vi.advanceTimersByTimeAsync(3000);
+                    expect(mock.setAngle).not.toHaveBeenCalled();
+                });
+
+                it("keeps the sound when opened if Data Saver went to Strict meanwhile", async () => {
+                    const wrapper = await mountPlayer({}, { minimised: false });
+                    vi.useFakeTimers();
+                    await minimise(wrapper, true);
+                    await vi.advanceTimersByTimeAsync(2000);
+                    expect(mock.setAngle).toHaveBeenLastCalledWith("__audio__");
+                    dataSaverLevel.value = "strict";
+                    await minimise(wrapper, false);
+                    expect(mock.setAngle).toHaveBeenCalledTimes(1);
                 });
             });
 
