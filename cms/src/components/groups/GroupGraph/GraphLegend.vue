@@ -92,6 +92,16 @@ const showLegend = ref(false);
                             <span class="h-0 w-5 border-t-2 border-dashed border-zinc-500"></span>
                         </dt>
                         <dd>Inherited access</dd>
+                        <dt class="flex h-4 items-center">
+                            <span
+                                class="h-3 w-4 rounded-sm border border-emerald-300 bg-emerald-200 dark:border-emerald-700 dark:bg-emerald-900"
+                            ></span>
+                        </dt>
+                        <dd>Has access (filter)</dd>
+                        <dt class="flex h-4 items-center">
+                            <span class="h-0 w-5 border-t border-emerald-600"></span>
+                        </dt>
+                        <dd>Access path (filter)</dd>
                         <dt class="flex h-4 items-center opacity-50 dark:opacity-80">
                             <span
                                 class="h-3 w-4 rounded-sm border border-zinc-300 bg-zinc-50 dark:border-slate-400 dark:bg-slate-600"
