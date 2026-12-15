@@ -504,6 +504,25 @@ describe("MediaPlayer", () => {
         expect(engine.mounts).toBe(1);
     });
 
+    it("shows the publish date only where the post shows it", async () => {
+        await narrow(async () => {
+            const nowPlaying = (wrapper: VueWrapper) =>
+                wrapper.findComponent({ name: "AudioFullscreen" }).props("subtitle") as
+                    string | undefined;
+            openMediaPlayer({ ...mockEnglishContentDto, parentPublishDateVisible: true }, "en");
+            const shown = await mountPlayer();
+            expect(nowPlaying(shown)).toContain("2024");
+            shown.unmount();
+
+            openMediaPlayer(
+                { ...mockEnglishContentDto, _id: "hidden-date", parentPublishDateVisible: false },
+                "en",
+            );
+            const hidden = await mountPlayer();
+            expect(nowPlaying(hidden) ?? "").not.toContain("2024");
+        });
+    });
+
     it("plays the content opened, starting on the video, autoplaying", async () => {
         const wrapper = await playing();
 
