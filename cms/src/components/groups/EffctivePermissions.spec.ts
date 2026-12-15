@@ -97,6 +97,67 @@ describe("buildEffectivePermissionsReport", () => {
         expect(groupCReports.length).toBe(1);
     });
 
+    it("gives an inherited accessor the permissions of the group it goes through, not those of its own link", () => {
+        const groups: GroupDto[] = [
+            {
+                _id: "content",
+                type: DocType.Group,
+                name: "Content",
+                updatedTimeUtc: 1,
+                acl: [{ groupId: "writers", type: DocType.Post, permission: [AclPermission.View] }],
+            } as GroupDto,
+            {
+                _id: "writers",
+                type: DocType.Group,
+                name: "Writers",
+                updatedTimeUtc: 2,
+                acl: [
+                    { groupId: "managers", type: DocType.Post, permission: [AclPermission.Edit] },
+                ],
+            } as GroupDto,
+            {
+                _id: "managers",
+                type: DocType.Group,
+                name: "Managers",
+                updatedTimeUtc: 3,
+                acl: [],
+            } as GroupDto,
+        ];
+
+        const report = buildEffectivePermissionsReport("content", groups);
+        const managers = report.find((r) => r.accessorGroupId === "managers");
+
+        expect(managers?.permissionsByDocType[DocType.Post]).toEqual([AclPermission.View]);
+    });
+
+    it("passes a self-assigned permission on to the groups that access the group", () => {
+        const groups: GroupDto[] = [
+            {
+                _id: "content",
+                type: DocType.Group,
+                name: "Content",
+                updatedTimeUtc: 1,
+                acl: [
+                    { groupId: "content", type: DocType.Post, permission: [AclPermission.Edit] },
+                    { groupId: "writers", type: DocType.Post, permission: [AclPermission.View] },
+                ],
+            } as GroupDto,
+            {
+                _id: "writers",
+                type: DocType.Group,
+                name: "Writers",
+                updatedTimeUtc: 2,
+                acl: [],
+            } as GroupDto,
+        ];
+
+        const report = buildEffectivePermissionsReport("content", groups);
+        const inherited = report.find((r) => r.accessorGroupId === "writers");
+
+        expect(inherited?.source).toBe("inherited");
+        expect(inherited?.permissionsByDocType[DocType.Post]).toEqual([AclPermission.Edit]);
+    });
+
     it("handles cycles without infinite loop", () => {
         const groups: GroupDto[] = [
             {

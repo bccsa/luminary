@@ -73,14 +73,16 @@ export const buildEffectivePermissionsReport = (
         );
 
         if (group.acl) {
+            // Any group with access to this group inherits what this group holds on the target,
+            // not what the ACL entry between the two grants (mirrors the API's PermissionSystem).
             group.acl.forEach((nextAcl) => {
-                if (!path.includes(nextAcl.groupId)) {
+                if (nextAcl.permission.length > 0 && !path.includes(nextAcl.groupId)) {
                     queue.push({
                         groupId: nextAcl.groupId,
                         viaGroupName: group.name,
                         path: [...path, nextAcl.groupId],
-                        docType: nextAcl.type,
-                        permissions: nextAcl.permission,
+                        docType,
+                        permissions,
                     });
                 }
             });
