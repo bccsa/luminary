@@ -1942,6 +1942,19 @@ describe("MediaPlayer", () => {
         });
         const screen = (wrapper: VueWrapper) => wrapper.findComponent({ name: "AudioFullscreen" });
 
+        it("shows the publish date under the title when the post shows its publish date", async () => {
+            const wrapper = await playing();
+
+            expect(screen(wrapper).props().subtitle).toMatch(/^ChatGPT · .*2024/);
+        });
+
+        it("leaves the publish date out when the post hides its publish date", async () => {
+            openMediaPlayer({ ...mockEnglishContentDto, parentPublishDateVisible: false }, "en");
+            const wrapper = await mountPlayer();
+
+            expect(screen(wrapper).props().subtitle).toBe("ChatGPT");
+        });
+
         it("leaves the promotion placement in its tools empty without a promotion", async () => {
             const wrapper = await playing();
 
