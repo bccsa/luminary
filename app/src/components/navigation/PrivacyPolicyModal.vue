@@ -61,12 +61,13 @@ const necessaryOnlyLogic = computed(() => {
     return false;
 });
 
-const modalMessageMap = {
+// Computed so the text re-translates once the language document loads after mount
+const modalMessageMap = computed(() => ({
     accepted: t("privacy_policy.modal.message_map.accepted"),
     outdated: t("privacy_policy.modal.message_map.outdated"),
     unaccepted: t("privacy_policy.modal.message_map.unaccepted"),
     necessaryOnly: t("privacy_policy.banner.message_map.necessaryOnly"),
-};
+}));
 
 const status: ComputedRef<"accepted" | "outdated" | "unaccepted" | "necessaryOnly"> = computed(
     () => {

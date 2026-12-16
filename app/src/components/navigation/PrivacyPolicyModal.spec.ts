@@ -8,17 +8,28 @@ import { userPreferencesAsRef, appLanguageIdsAsRef } from "@/globalConfig";
 import { mockEnglishContentDto, mockLanguageDtoEng } from "@/tests/mockdata";
 import { db, type ContentDto } from "luminary-shared";
 import * as auth from "@/auth";
-import { ref } from "vue";
+import { ref, nextTick, type Ref } from "vue";
 import { hasPendingLogin } from "@/composables/useAuthWithPrivacyPolicy";
 import waitForExpect from "wait-for-expect";
 import { useNotificationStore } from "@/stores/notification";
 import { isAuthPluginInstalled } from "@/auth";
+import * as vueI18n from "vue-i18n";
 
-vi.mock("vue-i18n", () => ({
-    useI18n: () => ({
-        t: (key: string) => mockLanguageDtoEng.translations[key] || key,
-    }),
-}));
+const translationsLoaded = (vueI18n as unknown as { translationsLoaded: Ref<boolean> })
+    .translationsLoaded;
+
+// Reactive so a test can mount before the language document loads, like on first boot
+vi.mock("vue-i18n", async () => {
+    const { ref } = await import("vue");
+    const translationsLoaded = ref(true);
+    return {
+        translationsLoaded,
+        useI18n: () => ({
+            t: (key: string) =>
+                (translationsLoaded.value && mockLanguageDtoEng.translations[key]) || key,
+        }),
+    };
+});
 
 vi.mock("@/auth", async () => (await import("@/tests/mockAuth")).createAuthMock());
 vi.mock("vue-router", () => ({
@@ -48,6 +59,27 @@ describe("PrivacyPolicyModal.vue", () => {
         vi.unstubAllEnvs();
         db.docs.clear();
         isAuthPluginInstalled.value = false;
+        translationsLoaded.value = true;
+    });
+
+    it("translates the modal message when the language document loads after mount", async () => {
+        (auth as any).useAuth.mockReturnValue({
+            isAuthenticated: ref(false),
+        });
+        translationsLoaded.value = false;
+
+        const wrapper = mount(PrivacyPolicyModal, {
+            props: { show: true },
+        });
+        expect(wrapper.html()).toContain("privacy_policy.modal.message_map.unaccepted");
+
+        translationsLoaded.value = true;
+        await nextTick();
+
+        expect(wrapper.html()).not.toContain("privacy_policy.modal.message_map.unaccepted");
+        expect(wrapper.html()).toContain(
+            "Please accept our privacy policy for a fully featured app experience",
+        );
     });
 
     it("shows the privacy notification", async () => {
