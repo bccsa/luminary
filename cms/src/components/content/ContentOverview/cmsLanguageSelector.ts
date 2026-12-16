@@ -85,6 +85,32 @@ export function translationStatusSelector(
 }
 
 /**
+ * Collapses a result list to one row per parent: the translation whose language ranks highest
+ * in `languagePriority` (languages not in the list rank last; ties keep the first row seen).
+ * Row order is preserved.
+ *
+ * Needed because {@link buildLanguagePrioritySelector} relies on `availableTranslations`, which
+ * the API fills with *published* translations only — so for parents with draft translations the
+ * selector returns several rows per parent in the CMS.
+ */
+export function pickPreferredTranslationPerParent<
+    T extends { _id: Uuid; parentId: Uuid; language: Uuid },
+>(docs: T[], languagePriority: Uuid[]): T[] {
+    const rank = (doc: T) => {
+        const i = languagePriority.indexOf(doc.language);
+        return i === -1 ? Number.POSITIVE_INFINITY : i;
+    };
+
+    const bestByParent = new Map<Uuid, T>();
+    for (const doc of docs) {
+        const best = bestByParent.get(doc.parentId);
+        if (!best || rank(doc) < rank(best)) bestByParent.set(doc.parentId, doc);
+    }
+
+    return docs.filter((doc) => bestByParent.get(doc.parentId) === doc);
+}
+
+/**
  * Client-side predicate for the `untranslated` filter: keep only rows that are NOT
  * the selected-language translation of their parent. The priority selector returns,
  * for untranslated parents, the first other-language doc (whose `availableTranslations`

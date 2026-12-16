@@ -1,11 +1,13 @@
 import "fake-indexeddb/auto";
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { effectScope, nextTick, ref, type Ref } from "vue";
 import { db, DocType, PostType, PublishStatus, type ContentDto } from "luminary-shared";
 import waitForExpect from "wait-for-expect";
 import { sessionNow } from "@/util/sessionNow";
 import { useContentBrowseQuery } from "../useContentBrowseQuery";
 import type { ContentOverviewQueryOptions } from "../types";
+import { cmsLanguageIdAsRef, cmsLanguages } from "@/globalConfig";
+import type { LanguageDto } from "luminary-shared";
 
 function contentDoc(over: Partial<ContentDto> & { _id: string }): ContentDto {
     return {
@@ -397,6 +399,89 @@ describe("useContentBrowseQuery", () => {
             await waitForExpect(() => {
                 expect(api.docs.value.length).toBe(5);
                 expect(api.hasMore.value).toBe(false);
+            });
+            scope.stop();
+        });
+    });
+
+    describe("one card per post", () => {
+        // availableTranslations only lists *published* translations (set by the API)
+        function translation(
+            language: string,
+            status: PublishStatus,
+            availableTranslations: string[],
+        ): ContentDto {
+            return contentDoc({
+                _id: `post-1-${language}`,
+                parentId: "post-1",
+                language,
+                status,
+                availableTranslations,
+            });
+        }
+
+        beforeEach(() => {
+            cmsLanguageIdAsRef.value = "lang-eng";
+            cmsLanguages.value = [
+                { _id: "lang-eng" },
+                { _id: "lang-fra" },
+                { _id: "lang-swa" },
+            ] as LanguageDto[];
+        });
+        afterEach(() => {
+            cmsLanguageIdAsRef.value = "";
+            cmsLanguages.value = [];
+        });
+
+        it("shows only the preferred translation when it is a draft and another is published", async () => {
+            await db.bulkPut([
+                translation("lang-eng", PublishStatus.Draft, ["lang-fra"]),
+                translation("lang-fra", PublishStatus.Published, ["lang-fra"]),
+            ]);
+
+            const { api, scope } = await run(baseOptions());
+            await waitForExpect(() => {
+                expect(api.docs.value.map((d) => d._id)).toEqual(["post-1-lang-eng"]);
+            });
+            scope.stop();
+        });
+
+        it("shows only the preferred translation when every translation is a draft", async () => {
+            await db.bulkPut([
+                translation("lang-eng", PublishStatus.Draft, []),
+                translation("lang-fra", PublishStatus.Draft, []),
+                translation("lang-swa", PublishStatus.Draft, []),
+            ]);
+
+            const { api, scope } = await run(baseOptions());
+            await waitForExpect(() => {
+                expect(api.docs.value.map((d) => d._id)).toEqual(["post-1-lang-eng"]);
+            });
+            scope.stop();
+        });
+
+        it("falls back to the next language in priority order when the preferred one is missing", async () => {
+            await db.bulkPut([
+                translation("lang-swa", PublishStatus.Published, ["lang-fra", "lang-swa"]),
+                translation("lang-fra", PublishStatus.Published, ["lang-fra", "lang-swa"]),
+            ]);
+
+            const { api, scope } = await run(baseOptions());
+            await waitForExpect(() => {
+                expect(api.docs.value.map((d) => d._id)).toEqual(["post-1-lang-fra"]);
+            });
+            scope.stop();
+        });
+
+        it("falls back to a draft translation when the preferred language is missing", async () => {
+            await db.bulkPut([
+                translation("lang-fra", PublishStatus.Draft, ["lang-swa"]),
+                translation("lang-swa", PublishStatus.Published, ["lang-swa"]),
+            ]);
+
+            const { api, scope } = await run(baseOptions());
+            await waitForExpect(() => {
+                expect(api.docs.value.map((d) => d._id)).toEqual(["post-1-lang-fra"]);
             });
             scope.stop();
         });

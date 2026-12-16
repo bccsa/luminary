@@ -7,7 +7,11 @@ import {
 } from "luminary-shared";
 import { computed, watch } from "vue";
 import type { ContentOverviewQueryOptions } from "./types";
-import { isUntranslatedRow } from "./cmsLanguageSelector";
+import {
+    isUntranslatedRow,
+    pickPreferredTranslationPerParent,
+    cmsLanguagePriority,
+} from "./cmsLanguageSelector";
 import { sessionNow } from "@/util/sessionNow";
 
 const PAGE_SIZE = 20;
@@ -86,7 +90,7 @@ export function useContentSearchQuery(
         const ps = o.publishStatus ?? "all";
         const translationStatus = o.translationStatus ?? "all";
 
-        return fts.results.value
+        const rows = fts.results.value
             .map((r) => r.doc)
             .filter((doc) => {
                 // Parent subtype (FTS only knows parentType, not the tag/post subtype).
@@ -123,6 +127,7 @@ export function useContentSearchQuery(
 
                 return true;
             });
+        return pickPreferredTranslationPerParent(rows, cmsLanguagePriority());
     });
 
     // Post-filtering can shrink a page below PAGE_SIZE; keep pulling until some new

@@ -8,6 +8,7 @@ import {
     publishStatusSelector,
     dateRangeSelector,
     isUntranslatedRow,
+    pickPreferredTranslationPerParent,
 } from "../cmsLanguageSelector";
 import { cmsLanguageIdAsRef, cmsDefaultLanguage, cmsLanguages } from "@/globalConfig";
 import { sessionNow } from "@/util/sessionNow";
@@ -89,6 +90,35 @@ describe("cmsLanguageSelector", () => {
             const untranslated = translationStatusSelector("untranslated", "lang-eng") as any;
             expect(all.$or).toBeDefined();
             expect(untranslated.$or).toEqual(all.$or);
+        });
+    });
+
+    describe("pickPreferredTranslationPerParent", () => {
+        const row = (_id: string, parentId: string, language: string) => ({
+            _id,
+            parentId,
+            language,
+        });
+
+        it("keeps the highest-priority translation of each parent, in row order", () => {
+            const rows = [
+                row("p1-fra", "p1", "lang-fra"),
+                row("p2-swa", "p2", "lang-swa"),
+                row("p1-eng", "p1", "lang-eng"),
+                row("p2-fra", "p2", "lang-fra"),
+            ];
+
+            const result = pickPreferredTranslationPerParent(rows, ["lang-eng", "lang-fra"]);
+
+            expect(result.map((r) => r._id)).toEqual(["p1-eng", "p2-fra"]);
+        });
+
+        it("keeps the first row seen when no translation is in the priority list", () => {
+            const rows = [row("p1-swa", "p1", "lang-swa"), row("p1-zul", "p1", "lang-zul")];
+
+            const result = pickPreferredTranslationPerParent(rows, ["lang-eng"]);
+
+            expect(result.map((r) => r._id)).toEqual(["p1-swa"]);
         });
     });
 
