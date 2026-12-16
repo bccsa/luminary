@@ -11,6 +11,8 @@ import {
     publishStatusSelector,
     dateRangeSelector,
     isUntranslatedRow,
+    pickPreferredTranslationPerParent,
+    cmsLanguagePriority,
 } from "./cmsLanguageSelector";
 
 /** Browse sort fields (excludes "relevance", which is a search-only ordering). */
@@ -92,8 +94,11 @@ export function useContentBrowseQuery(opts: () => ContentOverviewQueryOptions, l
     // can't be expressed in one selector — narrow the priority-fallback set client-side.
     const docs = computed<ContentDto[]>(() => {
         const o = opts();
-        if ((o.translationStatus ?? "all") !== "untranslated") return raw.value;
-        return raw.value.filter((d) => isUntranslatedRow(d, o.languageId));
+        const rows =
+            (o.translationStatus ?? "all") === "untranslated"
+                ? raw.value.filter((d) => isUntranslatedRow(d, o.languageId))
+                : raw.value;
+        return pickPreferredTranslationPerParent(rows, cmsLanguagePriority());
     });
 
     // A full window implies there may be more (same convention as useFtsSearch.hasMore).
