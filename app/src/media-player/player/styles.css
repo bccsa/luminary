@@ -3790,7 +3790,48 @@
 /* A short screen pays for that air from the room under the tools, never from the safe area. */
 @container lmpl-afs (max-aspect-ratio: 6/5) and (max-height: 720px) {
     .lmpl-afs-main {
+        gap: 8px;
         padding-bottom: max(10px, env(safe-area-inset-bottom));
+    }
+
+    /* The rows close up, or the picture above shrinks to make room for them and is cut off. */
+    .lmpl-afs-info {
+        gap: 4px;
+        margin-bottom: 0;
+    }
+
+    .lmpl-afs-chip {
+        margin-top: 4px;
+    }
+
+    .lmpl-afs-undertitle {
+        margin-top: 0;
+    }
+
+    .lmpl-afs-controls {
+        gap: calc(4px * var(--lmpl-s));
+    }
+
+    .lmpl-afs-bar {
+        height: calc(24px * var(--lmpl-s));
+    }
+
+    .lmpl-afs-bottomrow {
+        row-gap: calc(6px * var(--lmpl-s));
+    }
+
+    .lmpl-afs-playbtn {
+        width: calc(56px * var(--lmpl-s));
+        height: calc(56px * var(--lmpl-s));
+    }
+
+    .lmpl-afs-tools {
+        height: calc(56px * var(--lmpl-s, 1));
+    }
+
+    .lmpl-afs-autoplayswitch {
+        min-height: 44px;
+        padding-block: 6px;
     }
 }
 
