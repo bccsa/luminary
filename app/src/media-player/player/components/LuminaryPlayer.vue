@@ -2350,6 +2350,9 @@ defineExpose({
     canPictureInPicture,
     startPictureInPicture,
     focusThumbnails,
+    // For a host that covers the player, and so has to say and retry a failure itself.
+    errorText,
+    retry,
     get muted() {
         return mediaEl.value?.muted ?? false;
     },

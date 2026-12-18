@@ -130,6 +130,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 activeSubtitleTrackId: String,
                 canPictureInPicture: Boolean,
                 lyrics: Array,
+                coverNotice: Object,
                 hostStrip: { type: Boolean, default: undefined },
             },
             emits: [
@@ -143,6 +144,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 "subtitle-track",
                 "picture-in-picture",
                 "fullscreen",
+                "retry",
             ],
             // Its top line and its stage, as the real screen draws them, so a host's switch and engine live in it.
             setup:
@@ -305,6 +307,8 @@ vi.mock("@/media-player/MediaPlayerWrapper.vue", async () => {
                     seek: vi.fn(),
                     enterFullscreen: vi.fn(),
                     exitFullscreen: vi.fn(),
+                    errorText: "This video could not be played",
+                    retry: vi.fn(),
                     canMute: engine.canMute,
                     canPictureInPicture: engine.canMute,
                     get muted() {
@@ -629,6 +633,59 @@ describe("MediaPlayer", () => {
             await flushPromises();
 
             expect(find(wrapper, "mediaPlayerAudio").exists()).toBe(false);
+        });
+    });
+
+    describe("what the hidden player would say, with sound alone", () => {
+        async function soundAlone(lifecycle: string) {
+            openMediaPlayer(mockEnglishContentDto, "en", { audio: true });
+            const wrapper = await mountPlayer();
+            engine.state.activeAngleId = AUDIO;
+            await flushPromises();
+            engine.state.lifecycle = lifecycle;
+            await flushPromises();
+            return wrapper;
+        }
+        const screenNotice = (wrapper: VueWrapper) =>
+            wrapper.findComponent({ name: "AudioFullscreen" }).props("coverNotice");
+
+        it("says the video is coming soon, with nothing to retry", async () => {
+            const wrapper = await soundAlone("waiting-for-master");
+
+            expect(screenNotice(wrapper)).toEqual({ text: "video_player.coming_soon" });
+        });
+
+        it("takes the notice away once the video is there", async () => {
+            const wrapper = await soundAlone("waiting-for-master");
+            engine.state.lifecycle = "ready";
+            await flushPromises();
+
+            expect(screenNotice(wrapper)).toBeFalsy();
+        });
+
+        it("says the player's error, and retries from there", async () => {
+            const wrapper = await soundAlone("error");
+            expect(screenNotice(wrapper).text).toBe("This video could not be played");
+            wrapper.findComponent({ name: "AudioFullscreen" }).vm.$emit("retry");
+
+            expect(engine.handle.retry).toHaveBeenCalledTimes(1);
+        });
+
+        it("does the same on a phone", async () =>
+            narrow(async () => {
+                const wrapper = await soundAlone("waiting-for-master");
+
+                expect(screenNotice(wrapper)).toEqual({ text: "video_player.coming_soon" });
+            }));
+
+        it("leaves the picture's own panel to say it", async () => {
+            const wrapper = await playing();
+            engine.state.lifecycle = "waiting-for-master";
+            await flushPromises();
+
+            expect(
+                wrapper.findComponent({ name: "AudioFullscreen" }).props("coverNotice"),
+            ).toBeFalsy();
         });
     });
 

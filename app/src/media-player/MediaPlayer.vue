@@ -1754,6 +1754,17 @@ onBeforeUnmount(() => {
 });
 const playerMessages = usePlayerMessages();
 const screenMessages = computed(() => mergeMessages(playerMessages.value));
+/** The player is hidden behind the cover with sound alone, so what it would say goes over the cover. */
+const coverNotice = computed(() => {
+    if (!audioMode.value) return null;
+    if (state.value?.lifecycle === "waiting-for-master")
+        return { text: screenMessages.value.comingSoon };
+    if (state.value?.lifecycle !== "error") return null;
+    return {
+        text: handle.value?.errorText ?? screenMessages.value.errorGeneric,
+        retry: screenMessages.value.retry,
+    };
+});
 const coverBucketId = computed(() => content.value?.parentImageBucketId);
 const { bucketBaseUrl: coverBucketBaseUrl } = useBucketInfo(coverBucketId);
 /** The post's own cover, with the app's stand-in picture for a post without one or whose cover does not load. */
@@ -2845,6 +2856,8 @@ function onKeydown(event: KeyboardEvent) {
                     :thumbnail-at="chapterThumbnailAt"
                     :host-strip="audioMode ? soundStrip : undefined"
                     :messages="screenMessages"
+                    :cover-notice="coverNotice"
+                    @retry="handle?.retry?.()"
                     :subtitle-tracks="state?.subtitleTracks ?? []"
                     :active-subtitle-track-id="state?.activeSubtitleTrackId ?? null"
                     :can-picture-in-picture="!!handle?.canPictureInPicture"

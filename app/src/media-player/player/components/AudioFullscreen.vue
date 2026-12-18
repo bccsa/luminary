@@ -175,6 +175,8 @@ const props = withDefaults(
          * the frames decide; false opens the thick bar.
          */
         hostStrip?: boolean;
+        /** What to say over the cover when there is nothing to play; `retry` is the label of a button to try again. */
+        coverNotice?: { text: string; retry?: string } | null;
     }>(),
     // Left out, there is no autoplay switch: not read as off, as an absent boolean would be.
     { autoplay: undefined, hostStrip: undefined },
@@ -182,6 +184,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
     exit: [];
+    /** The cover notice's button. */
+    retry: [];
     /** The lyrics are opened out over the cover, or put away: someone may be reading them. */
     lyrics: [shown: boolean];
     /** A menu or the chapters panel is over the screen, or is not any more. */
@@ -1127,6 +1131,22 @@ onBeforeUnmount(() => toolsObserver?.disconnect());
                             @click="lyricsExpanded = true"
                         >
                             <NowPlayingGlyph :glyph="lyricsExpand" :size="20" />
+                        </button>
+                    </div>
+                    <div
+                        v-if="!isVideo && coverNotice"
+                        class="lmpl-afs-notice"
+                        data-test="afsCoverNotice"
+                    >
+                        <output class="lmpl-panel-text">{{ coverNotice.text }}</output>
+                        <button
+                            v-if="coverNotice.retry"
+                            type="button"
+                            class="lmpl-btn"
+                            data-test="afsCoverRetry"
+                            @click="emit('retry')"
+                        >
+                            {{ coverNotice.retry }}
                         </button>
                     </div>
                     <!-- The end, with something to follow: it counts down to it, the ring emptying as it goes. -->
