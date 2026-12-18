@@ -350,6 +350,9 @@ export type VideoPlayerHandle = {
     startPictureInPicture?(): void;
     /** The moment a host's own strip of frames shows, so the player fetches its sprite sheets first; null when it goes. */
     focusThumbnails?(time: number | null): void;
+    /** What the player says about its failure, and its way to try again; for a host that covers it. */
+    readonly errorText?: string;
+    retry?(): void;
     /** Opens the system's AirPlay device list. */
     showAirPlayPicker?(): void;
     play(): Promise<void> | undefined;

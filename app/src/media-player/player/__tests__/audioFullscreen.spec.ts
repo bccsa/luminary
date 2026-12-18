@@ -1292,3 +1292,20 @@ describe("AudioFullscreen: badges, gear menu, end panel, tool slots", () => {
         plain.unmount();
     });
 });
+
+describe("AudioFullscreen — a notice over the cover", () => {
+    it("says it over the cover, with a button only when there is something to retry", async () => {
+        const wrapper = mountScreen({ coverNotice: { text: "Coming soon" } });
+        expect(find(wrapper, "afsCoverNotice").text()).toBe("Coming soon");
+        expect(find(wrapper, "afsCoverRetry").exists()).toBe(false);
+
+        await wrapper.setProps({ coverNotice: { text: "It failed", retry: "Retry" } });
+        await find(wrapper, "afsCoverRetry").trigger("click");
+        expect(wrapper.emitted("retry")).toHaveLength(1);
+    });
+
+    it("leaves a video's stage alone", () => {
+        const wrapper = mountScreen({ stage: "video", coverNotice: { text: "Coming soon" } });
+        expect(find(wrapper, "afsCoverNotice").exists()).toBe(false);
+    });
+});
