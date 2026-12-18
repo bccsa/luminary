@@ -60,6 +60,7 @@ describe("sync.ts", () => {
             [DocType.AutoGroupMappings]: [],
             [DocType.DefaultAffinity]: [],
             [DocType.Sidecar]: [],
+            [DocType.EditorialProposal]: [],
         });
     });
 
@@ -132,6 +133,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initAuthLangSync();
@@ -159,6 +161,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initAuthLangSync();
@@ -186,6 +189,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initAuthLangSync();
@@ -218,6 +222,7 @@ describe("sync.ts", () => {
                 [DocType.Storage]: [],
                 [DocType.Crypto]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
                 [DocType.AuthProvider]: ["group1"],
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
@@ -250,6 +255,7 @@ describe("sync.ts", () => {
                 [DocType.Storage]: [],
                 [DocType.Crypto]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
                 [DocType.AuthProvider]: ["group1"],
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
@@ -289,6 +295,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initAuthLangSync();
@@ -317,6 +324,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initAuthLangSync();
@@ -381,6 +389,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initSync();
@@ -417,6 +426,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initSync();
@@ -453,6 +463,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initSync();
@@ -501,6 +512,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initSync();
@@ -537,6 +549,7 @@ describe("sync.ts", () => {
                 [DocType.AutoGroupMappings]: [],
                 [DocType.DefaultAffinity]: [],
                 [DocType.Sidecar]: [],
+                [DocType.EditorialProposal]: [],
             });
 
             initSync();

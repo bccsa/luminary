@@ -28,6 +28,8 @@ export enum DocType {
     // login to seed a client-local recommendation profile (cold start).
     DefaultAffinity = "defaultAffinity",
     Sidecar = "sidecar",
+    /** Reserved internal type so stored editorial proposals stay excluded from content reads. */
+    EditorialProposal = "editorialProposal",
 }
 
 /**
