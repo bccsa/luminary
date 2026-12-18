@@ -549,6 +549,29 @@ Publishing and edits to live content require confirmation when the client suppor
 `whoami` reports this as `canConfirmLiveChanges`. Clients without that support can still
 read documents and save drafts, but live changes must be made in the CMS.
 
+## Import articles from URLs
+
+After deploying the API containing `read_article_url`, refresh the connector's discovered
+tools. Then try:
+
+> Import this article into Luminary as an English blog draft: https://example.com/article
+> Read the URL using `read_article_url`, search for an existing article first, and preserve
+> the wording and supported formatting. Show the saved translation ID and any extraction warnings.
+
+Use an actual article URL instead of the example. You can supply several links in the same
+prompt; the model repeats extraction and draft creation for each. Luminary fetches and
+extracts the content itself; it does not use another app's article extractor. Each extracted
+article is saved with the existing `save_post` and `save_translation` tools.
+
+This imports text and metadata. Images and other media still need to be added in the CMS.
+Private, JavaScript-only and non-HTML pages are unsupported. Extraction may omit page content,
+so check the saved draft against the source. Reading a URL alone does not create a draft.
+
+You can also request publishing in the same prompt. The model must use `set_publish_status`
+after draft creation, with the normal permissions and confirmation. If `whoami` reports
+`canConfirmLiveChanges: false`, the draft can be saved but publishing must be done in the CMS.
+See [URL import behavior and limits](../../api/docs/mcp.md#importing-articles-from-links).
+
 ## Check article structure and possible matches
 
 The first editorial-workflow phase is read-only. After deploying its API version, refresh

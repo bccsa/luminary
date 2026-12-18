@@ -20,6 +20,8 @@ import configuration from "../configuration";
 import { AckStatus, AclPermission, DocType, PublishStatus } from "../enums";
 import { docVersion } from "./mcpDocs";
 import { TEXT_CHUNK_CHARS } from "./textPaging";
+import * as articleUrl from "./articleUrl";
+import { ToolError } from "./mcpContext";
 
 const RESOURCE = "http://localhost/mcp/prov-1";
 const PROVIDER = {
@@ -496,6 +498,7 @@ describe("McpController (HTTP + MCP tools)", () => {
                     "find_article_matches",
                     "list_content",
                     "list_documents",
+                    "read_article_url",
                     "save_language",
                     "save_post",
                     "save_redirect",
@@ -507,6 +510,83 @@ describe("McpController (HTTP + MCP tools)", () => {
                 ].sort(),
             );
             await client.close();
+        });
+
+        it("reads article URLs without writing, then saves a draft through the existing tools", async () => {
+            const extracted = {
+                sourceUrl: "https://example.com/article",
+                resolvedUrl: "https://example.com/article",
+                title: "Imported article",
+                summary: "An imported summary",
+                author: "Example author",
+                language: "en",
+                text: "<h2>Heading</h2><p>Imported article body</p>",
+                warnings: ["Review extraction before publishing."],
+            };
+            const read = jest.spyOn(articleUrl, "readArticleUrl").mockResolvedValue(extracted);
+            // Simulate the pipeline copying the parent's groups onto its translation.
+            changeRequest.mockImplementation(async (cr: any) => {
+                const saved = { ...structuredClone(cr.doc), updatedTimeUtc: Date.now() };
+                if (saved.type === DocType.Content)
+                    saved.memberOf = docs.get(saved.parentId).memberOf;
+                docs.set(saved._id, saved);
+                return { ack: AckStatus.Accepted };
+            });
+            const client = await connect("editor-token");
+            try {
+                const preview = await call(client, "read_article_url", {
+                    url: extracted.sourceUrl,
+                });
+                expect(preview.structuredContent).toEqual(extracted);
+                expect(changeRequest).not.toHaveBeenCalled();
+                const post = await call(client, "save_post", {
+                    postType: "blog",
+                    memberOf: ["g1"],
+                });
+                const draft = await call(client, "save_translation", {
+                    parentId: post.structuredContent.id,
+                    language: "eng",
+                    title: extracted.title,
+                    summary: extracted.summary,
+                    author: extracted.author,
+                    text: extracted.text,
+                });
+                expect(draft.structuredContent.doc).toMatchObject({
+                    title: extracted.title,
+                    status: PublishStatus.Draft,
+                });
+                const saved = await call(client, "fetch", { id: draft.structuredContent.id });
+                expect(saved.structuredContent.text).toBe(extracted.text);
+                const publish = await call(client, "set_publish_status", {
+                    id: draft.structuredContent.id,
+                    version: draft.structuredContent.version,
+                    status: PublishStatus.Published,
+                });
+                expect(publish.isError).toBe(true);
+                expect(publish.content[0].text).toContain("needs your confirmation");
+                expect(changeRequest).toHaveBeenCalledTimes(2);
+            } finally {
+                read.mockRestore();
+                await client.close();
+            }
+        });
+
+        it("returns URL extraction errors directly without creating an article", async () => {
+            const read = jest
+                .spyOn(articleUrl, "readArticleUrl")
+                .mockRejectedValue(new ToolError("The article website returned HTTP 403."));
+            const client = await connect("editor-token");
+            try {
+                const res = await call(client, "read_article_url", {
+                    url: "https://example.com/article",
+                });
+                expect(res.isError).toBe(true);
+                expect(res.content[0].text).toBe("The article website returned HTTP 403.");
+                expect(changeRequest).not.toHaveBeenCalled();
+            } finally {
+                read.mockRestore();
+                await client.close();
+            }
         });
 
         it("whoami describes access and where the user can create", async () => {
