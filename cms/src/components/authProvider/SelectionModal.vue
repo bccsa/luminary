@@ -62,6 +62,7 @@ const handleProviderSelect = (provider: AuthProviderDto) => {
                 <div
                     class="pointer-events-none absolute inset-0 bg-white opacity-0 group-hover:opacity-20"
                 ></div>
+                <!-- Labels are optional; use the name or domain to keep the sign-in option readable. -->
                 <div
                     v-if="hasIcon(provider)"
                     class="flex size-9 shrink-0 items-center justify-center gap-1"
@@ -74,7 +75,7 @@ const handleProviderSelect = (provider: AuthProviderDto) => {
                     <img
                         v-if="getIconUrl(provider)"
                         :src="getIconUrl(provider)"
-                        :alt="provider.label"
+                        :alt="provider.label || provider.displayName || provider.domain"
                         class="h-5 w-5 object-contain"
                     />
                 </div>
@@ -82,7 +83,7 @@ const handleProviderSelect = (provider: AuthProviderDto) => {
                     class="text-start text-[15px] font-medium text-zinc-700 group-hover:text-zinc-900 dark:text-zinc-100 dark:group-hover:text-zinc-100"
                     :style="provider.textColor ? { color: provider.textColor } : {}"
                 >
-                    {{ provider.label }}
+                    {{ provider.label || provider.displayName || provider.domain }}
                 </span>
             </button>
 
