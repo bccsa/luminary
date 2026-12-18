@@ -6,7 +6,7 @@ import type { SyncListEntry } from "./types";
 import { db, initDatabase } from "../../db/database";
 import { pinRetention } from "../../db/retention";
 import { initConfig, config } from "../../config";
-import { DocType } from "../../types";
+import { DocType, PublishStatus } from "../../types";
 
 const entry = (over: Partial<SyncListEntry> & { chunkType: string }): SyncListEntry => ({
     memberOf: ["group-a"],
@@ -23,10 +23,36 @@ describe("liveSync.applyLiveData (sync live persister)", () => {
 
     beforeEach(async () => {
         syncList.value = [];
+        config.cms = false;
         config.contentPublishDateCutoff = undefined;
         await db.docs.clear();
         await db.retention.clear();
     });
+
+    it.each([undefined, null])(
+        "keeps a live undated CMS draft (publishDate=%s)",
+        async (publishDate) => {
+            config.cms = true;
+            config.contentPublishDateCutoff = 1000;
+            syncList.value = [
+                entry({ chunkType: `${DocType.Content}:${DocType.Post}`, languages: ["en"] }),
+            ];
+            const draft = {
+                _id: "undated-draft",
+                type: DocType.Content,
+                parentType: DocType.Post,
+                language: "en",
+                memberOf: ["group-a"],
+                status: PublishStatus.Draft,
+                updatedTimeUtc: 2000,
+                publishDate,
+            };
+
+            await applyLiveData({ docs: [draft] } as any);
+
+            expect(await db.docs.get(draft._id)).toMatchObject({ status: PublishStatus.Draft });
+        },
+    );
 
     it("persists synced-language + best-available fallback content, drops the rest", async () => {
         syncList.value = [

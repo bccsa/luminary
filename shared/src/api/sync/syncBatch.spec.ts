@@ -2,8 +2,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { syncBatch } from "./syncBatch";
 import { setCancelSync } from "./sync";
 import { syncList } from "./state";
-import { DocType, BaseDocumentDto } from "../../types";
+import { DocType, BaseDocumentDto, PublishStatus, type ContentDto } from "../../types";
 import { OPEN_MAX, OPEN_MIN } from "./utils";
+import { mangoCompile } from "../../util/MangoQuery/mangoCompile";
 
 // We mock database bulkPut
 vi.mock("../../db/database", () => ({ db: { bulkPut: vi.fn(async () => {}) } }));
@@ -964,6 +965,62 @@ describe("syncBatch", () => {
     // --- publishDate selector injection (Part A) ---
 
     describe("publishDate selector", () => {
+        it.each([true, false])(
+            "downloads undated drafts only in CMS mode while preserving the dated window (cms=%s)",
+            async (cms) => {
+                const content = (id: string, fields: Partial<ContentDto> = {}) => ({
+                    _id: id,
+                    type: DocType.Content,
+                    parentType: DocType.Post,
+                    language: "en",
+                    memberOf: ["g1"],
+                    updatedTimeUtc: 5000,
+                    status: PublishStatus.Published,
+                    ...fields,
+                });
+                const docs = [
+                    content("undated-draft", { status: PublishStatus.Draft }),
+                    {
+                        ...content("null-date-draft", { status: PublishStatus.Draft }),
+                        publishDate: null,
+                    },
+                    content("recent-published", { publishDate: 2000 }),
+                    content("older-published", { publishDate: 500 }),
+                    content("undated-published"),
+                    content("other-language-draft", {
+                        language: "fr",
+                        status: PublishStatus.Draft,
+                    }),
+                    content("other-group-draft", { memberOf: ["g2"], status: PublishStatus.Draft }),
+                ];
+                const http = {
+                    post: vi.fn(async (_path: string, query: any) => ({
+                        docs: docs.filter(mangoCompile(query.selector)).slice(0, query.limit),
+                    })),
+                };
+
+                await syncBatch({
+                    type: DocType.Content,
+                    subType: DocType.Post,
+                    memberOf: ["g1"],
+                    languages: ["en"],
+                    limit: 10,
+                    initialSync: true,
+                    cms,
+                    httpService: http as any,
+                    publishDateMin: 1000,
+                    publishDateMax: OPEN_MAX,
+                });
+
+                const downloaded = vi.mocked(db.bulkPut).mock.calls.flatMap(([batch]) => batch);
+                expect(downloaded.map((doc) => doc._id)).toEqual(
+                    cms
+                        ? ["undated-draft", "null-date-draft", "recent-published"]
+                        : ["recent-published"],
+                );
+            },
+        );
+
         function makeContentDocs(count: number): BaseDocumentDto[] {
             return Array.from({ length: count }, (_, i) => ({
                 id: `c-${i}`,

@@ -1,5 +1,5 @@
 import { db } from "../../db/database";
-import { BaseDocumentDto, DocType } from "../../types";
+import { BaseDocumentDto, DocType, PublishStatus } from "../../types";
 import { contentLanguageKeepSelector } from "./keepSelector";
 import { merge } from "./merge";
 import { syncList, syncTolerance } from "./state";
@@ -131,7 +131,19 @@ export async function syncBatch(options: SyncOptions) {
             const pd: { $gte?: number; $lte?: number } = {};
             if (pdMin > OPEN_MIN) pd.$gte = pdMin;
             if (pdMax < OPEN_MAX) pd.$lte = pdMax;
-            mangoQuery.selector.publishDate = pd;
+            if (options.cms) {
+                // Drafts need no publication date. Keep them locally so CMS browse and
+                // search can find them while dated content still obeys the sync window.
+                mangoQuery.selector.$or = [
+                    { publishDate: pd },
+                    {
+                        status: PublishStatus.Draft,
+                        $or: [{ publishDate: { $exists: false } }, { publishDate: null }],
+                    },
+                ];
+            } else {
+                mangoQuery.selector.publishDate = pd;
+            }
         }
     }
 

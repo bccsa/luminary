@@ -42,8 +42,8 @@ export type SharedConfig = {
     /**
      * publishDate floor for content. Content older than this is NOT synced and is
      * fetched on demand from the API by `HybridQuery`. Omit (or pass `OPEN_MIN`) for
-     * no cutoff (full sync). Apps typically pass a rolling
-     * `Date.now() - CONTENT_SYNC_WINDOW_MS`; CMS leaves it unset.
+     * no cutoff (full sync). In CMS mode, drafts without publication dates remain
+     * synced even when a cutoff is configured.
      */
     contentPublishDateCutoff?: number;
     /**
