@@ -1,4 +1,4 @@
-# 20. MCP server for AI clients, built into the API and gated by McpView
+# 21. MCP server for AI clients, built into the API and gated by McpView
 
 Date: 2026-11-24
 

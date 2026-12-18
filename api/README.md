@@ -149,7 +149,7 @@ decryption fault.
 `/mcp/<providerId>` serves a Model Context Protocol server for AI apps such as Claude and ChatGPT,
 for users granted the **`McpView`** permission (which also grants `CmsView`). It is off until a
 provider enables it in the CMS. Changes that reach app users need the user's confirmation in the
-AI app. See [docs/mcp.md](docs/mcp.md) and ADR 0020.
+AI app. See [docs/mcp.md](docs/mcp.md) and ADR 0021.
 
 ## CMS view permission (`CmsView`) and CMS-scoped live updates
 

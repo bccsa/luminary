@@ -3,7 +3,7 @@
 The API serves a [Model Context Protocol](https://modelcontextprotocol.io) server, so editors can
 work with Luminary from AI apps such as Claude and ChatGPT: search and read content, draft posts,
 tags and translations, and (with their confirmation) change published content, redirects and
-languages. Design and rationale: [ADR 0020](../../docs/adr/0020-mcp-server-in-the-api.md).
+languages. Design and rationale: [ADR 0021](../../docs/adr/0021-mcp-server-in-the-api.md).
 
 ## How it works
 
