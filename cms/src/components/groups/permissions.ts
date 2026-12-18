@@ -156,6 +156,7 @@ export const permissionAbbreviations: Record<AclPermission, string> = {
     [AclPermission.Share]: "S",
     [AclPermission.Download]: "Dl",
     [AclPermission.CmsView]: "C",
+    [AclPermission.McpView]: "M",
 };
 
 /**
