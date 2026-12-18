@@ -435,6 +435,22 @@ describe("MediaPlayerWrapper", () => {
                 }
             });
 
+            it("starts the native app on one megabit, whatever the probe or the browser says", async () => {
+                // In the native app the probe reads the app's own bundle, so it reports the device, not the network.
+                connectionSpeed.value = 20;
+                hasMeasuredConnectionSpeed.value = true;
+                vi.stubEnv("VITE_BUILD_TARGET", "native");
+                vi.stubGlobal("navigator", { ...navigator, connection: { downlink: 10 } });
+                try {
+                    expect(stub(await mountPlayer()).props("source").bandwidthEstimate).toBe(
+                        1_000_000,
+                    );
+                } finally {
+                    vi.unstubAllEnvs();
+                    vi.unstubAllGlobals();
+                }
+            });
+
             it("does not reload the stream when a later probe changes the speed", async () => {
                 connectionSpeed.value = 2.5;
                 hasMeasuredConnectionSpeed.value = true;

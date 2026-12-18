@@ -593,10 +593,13 @@ async function keyFor(parentId: string): Promise<string | undefined> {
 const FALLBACK_BANDWIDTH_BPS = 1_000_000;
 /**
  * The connection speed the player starts from, always given: the app's own measure, else the browser's (`downlink`,
- * in Mbit/s), else {@link FALLBACK_BANDWIDTH_BPS}. A native engine with no hint would use a table of its own, and
- * where it starts has to match what the page expects it to.
+ * in Mbit/s), else {@link FALLBACK_BANDWIDTH_BPS} — which the native app always starts from. A native engine with no
+ * hint would use a table of its own, and where it starts has to match what the page expects it to.
  */
 function startingBandwidth(): number {
+    // In the native app the probe reads the app's own bundle on the device, not the network, and the WebView's
+    // downlink is a capped guess: either started every video at its top quality.
+    if (import.meta.env.VITE_BUILD_TARGET === "native") return FALLBACK_BANDWIDTH_BPS;
     if (hasMeasuredConnectionSpeed.value) return Math.round(connectionSpeed.value * 1_000_000);
     const downlink = (navigator as Navigator & { connection?: { downlink?: number } }).connection
         ?.downlink;
