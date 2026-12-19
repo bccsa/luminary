@@ -1,0 +1,31 @@
+{
+    "_id": "_design/mcp-article-match-index",
+    "language": "query",
+    "views": {
+        "mcp-article-match-index": {
+            "map": {
+                "fields": {
+                    "language": "desc",
+                    "parentPostType": "desc",
+                    "updatedTimeUtc": "desc",
+                    "_id": "desc"
+                },
+                "partial_filter_selector": {
+                    "type": { "$eq": "content" },
+                    "parentType": { "$eq": "post" }
+                }
+            },
+            "reduce": "_count",
+            "options": {
+                "def": {
+                    "fields": [
+                        { "language": "desc" },
+                        { "parentPostType": "desc" },
+                        { "updatedTimeUtc": "desc" },
+                        { "_id": "desc" }
+                    ]
+                }
+            }
+        }
+    }
+}
