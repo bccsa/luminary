@@ -45,6 +45,7 @@ export async function validateChangeRequest(
     data: any,
     groupMembership: Array<Uuid>,
     dbService: DbService,
+    options: { allowParentChange?: boolean } = {},
 ): Promise<ValidationResult> {
     const changeRequest = plainToInstance(ChangeReqDto, data, {
         enableImplicitConversion: true,
@@ -151,6 +152,7 @@ export async function validateChangeRequest(
         changeRequest,
         groupMembership,
         dbService,
+        options,
     );
     if (!accessValidationResult.validated) {
         return accessValidationResult;

@@ -1,3 +1,4 @@
+import { ArticleRegroupingService } from "./mcp/articleRegrouping.service";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
@@ -79,6 +80,7 @@ if (!process.env.NODE_ENV || process.env.NODE_ENV === "development") {
         ChangeRequestRateLimiterService,
         McpRateLimiterService,
         McpService,
+        ArticleRegroupingService,
         FtsSearchService,
         ChangeRequestService,
         AuthIdentityService,

@@ -23,6 +23,7 @@ export async function validateChangeRequestAccess(
     changeRequest: ChangeReqDto,
     groupMembership: Array<Uuid>,
     dbService: DbService,
+    options: { allowParentChange?: boolean } = {},
 ): Promise<ValidationResult> {
     // To save changes to a document / create a new document, a user needs to have the required permission
     // (e.g. edit, translate, assign) to all of the groups of which the document is a member of.
@@ -194,6 +195,20 @@ export async function validateChangeRequestAccess(
     }
 
     if (doc.type === DocType.Content) {
+        if (
+            !isNewDoc &&
+            !options.allowParentChange &&
+            doc.parentId !== (originalDoc as ContentDto).parentId
+        )
+            return {
+                validated: false,
+                error: "Use propose_article_regrouping to link an existing translation",
+            };
+        if (!isNewDoc && doc.language !== (originalDoc as ContentDto).language)
+            return {
+                validated: false,
+                error: "The language of an existing translation cannot be changed",
+            };
         // Check language/translate and publish access for Content documents
         // -----------------------------------------------------------------
 

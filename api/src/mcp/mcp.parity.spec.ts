@@ -1,3 +1,4 @@
+import { ArticleRegroupingService } from "./articleRegrouping.service";
 import "reflect-metadata";
 import { ConfigService } from "@nestjs/config";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -59,6 +60,7 @@ describe("MCP permission parity (seeded data)", () => {
             new ChangeRequestRateLimiterService(config),
             new McpRateLimiterService(config),
             db,
+            new ArticleRegroupingService(db, queryService),
             logger,
         );
         // Let the services load their language caches.
