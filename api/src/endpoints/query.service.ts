@@ -113,7 +113,11 @@ export class QueryService {
         // Crypto + Sidecar are internal — never bulk-readable (Sidecar is served
         // one-at-a-time via GET /sidecar). Check docType too: `type:"deleteCmd",
         // docType:"sidecar"` would otherwise enumerate which parents have keys.
-        const internalTypes: string[] = [DocType.Crypto, DocType.Sidecar];
+        const internalTypes: string[] = [
+            DocType.Crypto,
+            DocType.Sidecar,
+            DocType.EditorialProposal,
+        ];
         if (internalTypes.includes(type) || internalTypes.includes(docType))
             throw new HttpException("Forbidden", HttpStatus.FORBIDDEN);
         if (type === DocType.DeleteCmd && !docType)

@@ -7,6 +7,7 @@ import { processChangeRequest } from "../changeRequests/processChangeRequest";
 import { ChangeReqAckDto } from "../dto/ChangeReqAckDto";
 import { PermissionSystem } from "../permissions/permissions.service";
 import { IdentityCacheService } from "../auth/identityCache.service";
+import { ArticleMutationUnavailable } from "../editorial/articleMutationLock";
 
 @Injectable()
 export class ChangeRequestService {
@@ -56,6 +57,7 @@ export class ChangeRequestService {
                 return ack;
             })
             .catch(async (err) => {
+                if (err instanceof ArticleMutationUnavailable) throw err;
                 return await this.upsertDocAck(
                     changeRequest,
                     AckStatus.Rejected,

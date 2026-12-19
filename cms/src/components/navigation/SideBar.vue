@@ -70,6 +70,14 @@ const { isInstallable, manualInstallInstructions, promptInstall } = useInstallPr
 const navigation = computed(() => [
     { name: "Dashboard", to: { name: "dashboard" }, icon: HomeIcon, visible: true },
     {
+        name: "Article proposals",
+        to: { name: "editorial-proposals" },
+        icon: DocumentDuplicateIcon,
+        visible:
+            hasAnyPermission(DocType.Post, AclPermission.CmsView) &&
+            hasAnyPermission(DocType.Post, AclPermission.Translate),
+    },
+    {
         name: "Posts",
         icon: DocumentDuplicateIcon,
         open: sidebarSectionExpanded.value.posts,
