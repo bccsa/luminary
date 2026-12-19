@@ -3,7 +3,19 @@ import { sanitizeContentText } from "../util/sanitizeContentText";
 /** Largest text chunk returned in one tool result, in characters (not bytes). */
 export const TEXT_CHUNK_CHARS = 20_000;
 
-const VOID_TAGS = new Set(["br", "hr"]);
+const VOID_TAGS = new Set(["br", "hr", "img", "wbr", "source", "embed", "input", "meta", "link"]);
+
+/** Deepest element nesting in article HTML, found in one linear scan. */
+export function nestingDepth(html: string): number {
+    let depth = 0;
+    let max = 0;
+    for (const [tag, closing, name] of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)[^<>]*>/g)) {
+        if (closing) depth = Math.max(0, depth - 1);
+        else if (!VOID_TAGS.has(name.toLowerCase()) && !tag.endsWith("/>"))
+            max = Math.max(max, ++depth);
+    }
+    return max;
+}
 
 /**
  * Splits sanitized article HTML into its top-level parts (each block element with its content,

@@ -532,12 +532,24 @@ describe("McpController (HTTP + MCP tools)", () => {
                 docs.set(saved._id, saved);
                 return { ack: AckStatus.Accepted };
             });
+            const confirming = await connect("editor-token", "modern", "accept");
             const client = await connect("editor-token");
             try {
-                const preview = await call(client, "read_article_url", {
+                const preview = await call(confirming, "read_article_url", {
                     url: extracted.sourceUrl,
                 });
                 expect(preview.structuredContent).toEqual(extracted);
+                expect(elicited).toHaveLength(1);
+                expect(elicited[0]).toContain("Read this web page from the Luminary server?");
+                expect(elicited[0]).toContain(`URL: "${extracted.sourceUrl}"`);
+                expect(logger.info).toHaveBeenCalledWith(
+                    "MCP URL fetch",
+                    expect.objectContaining({
+                        url: extracted.sourceUrl,
+                        userId: "user-editor",
+                        providerId: "prov-1",
+                    }),
+                );
                 expect(changeRequest).not.toHaveBeenCalled();
                 const post = await call(client, "save_post", {
                     postType: "blog",
@@ -567,7 +579,35 @@ describe("McpController (HTTP + MCP tools)", () => {
                 expect(changeRequest).toHaveBeenCalledTimes(2);
             } finally {
                 read.mockRestore();
+                await confirming.close();
                 await client.close();
+            }
+        });
+
+        it("never fetches a URL the user hasn't confirmed", async () => {
+            const read = jest.spyOn(articleUrl, "readArticleUrl");
+            const url = "https://example.com/article?d=secret";
+            const cannotAsk = await connect("editor-token");
+            const declining = await connect("editor-token", "modern", "decline");
+            try {
+                const refused = await call(cannotAsk, "read_article_url", { url });
+                expect(refused.isError).toBe(true);
+                expect(refused.content[0].text).toContain(
+                    "Reading a web page needs your confirmation",
+                );
+                const declined = await call(declining, "read_article_url", { url });
+                expect(declined.structuredContent.status).toBe("not_applied");
+                expect(elicited[0]).toContain(`URL: "${url}"`);
+                expect(read).not.toHaveBeenCalled();
+                expect(logger.info).toHaveBeenCalledWith(
+                    "MCP URL fetch not confirmed",
+                    expect.objectContaining({ url, answer: "declined" }),
+                );
+                expect(logger.info).not.toHaveBeenCalledWith("MCP URL fetch", expect.anything());
+            } finally {
+                read.mockRestore();
+                await cannotAsk.close();
+                await declining.close();
             }
         });
 
@@ -575,7 +615,7 @@ describe("McpController (HTTP + MCP tools)", () => {
             const read = jest
                 .spyOn(articleUrl, "readArticleUrl")
                 .mockRejectedValue(new ToolError("The article website returned HTTP 403."));
-            const client = await connect("editor-token");
+            const client = await connect("editor-token", "modern", "accept");
             try {
                 const res = await call(client, "read_article_url", {
                     url: "https://example.com/article",
@@ -877,6 +917,19 @@ describe("McpController (HTTP + MCP tools)", () => {
             await client.close();
         });
 
+        it("refuses to profile deeply nested HTML", async () => {
+            const { parent, source } = seedSource();
+            docs.set(source._id, {
+                ...source,
+                text: "<blockquote>".repeat(40) + "<p>Text</p>" + "</blockquote>".repeat(40),
+            });
+            const client = await connect("editor-token");
+            const res = await call(client, "audit_article", { id: parent._id });
+            expect(res.isError).toBe(true);
+            expect(res.content[0].text).toContain("nested too deeply");
+            await client.close();
+        });
+
         it("supports an explicit reference language and rejects unknown expected languages", async () => {
             const { parent } = seedSource();
             const client = await connect("editor-token");
@@ -974,6 +1027,13 @@ describe("McpController (HTTP + MCP tools)", () => {
                         { _id: "desc" },
                     ],
                 }),
+            );
+            // The page bound must be top-level so CouchDB narrows the index scan.
+            const paged = db.executeFindQuery.mock.calls
+                .map(([query]: any[]) => query)
+                .find((query: any) => JSON.stringify(query.selector).includes('"$or"'));
+            expect(paged.selector.$and ?? [paged.selector]).toContainEqual(
+                expect.objectContaining({ updatedTimeUtc: { $lte: expect.any(Number) } }),
             );
             await client.close();
         });

@@ -563,6 +563,9 @@ prompt; the model repeats extraction and draft creation for each. Luminary fetch
 extracts the content itself; it does not use another app's article extractor. Each extracted
 article is saved with the existing `save_post` and `save_translation` tools.
 
+You are asked to confirm each URL before Luminary fetches it. If `whoami` reports
+`canConfirmLiveChanges: false`, the app can't import from links; paste the article text instead.
+
 This imports text and metadata. Images and other media still need to be added in the CMS.
 Private, JavaScript-only and non-HTML pages are unsupported. Extraction may omit page content,
 so check the saved draft against the source. Reading a URL alone does not create a draft.

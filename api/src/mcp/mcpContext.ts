@@ -19,6 +19,7 @@ import { ChangeRequestRateLimiterService } from "../ratelimit/changeRequestRateL
 import { McpRateLimiterService } from "../ratelimit/mcpRateLimiter.service";
 import { QueryRateLimiterService } from "../ratelimit/queryRateLimiter.service";
 import { McpProviderSettings } from "./mcpProviderConfig";
+import { ToolError } from "./toolError";
 
 /** The verified caller of one MCP request, built by the controller before any tool runs. */
 export type McpSession = {
@@ -55,15 +56,7 @@ export type McpToolDeps = {
 
 export type ToolEnv = { session: McpSession; deps: McpToolDeps };
 
-/** An error whose message is safe and useful to show the model. */
-export class ToolError extends Error {
-    constructor(
-        message: string,
-        readonly data?: Record<string, unknown>,
-    ) {
-        super(message);
-    }
-}
+export { ToolError };
 
 /** A successful tool result: the data as structured content plus the same JSON as text. */
 export function toolResult(data: Record<string, unknown>) {

@@ -1,18 +1,31 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
+import { extname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import * as ipaddr from "ipaddr.js";
 import { Readability, isProbablyReaderable } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { sanitizeContentText } from "../util/sanitizeContentText";
-import { ToolError } from "./mcpContext";
+import { ToolError } from "./toolError";
 
+/** Longest accepted article URL; the confirmation shows it in full. */
+export const MAX_URL_CHARS = 2048;
 const MAX_BYTES = 2_000_000;
 const MAX_ELEMENTS = 30_000;
 const MAX_TEXT_CHARS = 60_000;
 const TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 3;
+const EXTRACT_TIMEOUT_MS = 10_000;
+const EXTRACT_MEMORY_MB = 256;
+const MAX_PARALLEL_EXTRACTIONS = 2;
+const MAX_LANGUAGE_CHARS = 35;
+
+// One message for private, unresolvable and unreachable hosts, so errors don't reveal which
+// internal hostnames the API's resolver knows.
+const UNREACHABLE =
+    "The article website could not be reached. Only public HTTPS pages can be imported; check the URL and try again.";
 
 export type UrlArticle = {
     sourceUrl: string;
@@ -36,9 +49,10 @@ export function articleUrl(value: string): URL {
     if (url.protocol !== "https:" || url.username || url.password || url.port)
         throw new ToolError("Article URLs must use HTTPS on port 443, without credentials.");
     const host = url.hostname.replace(/\.$/, "").toLowerCase();
-    if (/^(localhost|.*\.(localhost|local|internal))$/.test(host))
-        throw new ToolError("Article URLs must resolve only to public internet addresses.");
+    if (/^(localhost|.*\.(localhost|local|internal))$/.test(host)) throw new ToolError(UNREACHABLE);
     url.hash = "";
+    if (url.href.length > MAX_URL_CHARS)
+        throw new ToolError(`Article URLs can be at most ${MAX_URL_CHARS} characters long.`);
     return url;
 }
 
@@ -69,7 +83,7 @@ async function publicAddress(url: URL, signal: AbortSignal): Promise<Address> {
             aborted,
         ]);
         if (!addresses.length || addresses.some((a) => !isPublicArticleAddress(a.address)))
-            throw new ToolError("Article URLs must resolve only to public internet addresses.");
+            throw new ToolError(UNREACHABLE);
         return addresses[0];
     } finally {
         signal.removeEventListener("abort", abort);
@@ -190,9 +204,7 @@ export async function fetchArticleHtml(value: string): Promise<{ html: string; u
     } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;
         if (error instanceof ToolError) throw error;
-        throw new ToolError(
-            "The article website could not be reached. Check the public HTTPS URL and try again.",
-        );
+        throw new ToolError(UNREACHABLE);
     } finally {
         clearTimeout(timeout);
     }
@@ -267,19 +279,97 @@ export function extractUrlArticle(
         "Automatic extraction may omit page content. Review the imported draft against the source before publishing.",
     );
     const clean = (value: string, max: number) => value?.replace(/\s+/g, " ").trim().slice(0, max);
+    const language = languageTag(article.lang);
     return {
         sourceUrl: articleUrl(sourceUrl).href,
         resolvedUrl,
         title: clean(article.title, 500),
         summary: clean(article.excerpt ?? "", 5000),
         ...(article.byline ? { author: clean(article.byline, 500) } : {}),
-        ...(article.lang ? { language: article.lang } : {}),
+        ...(language ? { language } : {}),
         text,
         warnings,
     };
 }
 
+/** The page's declared language, only when it is a well-formed BCP 47 tag. */
+function languageTag(value: string | undefined): string | undefined {
+    const tag = value?.trim();
+    if (!tag || tag.length > MAX_LANGUAGE_CHARS) return undefined;
+    try {
+        return new Intl.Locale(tag).toString();
+    } catch {
+        return undefined;
+    }
+}
+
+const WORKER_FILE = join(__dirname, `articleUrl.worker${extname(__filename)}`);
+let runningExtractions = 0;
+
+function startExtractionWorker(workerData: Record<string, string>): Worker {
+    const options = { workerData, resourceLimits: { maxOldGenerationSizeMb: EXTRACT_MEMORY_MB } };
+    if (!WORKER_FILE.endsWith(".ts")) return new Worker(WORKER_FILE, options);
+    // Unit tests load the TypeScript source; production runs the compiled worker.
+    const project = join(__dirname, "../../tsconfig.json");
+    return new Worker(
+        `require("ts-node").register({ transpileOnly: true, project: ${JSON.stringify(project)} });` +
+            `require(${JSON.stringify(WORKER_FILE)});`,
+        { ...options, eval: true },
+    );
+}
+
+/**
+ * Extracts the article in a worker thread with a hard time limit. Readability's cost grows with
+ * nesting depth, not just size, so a hostile page would otherwise block the API's event loop.
+ */
+export async function extractInWorker(
+    html: string,
+    sourceUrl: string,
+    resolvedUrl: string,
+    timeoutMs = EXTRACT_TIMEOUT_MS,
+): Promise<UrlArticle> {
+    if (runningExtractions >= MAX_PARALLEL_EXTRACTIONS)
+        throw new ToolError("Other article imports are still running. Try again in a moment.");
+    runningExtractions++;
+    let worker: Worker;
+    try {
+        worker = startExtractionWorker({ html, sourceUrl, resolvedUrl });
+    } catch (error) {
+        runningExtractions--;
+        throw error;
+    }
+    const failed = "The article body could not be extracted. Use an article HTML export instead.";
+    return new Promise<UrlArticle>((resolve, reject) => {
+        let settled = false;
+        const finish = (error: Error | undefined, article?: UrlArticle) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            runningExtractions--;
+            void worker.terminate();
+            if (error) reject(error);
+            else resolve(article);
+        };
+        const timer = setTimeout(
+            () =>
+                finish(
+                    new ToolError(
+                        "The article page took too long to extract. Use an article-only HTML export instead.",
+                    ),
+                ),
+            timeoutMs,
+        );
+        worker.once("message", (result: { article?: UrlArticle; error?: string }) =>
+            result.article
+                ? finish(undefined, result.article)
+                : finish(new ToolError(result.error ?? failed)),
+        );
+        worker.once("error", () => finish(new ToolError(failed)));
+        worker.once("exit", () => finish(new ToolError(failed)));
+    });
+}
+
 export async function readArticleUrl(url: string): Promise<UrlArticle> {
     const fetched = await fetchArticleHtml(url);
-    return extractUrlArticle(fetched.html, url, fetched.url);
+    return extractInWorker(fetched.html, url, fetched.url);
 }

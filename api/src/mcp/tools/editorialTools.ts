@@ -11,12 +11,14 @@ import {
 } from "../articleAudit";
 import { cmsLink, decodeCursor, docVersion, encodeCursor, hashJson } from "../mcpDocs";
 import { defineTool, ToolEnv, ToolError, toolResult } from "../mcpContext";
+import { nestingDepth } from "../textPaging";
 import { languagesFor, resolveLanguage } from "./readTools";
 
 const MCP = { mcp: true };
 const MAX_CANDIDATES = 10;
 const MAX_TRANSLATIONS = 100;
 const MAX_HTML_CHARS = 4_000_000;
+const MAX_NESTING = 32;
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const matchCursor = z
     .object({
@@ -60,6 +62,11 @@ function checkBudget(docs: any[]) {
     )
         throw new ToolError(
             "This analysis exceeds the translation or text-size limit. For matching, use a smaller limit or fewer candidateIds; otherwise inspect the article with fetch and fetch_text.",
+        );
+    // Profiling cost grows with nesting depth, which the character budget doesn't bound.
+    if (docs.some((doc) => nestingDepth(doc.text ?? "") > MAX_NESTING))
+        throw new ToolError(
+            "A translation's HTML is nested too deeply to analyze. Inspect it with fetch and fetch_text instead.",
         );
 }
 
@@ -334,6 +341,9 @@ export function registerEditorialTools(server: McpServer, env: ToolEnv): void {
                             language: reference._id,
                             ...(after
                                 ? {
+                                      // CouchDB only narrows the index scan on top-level
+                                      // conditions; the $or alone would rescan every page.
+                                      updatedTimeUtc: { $lte: after.ts },
                                       $or: [
                                           { updatedTimeUtc: { $lt: after.ts } },
                                           { updatedTimeUtc: after.ts, _id: { $lt: after.id } },

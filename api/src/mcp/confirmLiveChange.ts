@@ -8,10 +8,11 @@ import {
     toolResult,
 } from "./mcpContext";
 
+const DEFAULT_LABEL = "Apply this change";
+
 // Pre-ticked: pressing accept is the confirmation, and unticking the box is a way to say no.
-const confirmSchema = z.object({
-    confirm: z.boolean().default(true).describe("Apply this change"),
-});
+const confirmSchema = (label: string) =>
+    z.object({ confirm: z.boolean().default(true).describe(label) });
 
 /** How the user answered when they didn't confirm. */
 export type ConfirmAnswer = "declined" | "cancelled" | "unticked";
@@ -32,17 +33,23 @@ export function pendingConfirmation(ctx: ServerContext): LiveChangeState | undef
  *
  * Resolves `{ confirmed: true }` when the human accepted this exact change; otherwise `{ result }`
  * to return from the tool: the elicitation request itself, the user's refusal (with `answer`), or
- * an error. Clients that can't elicit get an error: there is no fallback.
+ * an error. Clients that can't elicit get an error (`unavailable`): there is no fallback.
  */
 export async function confirmLiveChange(
     env: ToolEnv,
     ctx: ServerContext,
-    change: LiveChangeState & { describe: () => Promise<string> },
+    change: LiveChangeState & {
+        describe: () => Promise<string>;
+        label?: string;
+        unavailable?: string;
+    },
 ): Promise<{ confirmed: true } | { result: unknown; answer?: ConfirmAnswer }> {
+    const { describe, label = DEFAULT_LABEL, unavailable, ...binding } = change;
     const codec = env.deps.confirmCodec;
-    if (!codec || !clientCanElicit(ctx)) return { result: toolErrorResult(CANNOT_CONFIRM_MESSAGE) };
+    if (!codec || !clientCanElicit(ctx))
+        return { result: toolErrorResult(unavailable ?? CANNOT_CONFIRM_MESSAGE) };
+    const schema = confirmSchema(label);
 
-    const { describe, ...binding } = change;
     const state = pendingConfirmation(ctx);
     if (!state) {
         return {
@@ -50,7 +57,7 @@ export async function confirmLiveChange(
                 inputRequests: {
                     confirm: inputRequired.elicit({
                         message: await describe(),
-                        requestedSchema: confirmSchema,
+                        requestedSchema: schema,
                     }),
                 },
                 requestState: await codec.mint(binding, ctx),
@@ -76,12 +83,12 @@ export async function confirmLiveChange(
         return { result: toolErrorResult("No confirmation was received, so nothing was changed.") };
     }
     if (answer.action === "accept") {
-        const content = confirmSchema.safeParse(answer.content ?? {});
+        const content = schema.safeParse(answer.content ?? {});
         if (content.success && content.data.confirm) return { confirmed: true };
     }
 
     const refusal: Record<string, [ConfirmAnswer, string]> = {
-        accept: ["unticked", "the user accepted without ticking 'Apply this change'"],
+        accept: ["unticked", `the user accepted without ticking '${label}'`],
         decline: ["declined", "declined by the user"],
         cancel: ["cancelled", "cancelled by the user"],
     };

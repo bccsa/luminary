@@ -76,6 +76,11 @@ own. The pending change is signed into `requestState` (keyed from `ENCRYPTION_KE
 caller, the document version and the requested change). A client that can't ask the human gets an
 error for live changes; there is no fallback. Other drafts and new documents save in one call.
 
+**Reading web pages.** `read_article_url` makes the API fetch a URL the model chose, so anything
+in the URL reaches that site. The user confirms each URL through the same elicitation first, and
+every fetch is logged. Extraction runs in a worker thread with a time limit, so a hostile page
+can't block the API.
+
 **Transport.** Stateless Streamable HTTP via the SDK's `createMcpHandler`, serving both 2026-07-28
 and 2025-era clients from one endpoint, with a fresh server instance per request bound to the
 verified caller. No sessions, so no sticky routing.
