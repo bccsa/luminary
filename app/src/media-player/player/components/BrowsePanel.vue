@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { useSheetDrag } from "../ui/useSheetDrag";
 import type { Chapter, ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import type { PlayerMessages } from "../messages";
-import { numberedChapter } from "../ui/chapterBar";
+import { chapterMinutes, numberedChapter } from "../ui/chapterBar";
 import { chapterFrameTime } from "../ui/chapterFrameTime";
 import { formatClock } from "../ui/scrubPreview";
 import { withSectionHeadings, type PlayerUpNextItem } from "../upNext";
@@ -78,6 +78,11 @@ const tabId = (tab: Tab): string => `${baseId}-tab-${tab}`;
 
 /** Start times share one format, so a long video's list lines up. */
 const haveHours = computed(() => props.chapters.some((chapter) => chapter.startTime >= 3600));
+
+/** "5 min": how long a chapter runs, as the list under the player words it. */
+function chapterLength(chapter: Chapter): string {
+    return props.messages.chapterMinutes.replace("{minutes}", String(chapterMinutes(chapter)));
+}
 
 /**
  * A chapter's picture: the preview frame at its middle, which says more of what it is about than its first frame, cut
@@ -289,9 +294,12 @@ defineExpose({ hasFocus });
                             <span class="lmpl-upnext-title">{{
                                 numberedChapter(index, chapter.title)
                             }}</span>
-                            <span class="lmpl-upnext-subtitle lmpl-chapter-time">{{
-                                formatClock(chapter.startTime, haveHours)
-                            }}</span>
+                            <span class="lmpl-upnext-subtitle lmpl-chapter-time"
+                                >{{ `${formatClock(chapter.startTime, haveHours)} · `
+                                }}<span class="lmpl-chapter-length">{{
+                                    chapterLength(chapter)
+                                }}</span></span
+                            >
                         </span>
                     </button>
                 </li>

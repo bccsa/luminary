@@ -41,6 +41,12 @@ export function numberedChapter(index: number, title: string): string {
     return title ? `${index + 1}. ${title}` : `${index + 1}.`;
 }
 
+/** A chapter's length in whole minutes, never less than one: how every chapter list words it. */
+export function chapterMinutes(chapter: { startTime: number; endTime: number }): number {
+    const seconds = chapter.endTime - chapter.startTime;
+    return Number.isFinite(seconds) ? Math.max(1, Math.round(seconds / 60)) : 1;
+}
+
 /** Fills `{index}` and `{count}` in the "Chapter 4 of 7" message; a translator may move either. */
 export function formatChapterOf(template: string, index: number, count: number): string {
     return template.replace("{index}", String(index)).replace("{count}", String(count));

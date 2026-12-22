@@ -326,6 +326,7 @@ export type DownloadSheetTexts = Partial<
         | "chapterDone"
         | "chapterPending"
         | "chapterAdd"
+        | "chapterMinutes"
         | "approximate"
         | "total"
         | "freeSpace"

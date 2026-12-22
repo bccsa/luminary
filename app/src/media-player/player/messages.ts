@@ -101,6 +101,8 @@ export interface PlayerMessages {
     // --- Browse panel (fullscreen) -----------------------------------------
     /** Tab title, and heading of the chapter list. */
     chapters: string;
+    /** A chapter's length beside its start in the chapter list. `{minutes}` is replaced. */
+    chapterMinutes: string;
     /** Tab title of the list of videos on offer after this one. */
     upNext: string;
     /** Accessible name of the button that opens the panel, and of the panel itself. */
@@ -201,6 +203,7 @@ export const DEFAULT_MESSAGES: PlayerMessages = {
     audioModeLabel: "Play audio only",
 
     chapters: "Chapters",
+    chapterMinutes: "{minutes} min",
     upNext: "Up next",
     browse: "Chapters and More",
     closeBrowse: "Close",

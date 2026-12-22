@@ -176,6 +176,7 @@ export type VideoNowPlayingTexts = Partial<
         | "chapterNotDownloaded"
         | "chapterOnline"
         | "chapterDownload"
+        | "chapterMinutes"
         | "autoplayMode"
         | "autoplayModeAll"
         | "autoplayModeDownloaded"

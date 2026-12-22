@@ -17,6 +17,7 @@ const NOW_PLAYING_DOWNLOAD_KEYS = {
     chapterNotDownloaded: "downloads.now_playing.chapter_not_downloaded",
     chapterOnline: "downloads.now_playing.chapter_online",
     chapterDownload: "downloads.now_playing.chapter_download",
+    chapterMinutes: "media_player.chapter_minutes",
     autoplayMode: "downloads.now_playing.autoplay_mode",
     autoplayModeAll: "downloads.now_playing.autoplay_mode_all",
     autoplayModeDownloaded: "downloads.now_playing.autoplay_mode_downloaded",
@@ -147,6 +148,7 @@ export function usePlayerMessages() {
             speedShort: known("media_player.speed_label"),
             sleepShort: known("media_player.sleep_label"),
             more: known("media_player.more"),
+            chapterMinutes: known("media_player.chapter_minutes", { minutes: "{minutes}" }),
             moreHeading: known(NOW_PLAYING_DOWNLOAD_KEYS.moreHeading),
             moreCount: known(NOW_PLAYING_DOWNLOAD_KEYS.moreCount, { count: "{count}" }),
             backToLine: known("media_player.back_to_line"),
@@ -164,7 +166,12 @@ export function useNowPlayingDownloadTexts() {
             Object.fromEntries(
                 Object.entries(NOW_PLAYING_DOWNLOAD_KEYS).map(([field, key]) => [
                     field,
-                    known(key, { percent: "{percent}", count: "{count}", quality: "{quality}" }),
+                    known(key, {
+                        percent: "{percent}",
+                        count: "{count}",
+                        quality: "{quality}",
+                        minutes: "{minutes}",
+                    }),
                 ]),
             ),
         ),

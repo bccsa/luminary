@@ -30,6 +30,7 @@ const SHEET_KEYS: Record<SheetKey, string> = {
     chapterDone: "downloads.sheet.chapter_done",
     chapterPending: "downloads.sheet.chapter_pending",
     chapterAdd: "downloads.sheet.chapter_add",
+    chapterMinutes: "media_player.chapter_minutes",
     approximate: "downloads.sheet.approximate",
     total: "downloads.sheet.total",
     freeSpace: "downloads.sheet.free_space",
@@ -137,6 +138,7 @@ export const NOW_PLAYING_DOWNLOAD_KEYS = {
     chapterNotDownloaded: "downloads.now_playing.chapter_not_downloaded",
     chapterOnline: "downloads.now_playing.chapter_online",
     chapterDownload: "downloads.now_playing.chapter_download",
+    chapterMinutes: "media_player.chapter_minutes",
     autoplayMode: "downloads.now_playing.autoplay_mode",
     autoplayModeAll: "downloads.now_playing.autoplay_mode_all",
     autoplayModeDownloaded: "downloads.now_playing.autoplay_mode_downloaded",
@@ -172,6 +174,7 @@ const PLACEHOLDERS = {
     n: "{n}",
     count: "{count}",
     quality: "{quality}",
+    minutes: "{minutes}",
 };
 
 function collect<K extends string>(
