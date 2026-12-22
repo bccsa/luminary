@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { useSheetDrag } from "../ui/useSheetDrag";
 import type { Chapter, ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
 import type { PlayerMessages } from "../messages";
-import { numberedChapter } from "../ui/chapterBar";
+import { chapterMinutes, numberedChapter } from "../ui/chapterBar";
 import { chapterFrameTime } from "../ui/chapterFrameTime";
 import { formatClock } from "../ui/scrubPreview";
 import { withSectionHeadings, type PlayerUpNextItem } from "../upNext";
@@ -78,6 +78,15 @@ const tabId = (tab: Tab): string => `${baseId}-tab-${tab}`;
 
 /** Start times share one format, so a long video's list lines up. */
 const haveHours = computed(() => props.chapters.some((chapter) => chapter.startTime >= 3600));
+
+/** "9:45 · 5 min": where a chapter starts and how long it runs, as the list under the player words it. */
+function chapterTimes(chapter: Chapter): string {
+    const length = props.messages.chapterMinutes.replace(
+        "{minutes}",
+        String(chapterMinutes(chapter)),
+    );
+    return `${formatClock(chapter.startTime, haveHours.value)} · ${length}`;
+}
 
 /**
  * A chapter's picture: the preview frame at its middle, which says more of what it is about than its first frame, cut
@@ -290,7 +299,7 @@ defineExpose({ hasFocus });
                                 numberedChapter(index, chapter.title)
                             }}</span>
                             <span class="lmpl-upnext-subtitle lmpl-chapter-time">{{
-                                formatClock(chapter.startTime, haveHours)
+                                chapterTimes(chapter)
                             }}</span>
                         </span>
                     </button>

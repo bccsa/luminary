@@ -8,7 +8,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Chapter, ThumbnailSpriteCue } from "@luminary-media-converter/player-web";
-import { numberedChapter } from "./player/ui/chapterBar";
+import { chapterMinutes, numberedChapter } from "./player/ui/chapterBar";
 
 const props = withDefaults(
     defineProps<{
@@ -40,10 +40,10 @@ function formatTime(seconds: number): string {
 }
 
 /** Where it starts, and how long it runs in whole minutes, never less than one. */
-const meta = computed(() => {
-    const minutes = Math.max(1, Math.round((props.chapter.endTime - props.chapter.startTime) / 60));
-    return `${formatTime(props.chapter.startTime)} · ${t("media_player.chapter_minutes", { minutes })}`;
-});
+const meta = computed(
+    () =>
+        `${formatTime(props.chapter.startTime)} · ${t("media_player.chapter_minutes", { minutes: chapterMinutes(props.chapter) })}`,
+);
 
 /**
  * The frame is a crop of a sheet holding many, so it is a window onto the sheet: the element is the

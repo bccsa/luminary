@@ -81,7 +81,7 @@ describe("downloads strings", () => {
     it("builds every sheet, notification and now-playing text, keeping the platform's placeholders", () => {
         const translator = translatorFor(french);
         const sheet = sheetTexts(translator);
-        expect(Object.keys(sheet)).toHaveLength(94);
+        expect(Object.keys(sheet)).toHaveLength(95);
         expect(sheet.changeDownload).toBe("Modifier le téléchargement");
         expect(sheet.freeSpace).toBe("{size} libres");
         expect(sheet.needSpace).toBe("Il vous faut au moins {size} d’espace disponible");
@@ -89,6 +89,7 @@ describe("downloads strings", () => {
             "{done} chapitres sur {total} · {size} sur la carte SD",
         );
         expect(sheet.removeMessage).toBe("« {title} » sera supprimé de cet appareil.");
+        expect(sheet.chapterMinutes).toBe("{minutes} min");
 
         const notification = notificationTexts(translator, "Titre");
         expect(Object.keys(notification)).toHaveLength(15);
@@ -96,7 +97,7 @@ describe("downloads strings", () => {
         expect(notification.progress).toBe("{done} sur {total} · {percent} %");
 
         const nowPlaying = nowPlayingDownloadTexts(translatorFor(english));
-        expect(Object.keys(nowPlaying)).toHaveLength(31);
+        expect(Object.keys(nowPlaying)).toHaveLength(32);
         expect(nowPlaying.downloadProgress).toBe("Downloading, {percent}%");
         expect(nowPlaying.autoplayLineAll).toBe("All in this category · tap to change");
         expect(nowPlaying.qualityBest).toBe("Best");
