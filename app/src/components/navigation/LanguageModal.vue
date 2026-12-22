@@ -228,7 +228,12 @@ const cancel = () => emit("close");
         <transition-group
             name="language"
             tag="div"
+            data-test="preferred-language-list"
             :class="['flex flex-col gap-2', draggingId && 'select-none']"
+            @pointermove="onDragMove"
+            @pointerup="endDrag"
+            @pointercancel="endDrag"
+            @lostpointercapture="endDrag"
             enter-active-class="transition duration-100 ease-in-out"
             enter-from-class="opacity-0 transform -translate-y-2"
             enter-to-class="opacity-100 transform translate-y-0"
@@ -274,10 +279,6 @@ const cancel = () => emit("close");
                         :title="t('language.modal.reorder')"
                         class="flex shrink-0 cursor-grab touch-none items-center py-2 pl-2 pr-1 text-zinc-400 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-yellow-500 active:cursor-grabbing dark:text-slate-400 dark:hover:text-slate-200"
                         @pointerdown="startDrag(language._id, $event)"
-                        @pointermove="onDragMove"
-                        @pointerup="endDrag"
-                        @pointercancel="endDrag"
-                        @lostpointercapture="endDrag"
                         @keydown="onHandleKeydown(language._id, $event)"
                     >
                         <DragHandleIcon class="h-4 w-4" />
