@@ -1475,6 +1475,20 @@ describe("MediaPlayer", () => {
                 expect(engine.controller.setAngle).not.toHaveBeenCalledWith(AUDIO);
             }));
 
+        it("turns the picture back on for Video even where the viewer's own Audio never turned it off", async () =>
+            narrow(async () => {
+                // A source switch elsewhere (the download sheet's Online pick, #2763) can turn the picture off
+                // without the page's own `videoOffByChoice` ever being set: Video must still bring it back.
+                const wrapper = await playing();
+                engine.handle.setVideoOff(true);
+                engine.handle.setVideoOff.mockClear();
+
+                await find(wrapper, "mediaPlayerVideo").trigger("click");
+                await flushPromises();
+
+                expect(engine.handle.setVideoOff).toHaveBeenCalledWith(false);
+            }));
+
         it("runs the sleep timer the screen's menu picks", async () =>
             narrow(async () => {
                 await playing();
