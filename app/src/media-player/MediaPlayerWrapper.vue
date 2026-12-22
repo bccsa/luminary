@@ -184,6 +184,11 @@ let chosenSwitch: Promise<boolean> | undefined;
 /** The item more became ready for while {@link chosenSwitch} opened, decided once the pick has settled. */
 let readyDuringChoice: string | undefined;
 /**
+ * The copy the viewer had picked ({@link playOnlineOverride}) when Video left a download of the sound for the stream;
+ * undefined unless the stream plays for that reason alone.
+ */
+let sourceBeforeVideo: boolean | null | undefined;
+/**
  * The last position known, in full-item time. A load resets the player's state to 0 and paused until it reports a
  * time, so until then the position is the one the load was given.
  */
@@ -1165,6 +1170,7 @@ function forgetDownload() {
     closedAt = undefined;
     replacedPlaybackId = null;
     holdSavedAt = undefined;
+    sourceBeforeVideo = undefined;
     reloading = false;
     playAfterReload = false;
     if (switchAsked) clearPlayerNotice(switchAsked);
@@ -1297,6 +1303,7 @@ function reloadAt(next: DownloadPlayback | null, position?: number, play?: boole
     startAngleId.value = player.value?.state?.activeAngleId ?? startAngleId.value;
     preservePosition.value = false;
     holdSavedAt = undefined;
+    sourceBeforeVideo = undefined;
     closedPlaybackId = null;
     closedAt = undefined;
     reloading = true;
@@ -1359,7 +1366,9 @@ const streamOffersVideo = computed(
 /** Video asked for over a download of the sound alone: the stream loads at the same word, on its default camera. */
 function streamForVideo(): boolean {
     if (!streamOffersVideo.value || closedPlaybackId) return false;
+    const picked = playOnlineOverride.value;
     streamInstead(streamPosition());
+    sourceBeforeVideo = picked;
     // The download's sound-only angle would carry over and load the stream's sound alone.
     startAngleId.value = undefined;
     return true;
@@ -1376,13 +1385,21 @@ function downloadCanTakeOver(): boolean {
 }
 
 /**
- * Sound asked for while the stream plays an item downloaded as sound: the download plays again from the same word,
- * online or not, since it holds all the viewer now asks for.
+ * Sound asked for while the stream plays an item downloaded as sound: the download plays again from the same word, as
+ * it holds all the viewer now asks for. Online it does so only as a switch of copy would: not while Online is chosen
+ * (Video's own move to the stream is no such choice), nor to a cast, nor where the download lacks the word.
  */
 function downloadForSound(): boolean {
     if (!downloadCanTakeOver()) return false;
     if (downloads.value?.entryFor(props.content.parentId)?.selection.kind !== "audio") return false;
-    playOnlineOverride.value = null;
+    const picked = playOnlineOverride.value;
+    playOnlineOverride.value = sourceBeforeVideo !== undefined ? sourceBeforeVideo : picked;
+    if (online() && !switchable()) {
+        playOnlineOverride.value = picked;
+        return false;
+    }
+    // Offline the stream cannot play the sound: the download is the copy left.
+    if (!online()) playOnlineOverride.value = null;
     void chooseDownload();
     return true;
 }
@@ -1575,6 +1592,7 @@ function onClosed(playbackId: string, reason: DownloadPlaybackCloseReason) {
  */
 async function onSourceChosen(parentId: string, value: "downloaded" | "online"): Promise<boolean> {
     if (!downloadsPlayer() || parentId !== props.content.parentId) return true;
+    if (value === "online") sourceBeforeVideo = undefined;
     const before = playOnlineOverride.value;
     playOnlineOverride.value = value === "online";
     if (value === "online" && playback.value) {

@@ -414,9 +414,10 @@ describe("MediaPlayerWrapper with downloads", () => {
 
         describe("the picture asked for over a download of the sound only", () => {
             let soundService: ReturnType<typeof downloadsServiceStub>;
-            async function playingSoundDownload(online: boolean) {
+            /** Plays a download of the sound at 120 s; `done` names the chapters it holds, from the start on. */
+            async function playingSoundDownload(online: boolean, done = [0, 1, 2, 3]) {
                 const entry = {
-                    ...entryOf(parentId, WIDE_CHAPTERS, [0, 1, 2, 3]),
+                    ...entryOf(parentId, WIDE_CHAPTERS, done),
                     selection: { kind: "audio" as const, audioLanguage: "eng" },
                 };
                 const service = downloadsServiceStub({
@@ -425,8 +426,9 @@ describe("MediaPlayerWrapper with downloads", () => {
                     network: { online, metered: false },
                 });
                 soundService = service;
+                const stored = WIDE_CHAPTERS[Math.max(...done)].endTime;
                 service.hooks.open.mockResolvedValue(
-                    playbackOf(timelineOf([{ fullStart: 0, fullEnd: 600, localStart: 0 }], 600)),
+                    playbackOf(timelineOf([{ fullStart: 0, fullEnd: stored, localStart: 0 }], 600)),
                 );
                 const wrapper = await mountWith(service);
                 state().activeAngleId = "__audio__";
@@ -483,6 +485,103 @@ describe("MediaPlayerWrapper with downloads", () => {
                 const source = native(wrapper).props("source");
                 expect(source.masterUrl).toContain("luminary://offline/");
                 expect(source.startPosition).toBe(140);
+                // Video's move to the stream was no pick of Online: the pick before it is back.
+                expect(playOnlineOverride.value).toBeNull();
+            });
+
+            /** The picture streams over the download of the sound, now at `fullTime`. */
+            async function streamingTheVideo(wrapper: any, fullTime: number) {
+                (wrapper.vm as any).streamForVideo();
+                await flushPromises();
+                await loaded(wrapper);
+                state().activeAngleId = "angle_0";
+                await at(wrapper, fullTime, 600);
+                expect(native(wrapper).props("source").masterUrl).toContain("https://");
+            }
+
+            /** Audio was refused: the stream plays on, still chosen, and no download opened. */
+            function streamsOn(wrapper: any, opensBefore: number) {
+                expect(native(wrapper).props("source").masterUrl).toContain("https://");
+                expect(soundService.hooks.open).toHaveBeenCalledTimes(opensBefore);
+                expect(playOnlineOverride.value).toBe(true);
+            }
+
+            it.each([
+                ["in the player", () => (playOnlineOverride.value = true)],
+                [
+                    "on the sheet",
+                    (service: ReturnType<typeof downloadsServiceStub>) =>
+                        (service.hooks.override.value = "online"),
+                ],
+            ])(
+                "streams the sound over a download of it while Online is chosen %s",
+                async (_where, chooseOnline) => {
+                    const service = downloadsServiceStub({
+                        entries: [
+                            {
+                                ...entryOf(parentId, WIDE_CHAPTERS, [0, 1, 2, 3]),
+                                selection: { kind: "audio" as const, audioLanguage: "eng" },
+                            },
+                        ],
+                        playable: [parentId],
+                    });
+                    chooseOnline(service);
+                    const wrapper = await mountWith(service);
+                    await loaded(wrapper);
+                    await at(wrapper, 120, 600);
+                    expect(native(wrapper).props("source").masterUrl).toContain("https://");
+
+                    expect((wrapper.vm as any).downloadForSound()).toBe(false);
+                    await flushPromises();
+
+                    expect(native(wrapper).props("source").masterUrl).toContain("https://");
+                    expect(service.hooks.open).toHaveBeenCalledTimes(1);
+                },
+            );
+
+            it("streams the sound after a chapter was played online", async () => {
+                const wrapper = await playingSoundDownload(true);
+                native(wrapper).vm.$emit("downloadaction", { action: "chapterOnline", value: "1" });
+                await flushPromises();
+                await loaded(wrapper);
+                await at(wrapper, 150, 600);
+
+                expect((wrapper.vm as any).downloadForSound()).toBe(false);
+                await flushPromises();
+
+                streamsOn(wrapper, 1);
+            });
+
+            it("streams the sound after Online was picked on the sheet over the stream's picture", async () => {
+                const wrapper = await playingSoundDownload(true);
+                await streamingTheVideo(wrapper, 140);
+                expect(await soundService.hooks.sourceChosen(parentId, "online")).toEqual([true]);
+
+                expect((wrapper.vm as any).downloadForSound()).toBe(false);
+                await flushPromises();
+
+                streamsOn(wrapper, 1);
+            });
+
+            it("streams the sound where the download lacks the part playing", async () => {
+                const wrapper = await playingSoundDownload(true, [0, 1]);
+                await streamingTheVideo(wrapper, 300);
+
+                expect((wrapper.vm as any).downloadForSound()).toBe(false);
+                await flushPromises();
+
+                streamsOn(wrapper, 1);
+            });
+
+            it("keeps the stream on a cast or AirPlay device", async () => {
+                const wrapper = await playingSoundDownload(true);
+                await streamingTheVideo(wrapper, 140);
+                handleState.current.airPlay.value = true;
+
+                expect((wrapper.vm as any).downloadForSound()).toBe(false);
+                await flushPromises();
+
+                streamsOn(wrapper, 1);
             });
 
             it("offline, offers no picture and keeps playing the download", async () => {
