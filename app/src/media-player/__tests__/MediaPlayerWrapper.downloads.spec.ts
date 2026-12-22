@@ -95,7 +95,8 @@ const NativeStub = {
         });
         const held = ref(false);
         const airPlay = ref(false);
-        handleState.current = { state, held, airPlay };
+        const setVideoOff = vi.fn();
+        handleState.current = { state, held, airPlay, setVideoOff };
         expose({
             controller: { canCapInPlace: true, setMaxHeight: vi.fn() },
             state,
@@ -111,6 +112,9 @@ const NativeStub = {
             seek: vi.fn(),
             enterFullscreen: vi.fn(() => Promise.resolve()),
             exitFullscreen: vi.fn(() => Promise.resolve()),
+            // Native turns the picture off and on in place; the web player has no such thing.
+            canTurnVideoOff: true,
+            setVideoOff,
         });
         return () => null;
     },
@@ -866,6 +870,48 @@ describe("MediaPlayerWrapper with downloads", () => {
             expect(source.masterUrl).toContain("https://");
             expect(source.startPosition).toBe(250);
             expect(source.preservePosition).toBeUndefined();
+        });
+
+        it("turns the picture off for a pick on the sheet from a download of the sound alone", async () => {
+            const entry = {
+                ...entryOf(parentId, WIDE_CHAPTERS, [0, 1, 2, 3]),
+                selection: { kind: "audio" as const, audioLanguage: "eng" },
+            };
+            const service = downloadsServiceStub({ entries: [entry], playable: [parentId] });
+            service.hooks.open.mockResolvedValue(
+                playbackOf(timelineOf([{ fullStart: 0, fullEnd: 600, localStart: 0 }], 600)),
+            );
+            const wrapper = await mountWith(service);
+            await loaded(wrapper);
+            await at(wrapper, 150, 600);
+
+            const answers = await service.hooks.sourceChosen(parentId, "online");
+            await flushPromises();
+
+            expect(answers).toEqual([true]);
+            expect(native(wrapper).props("source").masterUrl).toContain("https://");
+            // Downloads have no angle of their own to carry over: the stream would otherwise show the
+            // picture the viewer never asked for (#2763's own bug, for a pick made from the sheet).
+            expect(handleState.current.setVideoOff).toHaveBeenCalledWith(true);
+        });
+
+        it("leaves the picture alone for a pick on the sheet from a download that holds it", async () => {
+            const service = downloadsServiceStub({
+                entries: [entryOf(parentId, WIDE_CHAPTERS, [0, 1, 2, 3])],
+                playable: [parentId],
+            });
+            service.hooks.open.mockResolvedValue(
+                playbackOf(timelineOf([{ fullStart: 0, fullEnd: 600, localStart: 0 }], 600)),
+            );
+            const wrapper = await mountWith(service);
+            await loaded(wrapper);
+            await at(wrapper, 150, 600);
+
+            await service.hooks.sourceChosen(parentId, "online");
+            await flushPromises();
+
+            expect(native(wrapper).props("source").masterUrl).toContain("https://");
+            expect(handleState.current.setVideoOff).not.toHaveBeenCalled();
         });
 
         it("answers false to an Online pick offline, and the download plays on", async () => {

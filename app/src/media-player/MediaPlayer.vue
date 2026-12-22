@@ -1236,6 +1236,10 @@ async function showVideo() {
     }
     const audioPending = audioRequested.value;
     audioRequested.value = false;
+    // Native sound-only is this flag, not an angle (see `onSourceChosen`'s own `setVideoOff` for how a source
+    // switch can set it without going through `videoOffByChoice`): turning it off here too, whatever set it,
+    // means Video reliably brings the picture back instead of leaving native stuck on sound.
+    if (handle.value?.canTurnVideoOff) handle.value?.setVideoOff?.(false);
     // The player's own return-to-video angle: also right for an item opened as sound, which no camera has played on,
     // and after the audio language changed while only the sound played, which moves it to that language's picture.
     const target =

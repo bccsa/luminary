@@ -1596,8 +1596,15 @@ async function onSourceChosen(parentId: string, value: "downloaded" | "online"):
     const before = playOnlineOverride.value;
     playOnlineOverride.value = value === "online";
     if (value === "online" && playback.value) {
-        if (online() && mediaSource.value) streamInstead(streamPosition());
-        else if (!closedPlaybackId) {
+        if (online() && mediaSource.value) {
+            // A download of the sound alone has no angle of its own for the stream to carry over (unlike
+            // `streamForVideo`, which clears `startAngleId` when Video is asked for on purpose): native stays on
+            // sound only through this flag, so it is set here too, or the stream would show the picture the viewer
+            // never asked for.
+            const wasAudioOnly = downloads.value?.entryFor(parentId)?.selection.kind === "audio";
+            streamInstead(streamPosition());
+            if (wasAudioOnly && player.value?.canTurnVideoOff) player.value?.setVideoOff?.(true);
+        } else if (!closedPlaybackId) {
             // With no stream to load, the session that plays goes on.
             playOnlineOverride.value = before;
             return false;
