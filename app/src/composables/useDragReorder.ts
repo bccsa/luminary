@@ -4,11 +4,8 @@ import { ref, type Ref } from "vue";
 // The grabbed row tracks the finger with a translate, and every full row of travel splices
 // `order` so the neighbours shuffle live underneath it.
 //
-// `startDrag` puts the handle into pointer capture, so the browser retargets every later
-// pointermove/pointerup/pointercancel for that pointer back to the handle regardless of where
-// the finger physically ends up — bind `onDragMove`/`endDrag` as plain `v-on` directives on the
-// SAME handle element (incl. `@lostpointercapture="endDrag"` as a fallback if the row is ever
-// removed mid-drag) rather than adding/removing listeners on `window` by hand.
+// `startDrag` captures the pointer on the list container rather than the moving row's handle.
+// Bind move/end handlers on that container so reordering a row does not interrupt the drag.
 //
 // Not vue-use's `useDraggable`: that tracks one element's free x/y position, it doesn't know
 // about a list, row height, or index splicing — the reorder semantics here (clamping to list
@@ -59,7 +56,7 @@ export function useDragReorder(order: Ref<string[]>) {
         dragStartIndex = order.value.indexOf(id);
         draggingId.value = id;
         dragTranslate.value = 0;
-        handle.setPointerCapture?.(e.pointerId);
+        row?.parentElement?.setPointerCapture?.(e.pointerId);
     };
 
     return { draggingId, dragTranslate, startDrag, onDragMove, endDrag };

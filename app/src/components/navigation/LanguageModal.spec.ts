@@ -205,23 +205,64 @@ describe("LanguageModal.vue", () => {
             });
             stubRowLayout();
 
-            // Grab English (row 0) and drag it a full row's height down. Events are dispatched on
-            // the handle itself (not `window`): pointer capture retargets them there in real
-            // browsers, and Vue reuses the same DOM node for a keyed row across reorders, so a
-            // held reference stays valid even after the row moves.
+            // Grab English (row 0) and drag it a full row's height down.
             const handle = wrapper.findAll('[data-test="drag-handle"]')[0]!;
+            const list = wrapper.find('[data-test="preferred-language-list"]');
             await handle.trigger("pointerdown", { clientY: 0 });
-            await handle.trigger("pointermove", { clientY: ROW_HEIGHT + 5 });
+            await list.trigger("pointermove", { clientY: ROW_HEIGHT + 5 });
 
             expect(rowIds(wrapper)).toEqual([mockLanguageDtoFra._id, mockLanguageDtoEng._id]);
 
-            await handle.trigger("pointerup");
+            await list.trigger("pointerup");
             await wrapper.find('[data-test="save-languages"]').trigger("click");
 
             expect(appLanguageIdsAsRef.value).toEqual([
                 mockLanguageDtoFra._id,
                 mockLanguageDtoEng._id,
             ]);
+        });
+
+        it("continues dragging the bottom language to the top across an intermediate reorder", async () => {
+            appLanguageIdsAsRef.value = [
+                mockLanguageDtoEng._id,
+                mockLanguageDtoFra._id,
+                mockLanguageDtoSwa._id,
+            ];
+            appSyncedLanguageIdsAsRef.value = [mockLanguageDtoEng._id];
+
+            const wrapper = mountModal();
+            await waitForExpect(async () => {
+                expect((await wrapper.findAll('[data-test="drag-handle"]')).length).toBe(3);
+            });
+            stubRowLayout();
+
+            const list = wrapper.find('[data-test="preferred-language-list"]');
+            const capturePointer = vi.fn();
+            Object.defineProperty(list.element, "setPointerCapture", { value: capturePointer });
+
+            const handle = wrapper.findAll('[data-test="drag-handle"]')[2]!;
+            await handle.trigger("pointerdown", {
+                clientY: ROW_HEIGHT * 2 + ROW_HEIGHT / 2,
+                pointerId: 1,
+            });
+
+            expect(capturePointer).toHaveBeenCalledOnce();
+
+            await list.trigger("pointermove", { clientY: ROW_HEIGHT * 1.5 });
+            expect(rowIds(wrapper)).toEqual([
+                mockLanguageDtoEng._id,
+                mockLanguageDtoSwa._id,
+                mockLanguageDtoFra._id,
+            ]);
+
+            await list.trigger("pointermove", { clientY: ROW_HEIGHT / 2 });
+            expect(rowIds(wrapper)).toEqual([
+                mockLanguageDtoSwa._id,
+                mockLanguageDtoEng._id,
+                mockLanguageDtoFra._id,
+            ]);
+
+            await list.trigger("pointerup");
         });
 
         it("ignores pointer movement after the drag has ended", async () => {
@@ -234,9 +275,10 @@ describe("LanguageModal.vue", () => {
             stubRowLayout();
 
             const handle = wrapper.findAll('[data-test="drag-handle"]')[0]!;
+            const list = wrapper.find('[data-test="preferred-language-list"]');
             await handle.trigger("pointerdown", { clientY: 0 });
-            await handle.trigger("pointerup");
-            await handle.trigger("pointermove", { clientY: ROW_HEIGHT + 5 });
+            await list.trigger("pointerup");
+            await list.trigger("pointermove", { clientY: ROW_HEIGHT + 5 });
 
             expect(rowIds(wrapper)).toEqual([mockLanguageDtoEng._id, mockLanguageDtoFra._id]);
         });
