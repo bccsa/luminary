@@ -1521,6 +1521,14 @@
 .lmpl-chapter-time {
     font-variant-numeric: tabular-nums;
 }
+/* A chapter's length on a pale yellow pill, as the native chapter lists set it; its start keeps the subtitle's look. */
+.lmpl-chapter-length {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgb(234 179 8 / 0.22);
+    color: var(--lmpl-sheet-text);
+    font-weight: 600;
+}
 
 /* A chapter wears the same tile as a More row, with an icon where the picture is. */
 .lmpl-chapter-tile {

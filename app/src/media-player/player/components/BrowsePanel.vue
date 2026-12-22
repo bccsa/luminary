@@ -79,13 +79,9 @@ const tabId = (tab: Tab): string => `${baseId}-tab-${tab}`;
 /** Start times share one format, so a long video's list lines up. */
 const haveHours = computed(() => props.chapters.some((chapter) => chapter.startTime >= 3600));
 
-/** "9:45 · 5 min": where a chapter starts and how long it runs, as the list under the player words it. */
-function chapterTimes(chapter: Chapter): string {
-    const length = props.messages.chapterMinutes.replace(
-        "{minutes}",
-        String(chapterMinutes(chapter)),
-    );
-    return `${formatClock(chapter.startTime, haveHours.value)} · ${length}`;
+/** "5 min": how long a chapter runs, as the list under the player words it. */
+function chapterLength(chapter: Chapter): string {
+    return props.messages.chapterMinutes.replace("{minutes}", String(chapterMinutes(chapter)));
 }
 
 /**
@@ -298,9 +294,12 @@ defineExpose({ hasFocus });
                             <span class="lmpl-upnext-title">{{
                                 numberedChapter(index, chapter.title)
                             }}</span>
-                            <span class="lmpl-upnext-subtitle lmpl-chapter-time">{{
-                                chapterTimes(chapter)
-                            }}</span>
+                            <span class="lmpl-upnext-subtitle lmpl-chapter-time"
+                                >{{ `${formatClock(chapter.startTime, haveHours)} · `
+                                }}<span class="lmpl-chapter-length">{{
+                                    chapterLength(chapter)
+                                }}</span></span
+                            >
                         </span>
                     </button>
                 </li>

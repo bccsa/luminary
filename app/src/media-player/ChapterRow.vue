@@ -39,10 +39,9 @@ function formatTime(seconds: number): string {
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-/** Where it starts, and how long it runs in whole minutes, never less than one. */
-const meta = computed(
-    () =>
-        `${formatTime(props.chapter.startTime)} · ${t("media_player.chapter_minutes", { minutes: chapterMinutes(props.chapter) })}`,
+/** How long it runs in whole minutes, never less than one. */
+const length = computed(() =>
+    t("media_player.chapter_minutes", { minutes: chapterMinutes(props.chapter) }),
 );
 
 /**
@@ -132,7 +131,17 @@ const imageStyle = computed(() => {
                         : 'text-zinc-500 dark:text-slate-400'
                 "
                 data-test="mediaPlayerChapterTime"
-                >{{ meta }}</span
+                >{{ `${formatTime(chapter.startTime)} · `
+                }}<span
+                    class="rounded bg-yellow-500/[0.22] px-1 font-semibold"
+                    :class="
+                        current
+                            ? 'text-yellow-800 dark:text-yellow-300'
+                            : 'text-zinc-800 dark:text-slate-200'
+                    "
+                    data-test="mediaPlayerChapterLength"
+                    >{{ length }}</span
+                ></span
             >
             <!-- Said in words as well as in colour: the row is not the only thing that tells it apart. -->
             <span
