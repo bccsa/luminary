@@ -485,6 +485,22 @@ describe("MediaPlayerWrapper with downloads", () => {
                 expect(source.startPosition).toBe(140);
             });
 
+            it("keeps the stream the viewer chose Online for when Audio is asked for", async () => {
+                const wrapper = await playingSoundDownload(true);
+                const vm = wrapper.vm as any;
+                expect(await vm.onSourceChosen(parentId, "online")).toBe(true);
+                await flushPromises();
+                await loaded(wrapper);
+                await at(wrapper, 150, 600);
+                expect(native(wrapper).props("source").masterUrl).toContain("https://");
+
+                expect(vm.downloadForSound()).toBe(false);
+                await flushPromises();
+
+                expect(native(wrapper).props("source").masterUrl).toContain("https://");
+                expect(playOnlineOverride.value).toBe(true);
+            });
+
             it("offline, offers no picture and keeps playing the download", async () => {
                 const wrapper = await playingSoundDownload(false);
                 const vm = wrapper.vm as any;

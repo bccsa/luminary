@@ -1331,8 +1331,12 @@ function streamKey() {
         });
 }
 
+/** The item whose stream plays only because Video was asked for over its sound download, not because Online was chosen. */
+let streamedForVideoId: string | null = null;
+
 /** Streams from `position` (the stream's resume point when undefined), and keeps to it for the rest of this item. */
 function streamInstead(position: number | undefined, play?: boolean) {
+    streamedForVideoId = null;
     playOnlineOverride.value = true;
     reloadAt(null, position, play);
 }
@@ -1360,6 +1364,7 @@ const streamOffersVideo = computed(
 function streamForVideo(): boolean {
     if (!streamOffersVideo.value || closedPlaybackId) return false;
     streamInstead(streamPosition());
+    streamedForVideoId = props.content._id;
     // The download's sound-only angle would carry over and load the stream's sound alone.
     startAngleId.value = undefined;
     return true;
@@ -1376,11 +1381,11 @@ function downloadCanTakeOver(): boolean {
 }
 
 /**
- * Sound asked for while the stream plays an item downloaded as sound: the download plays again from the same word,
- * online or not, since it holds all the viewer now asks for.
+ * Sound asked for while the stream plays only for the picture of an item downloaded as sound: the download plays again
+ * from the same word, since it holds all the viewer now asks for. A stream the viewer chose stays.
  */
 function downloadForSound(): boolean {
-    if (!downloadCanTakeOver()) return false;
+    if (streamedForVideoId !== props.content._id || !downloadCanTakeOver()) return false;
     if (downloads.value?.entryFor(props.content.parentId)?.selection.kind !== "audio") return false;
     playOnlineOverride.value = null;
     void chooseDownload();
@@ -1576,6 +1581,7 @@ function onClosed(playbackId: string, reason: DownloadPlaybackCloseReason) {
 async function onSourceChosen(parentId: string, value: "downloaded" | "online"): Promise<boolean> {
     if (!downloadsPlayer() || parentId !== props.content.parentId) return true;
     const before = playOnlineOverride.value;
+    streamedForVideoId = null;
     playOnlineOverride.value = value === "online";
     if (value === "online" && playback.value) {
         if (online() && mediaSource.value) streamInstead(streamPosition());
