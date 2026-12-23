@@ -131,6 +131,7 @@ vi.mock("@luminary-media-converter/player-web", async () => {
                 canPictureInPicture: Boolean,
                 lyrics: Array,
                 hostStrip: { type: Boolean, default: undefined },
+                dataSaver: String,
             },
             emits: [
                 "exit",
@@ -1941,6 +1942,26 @@ describe("MediaPlayer", () => {
             screenWide = false;
         });
         const screen = (wrapper: VueWrapper) => wrapper.findComponent({ name: "AudioFullscreen" });
+
+        it("offers Data Saver for a stream", async () => {
+            dataSaverLevel.value = "light";
+            const wrapper = await playing();
+            expect(screen(wrapper).props("dataSaver")).toBe("light");
+        });
+
+        it("offers no Data Saver for a YouTube video, whose embed picks its own quality", async () => {
+            dataSaverLevel.value = "light";
+            openMediaPlayer(
+                {
+                    ...mockEnglishContentDto,
+                    parentMedia: undefined,
+                    video: "https://www.youtube.com/watch?v=abcdefghijk",
+                },
+                "en",
+            );
+            const wrapper = await mountPlayer();
+            expect(screen(wrapper).props("dataSaver")).toBeUndefined();
+        });
 
         it("leaves the promotion placement in its tools empty without a promotion", async () => {
             const wrapper = await playing();

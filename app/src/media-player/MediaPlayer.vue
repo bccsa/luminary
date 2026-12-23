@@ -576,6 +576,12 @@ const currentTime = computed(() => state.value?.currentTime ?? 0);
 const duration = computed(() => state.value?.duration ?? 0);
 /** A live stream: the player says so (an engine reports no length for one), or the length is infinite. */
 const live = computed(() => state.value?.live === true || duration.value === Infinity);
+/** YouTube's embed picks its own quality and has no Data Saver cap, so the screens offer neither for it. */
+const screenDataSaver = computed(() =>
+    item.value && isYouTubeLink(mediaSourceFor(item.value.content))
+        ? undefined
+        : playbackDataSaverLevel.value,
+);
 /**
  * The duration has arrived. Until then nothing about seeking is known, and a live stream has not yet
  * said so (it reports an infinite duration): the skip buttons, the bar and the speed are kept out of
@@ -2830,7 +2836,7 @@ function onKeydown(event: KeyboardEvent) {
                     :active-audio-track-id="state?.activeAudioTrackId ?? null"
                     :sleep-timer="sleepTimer"
                     :sleep-minutes="sleepPickedMinutes"
-                    :data-saver="playbackDataSaverLevel"
+                    :data-saver="screenDataSaver"
                     :autoplay="autoplayNext"
                     :angles="screenAngles"
                     :active-angle-id="state?.activeAngleId ?? null"
@@ -3856,7 +3862,7 @@ function onKeydown(event: KeyboardEvent) {
                 :active-quality-id="state?.activeQualityId ?? 'auto'"
                 :playing-height="handle?.playingHeight"
                 :playing-bandwidth="handle?.playingBandwidth"
-                :data-saver="playbackDataSaverLevel"
+                :data-saver="screenDataSaver"
                 :host-strip="soundStrip"
                 fullscreen-active
                 @play="handle?.play()"
